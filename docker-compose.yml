@@ -1,0 +1,17 @@
+# Local development: a fake AWS on your laptop, so services can be tested
+# without an AWS bill. Start with `make dev-up`, stop with `make dev-down`.
+services:
+  localstack:
+    image: localstack/localstack:2026.12.0
+    ports:
+      - "127.0.0.1:4566:4566"
+    environment:
+      SERVICES: dynamodb,sqs,events,s3,ssm,kinesis
+      AWS_DEFAULT_REGION: ap-south-1
+      # Set this in your shell if LocalStack asks for an account token.
+      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:-}
+    volumes:
+      - localstack-data:/var/lib/localstack
+
+volumes:
+  localstack-data:

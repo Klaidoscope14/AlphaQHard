@@ -1,0 +1,9 @@
+go 1.26.3
+
+use (
+	./infra
+	./services/go/account
+	./services/go/control
+	./services/go/notification
+	./services/go/optimisation
+)

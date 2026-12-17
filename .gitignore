@@ -1,1 +1,19 @@
 .DS_Store
+.env
+.env.*
+!.env.example
+
+# Rust
+/target/
+
+# Node / Next.js
+node_modules/
+dashboard/.next/
+dashboard/out/
+
+# Python
+.venv/
+__pycache__/
+
+# CDK
+infra/cdk.out/

@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = [
+    "proxy",
+    "services/rust/ingestion",
+    "services/rust/cost",
+    "services/rust/limit",
+    "services/rust/detection",
+]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

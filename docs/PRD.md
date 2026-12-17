@@ -278,7 +278,37 @@ See `architecture/16-tool-checklist.mmd`.
 
 ---
 
-## 13. Open questions
+## 13. Build phases
+
+Ordered so a working demo exists as early as possible; each phase adds to something that already works. Submission closes 20 Dec, midnight IST.
+
+### 13.1 Hackathon (18–20 Dec)
+
+| Phase | When | Work | Done when |
+|---|---|---|---|
+| **0. Setup** | 18 Dec, 2–3 h | Repo folders (`proxy/`, `services/`, `ai/`, `dashboard/`, `infra/`); AWS CDK (Go) skeleton; Zero spend budget alert; IAM user per teammate (stop using root); redeem the $100 code; one test Bedrock call in Mumbai | An empty stack deploys and a Bedrock call answers |
+| **1. Core loop** | 18 Dec – early 19 Dec | Proxy (Rust): forward to Bedrock (re-signed), count tokens, send usage; Ingestion + Cost into DynamoDB; dashboard Observe page | A sample app's request appears on the dashboard with the right cost (**minimum demo**) |
+| **2. Control** | 19 Dec | Limit service with Cedar rules, fetched by the proxy; 80% warning + Switch model; 100% hold with Step Functions stop/continue; email + dashboard alerts | The Christmas sale story works: warning → hold → continue |
+| **3. Intelligence** | Late 19 Dec | Spike alerts with wait time; root cause agent (Strands on Bedrock); read-only GPU cards from Price List; simple saving suggestions | A spike alert arrives with a plain-English explanation |
+| **4. One-click onboarding** | Morning 20 Dec | CloudFormation stack (proxy, role, sample bucket); Lambda app discovery; sample apps in Python and Java (Corretto) | Account ID to cost on dashboard in about 2 minutes |
+| **5. Demo + submission** | Afternoon/evening 20 Dec | Video under 3 minutes; writeup + README (problem, build, AWS fit, tool checklist, AI coding tools used); submit with 2 h buffer; switch off hourly-charged resources | Submitted before midnight |
+
+**If time runs short, cut in this order:** Phase 4 discovery (set up by hand), GPU cards, saving suggestions. Never cut Phases 1, 2 and 5.
+
+**Parallel work (team of 3–4):** A: proxy (Rust) · B: services + CDK (Go/Rust) · C: dashboard (Next.js) · D: AI agent, sample apps, video.
+
+### 13.2 After the hackathon
+
+| Phase | Focus | Main work |
+|---|---|---|
+| **6. Production-safe** | Reliability | 2+ proxy copies, fail-open, automated tests, security review, drift detection |
+| **7. Complete the features** | Full PRD | Loop detector, pre-launch check, code rollback, ECS/EKS discovery, SageMaker forecast, Kinesis + Athena + OpenSearch, GPU "Launch for me" |
+| **8. First customers** | Proof people pay | 3–5 trial companies, pricing tests, onboarding feedback |
+| **9. Scale** | Enterprise | More regions, Slack/Teams apps, on-premise edition (EKS Anywhere), compliance (e.g. SOC 2) |
+
+---
+
+## 14. Open questions
 1. Product name.
 2. Pricing model: per request tracked, percentage of AI spend saved, or flat per account?
 3. Is GPU "Launch for me" worth the extra permission customers must grant?
