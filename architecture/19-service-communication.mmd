@@ -1,0 +1,24 @@
+flowchart TB
+  subgraph WAYS["FOUR WAYS SERVICES TALK"]
+    direction LR
+    W1["1 API Gateway<br/>outside world to a service<br/>request and reply"]
+    W2["2 Usage stream - Kinesis<br/>high-volume usage events<br/>in order per customer"]
+    W3["3 Event bus - EventBridge<br/>business events<br/>one sender, many listeners"]
+    W4["4 Internal read API<br/>read-only, IAM signed, not public<br/>used mainly by AI agent tools"]
+  end
+
+  ING["Ingestion"] -->|"usage events"| KIN["Usage stream"]
+  KIN --> COST["Cost"]
+  KIN --> DET["Detection"]
+
+  COST -->|"spend.updated"| BUS["Event bus"]
+  BUS -->|"spend.updated"| LIM["Limit"]
+  BUS -->|"spend.updated"| DET
+  LIM -->|"limit.close, limit.hit"| BUS
+  DET -->|"spike.detected, loop.detected"| BUS
+  BUS -->|"all alerts"| NOT["Notification"]
+  BUS -->|"limit.hit"| CTL["Control"]
+  CTL -->|"decision.made, model.switched"| BUS
+  BUS -->|"model.switched"| LIM
+  OPT["Optimisation"] -->|"price.updated"| BUS
+  BUS -->|"price.updated, keeps own copy"| COST

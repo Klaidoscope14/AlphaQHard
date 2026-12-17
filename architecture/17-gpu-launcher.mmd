@@ -1,0 +1,13 @@
+flowchart TB
+  START["User: I want to run my model on a GPU"] --> NEED["User picks model size<br/>we suggest a GPU type"]
+  NEED --> CHECK{"Optimisation Service checks the user's AWS account<br/>Service Quotas: GPU vCPU limit<br/>EC2: is this GPU offered in the region?"}
+
+  CHECK -->|"limit is high enough"| CARDS1["GPU cards<br/>type, GPUs, GPU memory, price per hour and month<br/>on-demand and Spot"]
+  CARDS1 --> LAUNCH{"User clicks Launch for me<br/>and confirms the hourly cost"}
+  LAUNCH -->|"yes"| RUN["Control Service starts the server<br/>via our role in the customer account<br/>launch permission is opt-in<br/>Deep Learning AMI, tagged for cost tracking"]
+  RUN --> STOP["Auto-stop when idle<br/>EventBridge Scheduler<br/>budget limits still apply"]
+  LAUNCH -->|"no"| CARDS1
+
+  CHECK -->|"limit is 0 or too low"| CARDS2["Same GPU cards, read-only<br/>with price per hour and month"]
+  CARDS2 --> PICK["User selects a card"]
+  PICK --> GUIDE["We show:<br/>1 link to request a higher GPU limit<br/>2 steps to start the server themselves"]

@@ -1,0 +1,43 @@
+flowchart LR
+  subgraph OSS["OPEN SOURCE TOOLS FROM THE WINTER HACKS LIST"]
+    direction TB
+    O1["Strands Agents - root cause + recommendation agents"]
+    O2["Cedar - budget and approval rules"]
+    O3["SAM CLI - local Lambda testing"]
+    O4["LocalStack - local AWS for development"]
+    O5["Finch - building container images"]
+    O6["Corretto - sample Java app proving any-language support"]
+    O7["OpenSearch - searching usage events"]
+    O8["PartyRock - public AI bill estimator"]
+    O9["Firecracker - underneath Lambda and Fargate"]
+    O10["EKS Anywhere - on-premise edition, later"]
+  end
+
+  subgraph CLOUD["AWS SERVICES FROM THE WINTER HACKS LIST"]
+    direction TB
+    C1["Lambda - most services"]
+    C2["API Gateway - the front door"]
+    C3["ECS Fargate - always-on Rust services"]
+    C4["EC2 - benchmark runner"]
+    C5["Lightsail - status page"]
+    C6["Amplify - dashboard hosting"]
+    C7["S3 - history"]
+    C8["DynamoDB - live data"]
+    C9["RDS - accounts"]
+    C10["Cognito - sign-in"]
+    C11["SageMaker AI - forecast model"]
+  end
+
+  subgraph EXTRA["EXTRA AWS SERVICES"]
+    direction TB
+    X1["Bedrock + AgentCore"]
+    X2["Kinesis + Firehose"]
+    X3["EventBridge + Step Functions"]
+    X4["SQS + SNS + AppSync"]
+    X5["Athena + Glue"]
+    X6["CloudFront + WAF"]
+    X7["ECR + CDK + CloudFormation"]
+    X8["IAM + KMS + Secrets Manager"]
+    X9["CloudWatch + X-Ray + CloudTrail + GuardDuty"]
+    X10["Cost Explorer + Price List API"]
+  end

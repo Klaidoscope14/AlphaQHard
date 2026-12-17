@@ -5,14 +5,14 @@ flowchart LR
     direction TB
     DEC["Decision API<br/>user's choice"]
     WF{"Decision workflow<br/>Step Functions<br/>waits for user, default on timeout"}
-    PRE["Pre-launch cost check<br/>replays 50 past requests on the new version"]
+    PRE["Pre-launch cost check<br/>proxy replays 50 saved requests on new settings"]
     DEC --> WF
   end
 
-  WF -->|"switch to cheaper model"| SW["model switched event<br/>SDK picks it up"]
-  WF -->|"continue or stop"| RUN["Customer account<br/>runner releases or drops held requests"]
-  WF -->|"roll back"| RB["Previous product version<br/>via customer IAM role"]
+  WF -->|"switch to cheaper model"| R1["New rule for the proxy<br/>applied within seconds"]
+  WF -->|"continue or stop"| R2["Proxy releases or drops<br/>held requests"]
+  WF -->|"roll back AI settings"| R3["Proxy goes back to old<br/>model, prompt, limits"]
+  WF -->|"roll back product code"| R4["Previous release<br/>via our role in customer AWS"]
   DEC --> VDB[("Versions + decisions<br/>DynamoDB")]
-  GW -->|"test new version"| PRE
-  PRE --> RUN
+  GW -->|"test new settings"| PRE
   PRE --> REP["Report: new vs current cost"]

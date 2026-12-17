@@ -1,22 +1,22 @@
 flowchart TB
-  REQ["Customer app makes an AI request"] --> SDKC{"SDK checks cached limit state"}
+  REQ["Customer app makes an AI request"] --> PXC{"Proxy checks its copy of the rules"}
 
-  SDKC -->|"under 80%"| SEND["Send to model<br/>Bedrock or outside API"]
-  SDKC -->|"80% to 99%"| WARN["Send to model<br/>and notify user: limit is close"]
-  SDKC -->|"100%"| HOLD["Put request in hold queue<br/>inside customer account"]
+  PXC -->|"under 80%"| SEND["Forward to model<br/>Bedrock or outside API"]
+  PXC -->|"80% to 99%"| WARN["Forward to model<br/>and notify user: limit is close"]
+  PXC -->|"100%"| HOLD["Hold request in the proxy<br/>inside customer account"]
 
   WARN --> SUG["Suggest a cheaper model<br/>with estimated saving"]
   SUG --> SW{"User switches model?"}
-  SW -->|"yes"| NEWM["Active model updated<br/>SDK picks it up within 5 s"]
+  SW -->|"yes"| NEWM["New rule sent to proxy<br/>applied within seconds"]
   SW -->|"no"| KEEP["Keep current model"]
 
   HOLD --> ASK["Notify user: stop or continue?<br/>email, Slack, dashboard"]
   ASK --> CH{"User choice"}
   CH -->|"continue"| RAISE["User raises the limit<br/>held requests released in order"]
-  CH -->|"stop"| DROP["Held requests dropped<br/>end users get a friendly message"]
+  CH -->|"stop"| DROP["Held requests dropped<br/>app gets a clear message"]
   CH -->|"no answer before timeout"| DEF["Apply the default the user set in advance<br/>continue or stop"]
 
-  SEND --> EVT["SDK sends usage event"]
+  SEND --> EVT["Proxy sends usage numbers"]
   NEWM --> EVT
   KEEP --> EVT
   RAISE --> EVT

@@ -8,35 +8,50 @@ flowchart TB
       A2["API Gateway"]
       A3["Cognito"]
       A4["Amplify Hosting"]
+      A5["Lightsail<br/>status page"]
     end
 
     subgraph RUN["Where services run"]
       direction LR
-      B1["Lambda arm64<br/>Rust and Go services"]
-      B2["Bedrock AgentCore Runtime<br/>Python AI service"]
-      B3["Step Functions<br/>decision workflows"]
+      B1["ECS Fargate<br/>always-on Rust services"]
+      B2["Lambda arm64<br/>Rust and Go services"]
+      B3["Bedrock AgentCore<br/>Strands agents"]
+      B4["SageMaker AI<br/>forecast model"]
+      B5["EC2 Graviton<br/>benchmark runner"]
+      B6["Step Functions<br/>decision workflows"]
     end
 
     subgraph MOVE["How data moves"]
       direction LR
-      C1["Kinesis<br/>usage stream"]
-      C2["EventBridge<br/>event bus"]
-      C3["SQS<br/>dead-letter queues"]
-      C4["Firehose<br/>to S3"]
+      C1["Kinesis"]
+      C2["EventBridge"]
+      C3["SQS"]
+      C4["Firehose"]
+      C5["SNS"]
+      C6["AppSync Events"]
     end
 
     subgraph KEEP["Where data lives"]
       direction LR
-      D1["DynamoDB<br/>tables per service"]
-      D2["S3<br/>history in Parquet"]
-      D3["Athena + Glue<br/>query history"]
+      D1["DynamoDB<br/>live data"]
+      D2["RDS PostgreSQL<br/>accounts"]
+      D3["S3 + Athena + Glue<br/>history"]
+      D4["OpenSearch<br/>event search"]
+      D5["ECR<br/>container images"]
     end
 
     subgraph SAFE["Security and monitoring"]
       direction LR
-      E1["KMS + Secrets Manager"]
+      E1["IAM + KMS + Secrets Manager"]
       E2["CloudTrail + GuardDuty"]
-      E3["CloudWatch + X-Ray<br/>alarms"]
+      E3["CloudWatch + X-Ray"]
+    end
+
+    subgraph CUSTSIDE["Inside each customer's AWS - one CloudFormation stack"]
+      direction LR
+      F1["ECS Fargate<br/>our proxy, 2 copies"]
+      F2["IAM role<br/>we borrow it"]
+      F3["S3<br/>sample requests"]
     end
 
     EDGE --> RUN

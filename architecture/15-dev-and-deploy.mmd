@@ -1,0 +1,31 @@
+flowchart LR
+  subgraph LOCAL["ON A LAPTOP - no AWS bill"]
+    direction TB
+    LS["LocalStack<br/>fake Kinesis, DynamoDB, SQS, EventBridge, S3"]
+    SAM["SAM CLI<br/>run and test Lambda functions locally"]
+    FIN["Finch<br/>build and run containers"]
+    COR["Corretto<br/>run a sample Java app through the proxy"]
+  end
+
+  subgraph SHIP["DEPLOY"]
+    direction TB
+    GH["GitHub Actions<br/>tests on every push"]
+    ECR["ECR<br/>container images"]
+    CDK["AWS CDK in Go<br/>creates everything in AWS"]
+    GH --> ECR
+    GH --> CDK
+  end
+
+  subgraph AWS["AWS - Mumbai"]
+    direction TB
+    FG["ECS Fargate + Lambda<br/>run on Firecracker microVMs underneath"]
+  end
+
+  subgraph ONPREM["ENTERPRISE ON-PREMISE EDITION - later"]
+    EKSA["EKS Anywhere<br/>same containers on the customer's own servers"]
+  end
+
+  LOCAL -->|"git push"| GH
+  ECR --> FG
+  CDK --> FG
+  ECR -.-> EKSA

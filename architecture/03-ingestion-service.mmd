@@ -1,7 +1,7 @@
 flowchart LR
   GW["API Gateway<br/>/v1/events"] --> VAL
 
-  subgraph ING["INGESTION SERVICE - Rust"]
+  subgraph ING["INGESTION SERVICE - Rust container on ECS Fargate<br/>always on, no cold starts, image built with Finch"]
     direction TB
     VAL["Validate each event<br/>right format, right customer"]
     DEDUPE["Drop duplicates<br/>by event id"]
@@ -9,8 +9,9 @@ flowchart LR
   end
 
   DEDUPE --> KIN["Usage stream<br/>Kinesis, split by customer<br/>kept 7 days for replay"]
-  VAL -->|"bad events"| DLQ["Dead-letter queue<br/>for checking later"]
+  VAL -->|"bad events"| DLQ["Dead-letter queue<br/>SQS"]
 
   KIN --> C["Cost Service"]
   KIN --> D["Detection Service"]
   KIN --> ARCH["Firehose to S3<br/>long-term history"]
+  KIN --> OS["Firehose to OpenSearch<br/>search any event"]

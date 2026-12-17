@@ -11,4 +11,5 @@ flowchart LR
   end
 
   APPUI -->|"every request"| GW["API Gateway"]
-  NOTIF["Notification Service"] -.->|"push"| LIVE
+  NOTIF["Notification Service"] -.->|"push via AppSync Events"| LIVE
+  PUBLIC["Anyone"] --> STAT["Status page + docs<br/>Lightsail"]

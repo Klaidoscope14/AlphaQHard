@@ -1,11 +1,11 @@
 flowchart LR
-  SDKC["SDK in customer's app<br/>signs in with an API key"] --> GW
+  PX["Proxy in customer's AWS<br/>signs in with an API key"] --> GW
   WEB["Dashboard<br/>signs in with Cognito"] --> GW
 
   GW["API GATEWAY<br/>check key or sign-in token<br/>rate limit per customer<br/>WAF blocks bad traffic"]
 
   GW -->|"/v1/events"| R1["Ingestion Service"]
-  GW -->|"/v1/limits"| R2["Limit Service"]
+  GW -->|"/v1/rules"| R2["Limit Service"]
   GW -->|"/v1/costs"| R3["Cost Service"]
   GW -->|"/v1/decisions + /v1/versions"| R4["Control Service"]
   GW -->|"/v1/optimise"| R5["Optimisation Service"]

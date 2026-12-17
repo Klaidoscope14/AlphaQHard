@@ -1,14 +1,17 @@
 flowchart LR
-  subgraph OPT["OPTIMISATION SERVICE - Go"]
+  subgraph OPT["OPTIMISATION SERVICE - Go on Lambda"]
     direction TB
     PU["Price updater, daily<br/>AWS Price List API + outside API prices"]
     CALC["Self-host vs API calculator"]
     RECS["Recommendations store"]
   end
 
-  PU --> PDB[("Price list<br/>incl. which models support Flex")]
+  BENCH["Benchmark runner - EC2 Graviton<br/>measures real speed of small open models<br/>feeds the calculator with real numbers"]
+
+  PU --> PDB[("Price list<br/>DynamoDB, incl. Flex support")]
+  BENCH --> PDB
   GW["API Gateway<br/>/v1/optimise"] -->|"expected users, what the agent does"| CALC
   CALC --> PDB
-  CALC --> LIST["List of options with monthly cost<br/>API, GPU on-demand, GPU Spot<br/>user picks"]
+  CALC --> LIST["List of options with monthly cost<br/>API, EC2 GPU, SageMaker AI endpoint<br/>user picks"]
   BUS["Event bus<br/>recommendations from AI Service"] --> RECS
   GW -->|"show savings ideas"| RECS

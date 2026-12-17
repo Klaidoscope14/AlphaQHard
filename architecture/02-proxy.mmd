@@ -1,0 +1,23 @@
+flowchart LR
+  APP["Customer's AI app<br/>any language<br/>AI address setting points to our proxy"] -->|"AI request"| CHECK
+
+  subgraph PX["OUR PROXY - Rust, 2 copies on ECS Fargate, inside customer's AWS"]
+    direction TB
+    CHECK{"Check rules<br/>from local copy, under 1 ms"}
+    LOOP{"Same tool call<br/>repeating?"}
+    SEND["Forward request<br/>re-sign for Bedrock with customer role"]
+    COUNT["Count tokens + cost<br/>tag model, version, optional user label"]
+    HOLD["Hold queue<br/>at 100%"]
+    CHECK -->|"OK"| LOOP
+    LOOP -->|"no"| SEND
+    CHECK -->|"limit 100%"| HOLD
+    SEND --> COUNT
+  end
+
+  LOOP -->|"yes"| CUT["Conversation cut<br/>app gets a clear error"]
+  SEND --> MODEL["AI model<br/>Bedrock, OpenAI, Anthropic, Google"]
+  MODEL -->|"answer"| SEND
+  COUNT -->|"answer back to app"| APP
+  COUNT -->|"usage numbers, every few seconds<br/>never prompts"| GW["Our API Gateway"]
+  GW -.->|"latest rules: switch model, hold, release, stop"| CHECK
+  SAMPLES["Sample requests - S3 in customer account<br/>for pre-launch check"] -.- COUNT

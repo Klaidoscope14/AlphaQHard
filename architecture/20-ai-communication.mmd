@@ -1,0 +1,34 @@
+flowchart LR
+  subgraph IN["HOW WORK REACHES THE AI LAYER"]
+    direction TB
+    A1["User asks why cost changed<br/>Dashboard to API Gateway"]
+    A2["spike.detected event<br/>automatic root cause for the alert"]
+    A3["Daily schedule<br/>EventBridge Scheduler"]
+  end
+
+  subgraph AI["AGENTIC AI / ML LAYER"]
+    direction TB
+    AG["Strands agents<br/>on Bedrock AgentCore Runtime"]
+    FC["Forecast model<br/>SageMaker AI endpoint"]
+  end
+
+  subgraph TOOLS["WHAT AGENTS MAY READ - via AgentCore Gateway as MCP tools<br/>read-only, enforced by Cedar policy"]
+    direction TB
+    T1["get_costs - Cost service"]
+    T2["get_versions - Control service"]
+    T3["get_prices - Optimisation service"]
+    T4["query_history - Athena"]
+    T5["search_events - OpenSearch"]
+  end
+
+  subgraph OUT["WHERE RESULTS GO - as events on the bus"]
+    direction TB
+    O1["rca.completed<br/>to Notification + dashboard"]
+    O2["recommendations.ready<br/>to Optimisation"]
+    O3["forecast.updated<br/>to Limit + Control"]
+  end
+
+  IN --> AI
+  AG --> TOOLS
+  AG --> FC
+  AI --> OUT

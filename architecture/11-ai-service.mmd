@@ -3,16 +3,20 @@ flowchart TB
   SCHED["Daily schedule"] --> RECA
   SCHED --> FC
 
-  subgraph AI["AI SERVICE - Python, Strands Agents on Bedrock AgentCore"]
+  subgraph AI["AI SERVICE - Python"]
     direction LR
-    RCA["Root cause agent"]
-    RECA["Recommendation agent"]
-    FC["Forecast model"]
+    RCA["Root cause agent<br/>Strands Agents on Bedrock AgentCore"]
+    RECA["Recommendation agent<br/>Strands Agents on Bedrock AgentCore"]
+    FC["Forecast + anomaly model<br/>trained and hosted on SageMaker AI"]
   end
 
-  AI --> TOOLS["Agent tools<br/>read cost history, versions, prices"]
-  AI --> LLM["Bedrock model<br/>Nova 2 Lite or Claude Haiku"]
+  RCA --> TOOLS["Agent tools<br/>cost history in Athena<br/>event search in OpenSearch<br/>versions, prices"]
+  RECA --> TOOLS
+  RCA --> LLM["Bedrock model<br/>Nova 2 Lite or Claude Haiku"]
+  RECA --> LLM
 
   RCA -->|"plain-English answer"| ANS["Dashboard"]
   RECA -->|"savings ideas"| BUS["Event bus"]
-  FC -->|"expected bill"| BUS
+  FC -->|"expected bill, unusual spend"| BUS
+
+  PR["PartyRock<br/>public mini-app: estimate your AI bill<br/>also used to try prompts first"] -.-> RCA
