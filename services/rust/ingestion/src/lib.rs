@@ -116,6 +116,7 @@ mod tests {
             status: 200,
             streamed: false,
             ts_ms: 1,
+            finish_reason: None,
         }
     }
 

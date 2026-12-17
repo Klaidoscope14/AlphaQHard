@@ -40,6 +40,15 @@ Open http://127.0.0.1:3000 to watch the cost appear. An app only changes its bas
 
 Apps get an OpenAI-style `429` with code `aq_budget_reached` when a call is refused. When a model switch applies, responses carry `x-aq-model-switched: from -> to`.
 
+## Intelligence (Phase 3)
+
+`make dev` also starts the AI layer (:8086, on Bedrock AgentCore's app so it can move to AgentCore Runtime), the spike detector and the optimisation service (:8087).
+
+- **Spike alerts:** Bayesian online change-point detection on each app's spend per minute gives the probability that spending changed; an alert fires once the rise has lasted the app's wait time (Control page). Each alert carries an explanation.
+- **"Why did cost change?"** (Observe page): code compares two time windows by version, model, user and app, with bootstrapped likely ranges; a Strands agent (Hive DeepSeek, called through our own proxy as app `aq-rca-agent`) decides where to drill down and writes the summary. Every number in its answer is checked against the data; otherwise the calculated summary is shown.
+- **Month-end forecast** on the Observe page (spent so far + recent daily rate × days left).
+- **Optimise page:** savings ideas from the last 24 hours of requests (each with its formula and any assumption), and AWS GPU prices with your account's GPU limits (read-only AWS calls, using your own AWS sign-in).
+
 ## Getting started
 
 Needs Rust, Go, Node.js, uv, Docker, AWS CDK CLI.

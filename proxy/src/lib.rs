@@ -135,6 +135,10 @@ struct Pending {
 
 impl Pending {
     fn record(self, status: u16, usage: Option<Usage>) {
+        self.record_with(status, usage, None);
+    }
+
+    fn record_with(self, status: u16, usage: Option<Usage>, finish_reason: Option<String>) {
         if usage.is_none() && status < 400 {
             warn!(model = %self.model, "provider answer had no token usage");
         }
@@ -151,6 +155,7 @@ impl Pending {
             status,
             streamed: self.streamed,
             ts_ms: self.ts_ms,
+            finish_reason,
         });
     }
 }
@@ -260,10 +265,10 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         stream_back(pending, status, resp_headers, upstream)
     } else {
         let bytes = upstream.bytes().await.unwrap_or_default();
-        let usage = serde_json::from_slice::<Value>(&bytes)
-            .ok()
-            .and_then(|v| v.get("usage").and_then(Usage::from_openai));
-        pending.record(status.as_u16(), usage);
+        let parsed = serde_json::from_slice::<Value>(&bytes).ok();
+        let usage = parsed.as_ref().and_then(|v| v.get("usage").and_then(Usage::from_openai));
+        let reason = parsed.as_ref().and_then(sse::finish_reason);
+        pending.record_with(status.as_u16(), usage, reason);
         let mut resp = Response::new(Body::from(bytes));
         *resp.status_mut() = status;
         *resp.headers_mut() = resp_headers;
@@ -353,7 +358,8 @@ fn stream_back(pending: Pending, status: StatusCode, headers: HeaderMap, upstrea
                 }
             }
         }
-        pending.record(final_status, scanner.finish());
+        let (usage, reason) = scanner.finish();
+        pending.record_with(final_status, usage, reason);
     });
     let mut resp = Response::new(Body::from_stream(ReceiverStream::new(rx)));
     *resp.status_mut() = status;

@@ -25,13 +25,17 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/costs", get(costs))
         // Internal: spend so far per app, read by the limit service.
         .route("/v1/spend", get(spend))
+        // Internal: for the AI/ML layer.
+        .route("/v1/series", get(crate::analytics::series))
+        .route("/v1/requests", get(crate::analytics::requests))
+        .route("/v1/forecast", get(crate::analytics::forecast))
         .route("/healthz", get(|| async { "ok" }))
         .with_state(state)
 }
 
 #[derive(Deserialize)]
-struct Params {
-    tenant: Option<String>,
+pub struct Params {
+    pub tenant: Option<String>,
 }
 
 #[derive(Serialize, Default, Debug, Clone, Copy)]
@@ -87,17 +91,17 @@ struct Summary {
     recent: Vec<Recent>,
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-fn num(item: &HashMap<String, AttributeValue>, k: &str) -> u64 {
+pub(crate) fn num(item: &HashMap<String, AttributeValue>, k: &str) -> u64 {
     item.get(k).and_then(|v| v.as_n().ok()).and_then(|n| n.parse().ok()).unwrap_or(0)
 }
-fn text(item: &HashMap<String, AttributeValue>, k: &str) -> String {
+pub(crate) fn text(item: &HashMap<String, AttributeValue>, k: &str) -> String {
     item.get(k).and_then(|v| v.as_s().ok()).cloned().unwrap_or_default()
 }
-fn usd(nusd: u64) -> f64 {
+pub(crate) fn usd(nusd: u64) -> f64 {
     nusd as f64 / 1e9
 }
 
@@ -112,7 +116,7 @@ impl Totals {
 }
 
 /// All per-minute total rows for a tenant between two Unix minutes.
-async fn minute_rows(
+pub(crate) async fn minute_rows(
     db: &Client,
     tenant: &str,
     from_min: i64,
@@ -213,7 +217,7 @@ async fn spend(State(state): State<ApiState>, Query(p): Query<Params>) -> Respon
 }
 
 /// Days since 1970-01-01 for a calendar date (proleptic Gregorian).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -223,7 +227,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 /// Calendar (year, month) for days since 1970-01-01.
-fn year_month_from_days(z: i64) -> (i64, i64) {
+pub(crate) fn year_month_from_days(z: i64) -> (i64, i64) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;

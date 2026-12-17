@@ -8,14 +8,16 @@ export const SERVICES = {
   limit: process.env.LIMIT_API_URL ?? "http://127.0.0.1:8083",
   control: process.env.CONTROL_API_URL ?? "http://127.0.0.1:8084",
   notify: process.env.NOTIFY_API_URL ?? "http://127.0.0.1:8085",
+  ai: process.env.AI_API_URL ?? "http://127.0.0.1:8086",
+  optimise: process.env.OPTIMISE_API_URL ?? "http://127.0.0.1:8087",
 };
 
-export async function forward(url: string, init: RequestInit = {}): Promise<Response> {
+export async function forward(url: string, init: RequestInit = {}, timeoutMs = 10_000): Promise<Response> {
   try {
     const res = await fetch(url, {
       ...init,
       cache: "no-store",
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(timeoutMs),
       headers: { "content-type": "application/json", "x-api-key": KEY, ...(init.headers ?? {}) },
     });
     return new Response(await res.text(), {

@@ -289,13 +289,24 @@ Ordered so a working demo exists as early as possible; each phase adds to someth
 | **0. Setup** | 18 Dec, 2–3 h | Repo folders (`proxy/`, `services/`, `ai/`, `dashboard/`, `infra/`); AWS CDK (Go) skeleton; Zero spend budget alert; IAM user per teammate (stop using root); redeem the $100 code; one test Bedrock call in Mumbai | An empty stack deploys and a Bedrock call answers |
 | **1. Core loop** | 18 Dec – early 19 Dec | Proxy (Rust): forward to Bedrock (re-signed), count tokens, send usage; Ingestion + Cost into DynamoDB; dashboard Observe page | A sample app's request appears on the dashboard with the right cost (**minimum demo**) |
 | **2. Control** | 19 Dec | Limit service with Cedar rules, fetched by the proxy; 80% warning + Switch model; 100% hold with Step Functions stop/continue; email + dashboard alerts | The Christmas sale story works: warning → hold → continue |
-| **3. Intelligence** | Late 19 Dec | Spike alerts with wait time; root cause agent (Strands on Bedrock); read-only GPU cards from Price List; simple saving suggestions | A spike alert arrives with a plain-English explanation |
+| **3. Intelligence** | Late 19 Dec | Probabilistic spike detection (Bayesian change-point with an expected-range band; SageMaker Random Cut Forest after the AWS deploy); agent-led cause investigation (Strands, Hive via our own proxy) with bootstrapped confidence ranges; month-end forecast; Optimise page with savings ideas and read-only GPU cards (Price List API, Service Quotas); loop detector if time allows | A spike alert arrives with its probability and a plain-English explanation whose numbers match the data |
 | **4. One-click onboarding** | Morning 20 Dec | CloudFormation stack (proxy, role, sample bucket); Lambda app discovery; sample apps in Python and Java (Corretto) | Account ID to cost on dashboard in about 2 minutes |
 | **5. Demo + submission** | Afternoon/evening 20 Dec | Video under 3 minutes; writeup + README (problem, build, AWS fit, tool checklist, AI coding tools used); submit with 2 h buffer; switch off hourly-charged resources | Submitted before midnight |
 
 **If time runs short, cut in this order:** Phase 4 discovery (set up by hand), GPU cards, saving suggestions. Never cut Phases 1, 2 and 5.
 
 **Parallel work (team of 3–4):** A: proxy (Rust) · B: services + CDK (Go/Rust) · C: dashboard (Next.js) · D: AI agent, sample apps, video.
+
+### 13.1a Phase 3: what is exact and what is probabilistic
+
+| Exact (plain code, tested) | Probabilistic |
+|---|---|
+| Cost per request, totals, budgets, forecast arithmetic | **Spike detection:** Bayesian online change-point detection gives the probability that an app's spending pattern changed; alert when it stays high for the owner's wait time and spend is above the expected range |
+| Savings estimates (tokens × price difference; any assumption is shown) | **Cause breakdown:** contribution of each version / model / user / app with bootstrapped confidence ranges, and a "within normal variation" test |
+| GPU prices and quota (AWS APIs) | **Investigation and wording:** a Strands agent chooses where to drill down and writes the explanation |
+| Every action (hold, stop, switch, cut) needs a rule or the owner's click | |
+
+Guards: the agent's tools are read-only; every number in its answer is checked against tool results, and the calculated breakdown is shown instead if a number does not match; the page works without the AI.
 
 ### 13.2 After the hackathon
 

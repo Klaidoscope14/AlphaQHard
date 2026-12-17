@@ -66,6 +66,9 @@ pub fn event_to_item(ev: &UsageEvent) -> HashMap<String, AttributeValue> {
     if let Some(u) = &ev.end_user {
         item.insert("end_user".into(), s(u));
     }
+    if let Some(f) = &ev.finish_reason {
+        item.insert("finish_reason".into(), s(f));
+    }
     item
 }
 
@@ -91,6 +94,7 @@ pub fn item_to_event(item: &HashMap<String, AttributeValue>) -> Option<UsageEven
         status: get_n("status").unwrap_or(0) as u16,
         streamed: item.get("streamed").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
         ts_ms: get_n("ts_ms")?,
+        finish_reason: get_s("finish_reason"),
     })
 }
 
@@ -113,6 +117,7 @@ mod tests {
             status: 200,
             streamed: true,
             ts_ms: 1_766_000_000_000,
+            finish_reason: Some("length".into()),
         };
         assert_eq!(item_to_event(&event_to_item(&ev)), Some(ev));
     }

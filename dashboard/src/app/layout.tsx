@@ -35,6 +35,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/control" className="text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white">
               Control
             </Link>
+            <Link href="/optimise" className="text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white">
+              Optimise
+            </Link>
           </div>
         </nav>
         <AlertBar />

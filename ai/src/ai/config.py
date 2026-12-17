@@ -1,0 +1,40 @@
+"""Settings, from environment variables (defaults suit `make dev`)."""
+
+import os
+import pathlib
+
+REPO = pathlib.Path(__file__).resolve().parents[3]
+
+
+def env(key: str, default: str) -> str:
+    return os.environ.get(key, default)
+
+
+COST_URL = env("COST_URL", "http://127.0.0.1:8082")
+LIMIT_URL = env("LIMIT_URL", "http://127.0.0.1:8083")
+NOTIFY_URL = env("NOTIFY_URL", "http://127.0.0.1:8085")
+API_KEY = env("AQ_API_KEY", "dev-key")
+TENANTS = [t.strip() for t in env("TENANTS", "dev").split(",") if t.strip()]
+
+# The agent calls its AI model through our own proxy, so its cost shows up
+# on our dashboard like any customer app.
+PROXY_URL = env("PROXY_URL", "http://127.0.0.1:8080/v1")
+AGENT_APP = env("AGENT_APP", "aq-rca-agent")
+AGENT_MODEL = env("AGENT_MODEL", "deepseek-ai/deepseek-v4.1-flash-1017")
+PRICES_FILE = pathlib.Path(env("PRICES_FILE", str(REPO / "config" / "prices.json")))
+
+AI_HOST = env("AI_HOST", "127.0.0.1")
+AI_PORT = int(env("AI_PORT", "8086"))
+DETECT_EVERY_S = float(env("DETECT_EVERY_S", "30"))
+DEFAULT_WAIT_MINUTES = int(env("SPIKE_WAIT_MINUTES", "5"))
+DEFAULT_MIN_USD_PER_MIN = float(env("SPIKE_MIN_USD_PER_MIN", "0.00005"))
+
+
+def hive_key() -> str:
+    key = os.environ.get("HIVE_API_KEY", "")
+    env_file = REPO / ".env"
+    if not key and env_file.exists():
+        for line in env_file.read_text().splitlines():
+            if line.startswith("HIVE_API_KEY="):
+                key = line.split("=", 1)[1].strip().strip('"')
+    return key

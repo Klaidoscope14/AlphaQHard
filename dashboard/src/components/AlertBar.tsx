@@ -37,9 +37,12 @@ export default function AlertBar() {
   }, []);
 
   useEffect(() => {
-    load();
+    const first = setTimeout(load, 0);
     const id = setInterval(load, 3000);
-    return () => clearInterval(id);
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+    };
   }, [load]);
 
   async function dismiss(a: Alert) {
@@ -70,7 +73,10 @@ export default function AlertBar() {
       {error && <div className="rounded-md border border-red-300 p-2 text-sm text-red-700">Could not switch: {error}</div>}
       {alerts.map((a) => (
         <div key={a.id} className={`flex flex-wrap items-center gap-3 rounded-md border px-3 py-2 text-sm ${style[a.level]}`}>
-          <span className="flex-1">{a.message}</span>
+          {/* Long alerts (spike explanations) are clamped; the full text is on hover. */}
+          <span className="line-clamp-2 flex-1" title={a.message}>
+            {a.message}
+          </span>
           {a.kind === "budget_warning" && a.extra?.suggestion && (
             <button
               onClick={() => switchModel(a)}

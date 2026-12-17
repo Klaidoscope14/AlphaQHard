@@ -1,0 +1,104 @@
+"""Spike detector loop: every 30 s, assess each app's spend per minute with
+Bayesian change-point detection; alert once when a spike starts (with the
+root-cause explanation) and once when it ends."""
+
+from __future__ import annotations
+
+import math
+import time
+import traceback
+from dataclasses import asdict
+
+from . import clients, config, store
+from .agent import explain
+from .changepoint import assess
+
+HISTORY_MINUTES = 120
+
+
+def settings_for(tenant: str) -> dict[str, dict]:
+    raw = store.all_items(store.SETTINGS, tenant)
+    return {k.removeprefix("APP#"): v for k, v in raw.items()}
+
+
+def app_settings(all_settings: dict[str, dict], app: str) -> dict:
+    s = {"wait_minutes": config.DEFAULT_WAIT_MINUTES, "min_usd_per_min": config.DEFAULT_MIN_USD_PER_MIN}
+    s.update(all_settings.get("*", {}))
+    s.update(all_settings.get(app, {}))
+    return s
+
+
+def announce_spike(tenant: str, app: str, a, ratio: float | None, minutes: list[int], now_ms: int, record: dict) -> None:
+    change_ms = minutes[a.change_minute_index] if a.change_minute_index is not None else now_ms
+    baseline = max(15, min(60, (a.change_minute_index or 30)))
+    why = explain(tenant, current_minutes=a.run_length, baseline_minutes=baseline, question=f"Why did {app}'s AI spend jump?")
+    text = why["ai_summary"] or why["calculated_summary"]
+    when = time.strftime("%H:%M", time.localtime(change_ms / 1000))
+    size = f"about {ratio:.1f}x its expected spend" if ratio else "spending from near zero"
+    message = (
+        f"Spike in {app}: {size} for {a.run_length} minutes "
+        f"({a.change_probability:.0%} probability the pattern changed around {when}). {text}"
+    )
+    clients.alert(
+        tenant, app, "warning", "spike", message,
+        probability=a.change_probability, ratio=ratio, change_ms=change_ms,
+        expected_high_usd_per_min=a.expected_high_usd_per_min, current_usd_per_min=a.current_usd_per_min,
+        explanation={k: why[k] for k in ("ai_summary", "ai_checked", "calculated_summary", "ai_note")},
+    )
+    record["explanation"] = why
+    print(f"[{tenant}] spike in {app}: p={a.change_probability:.3f} ratio={ratio} run={a.run_length}")
+
+
+def check_tenant(tenant: str) -> None:
+    series = clients.cost("/v1/series", tenant=tenant, minutes=HISTORY_MINUTES)
+    minutes = series["minutes"]
+    states = {k.removeprefix("APP#"): v for k, v in store.all_items(store.STATE, tenant).items()}
+    all_settings = settings_for(tenant)
+    now_ms = int(time.time() * 1000)
+
+    for app, usd in series["apps"].items():
+        if app == config.AGENT_APP:
+            continue  # don't alert on our own investigations
+        s = app_settings(all_settings, app)
+        a = assess(usd, wait_minutes=int(s["wait_minutes"]), min_usd_per_min=float(s["min_usd_per_min"]))
+        prev = states.get(app, {}).get("status", "normal")
+        record = {
+            "status": a.status,
+            "since_ms": states.get(app, {}).get("since_ms", now_ms) if a.status == prev else now_ms,
+            "checked_ms": now_ms,
+            "assessment": asdict(a),
+            "settings": s,
+            # Last hour of spend per minute, for the dashboard chart.
+            "minutes": minutes[-60:],
+            "usd_per_min": usd[-60:],
+        }
+
+        # Infinity (spend from nothing) is not valid JSON; store it as null.
+        ratio = a.ratio if math.isfinite(a.ratio) else None
+        record["assessment"]["ratio"] = ratio
+
+        if a.status == "spike" and prev != "spike":
+            # Save the spike first: if explaining or alerting fails, we must
+            # not re-run the (paid) investigation every 30 seconds.
+            store.put(store.STATE, tenant, f"APP#{app}", record)
+            try:
+                announce_spike(tenant, app, a, ratio, minutes, now_ms, record)
+            except Exception:
+                traceback.print_exc()
+        elif a.status != "spike" and prev == "spike":
+            clients.alert(tenant, app, "info", "spike_over", f"{app}: spending is back within its expected range.")
+            print(f"[{tenant}] spike over in {app}")
+        elif prev == "spike":
+            record["explanation"] = states.get(app, {}).get("explanation")
+        store.put(store.STATE, tenant, f"APP#{app}", record)
+
+
+def run() -> None:
+    print(f"spike detector started; checking every {config.DETECT_EVERY_S:.0f}s for tenants {config.TENANTS}")
+    while True:
+        for tenant in config.TENANTS:
+            try:
+                check_tenant(tenant)
+            except Exception:
+                traceback.print_exc()
+        time.sleep(config.DETECT_EVERY_S)

@@ -7,13 +7,17 @@ help:
 build: ## Build every part (Rust, Go, Python, dashboard, CDK)
 	cargo build --workspace
 	go build ./services/go/notification ./services/go/control ./services/go/optimisation ./services/go/account ./infra/...
-	# --no-editable: macOS can mark uv's link file hidden, and Python 3.13 skips hidden .pth files.
-	cd ai && uv run --no-editable ai
-	cd dashboard && npm run build
+	# Run from src/: macOS can mark uv's link file hidden, and Python 3.13 skips hidden .pth files.
+	cd ai && PYTHONPATH=src uv run --no-editable python -m ai
+	cd ai && PYTHONPATH=src uv run --no-editable pytest -q
+	cd dashboard && npx eslint src && npm run build
 	cd infra && cdk synth --quiet
 
-test: ## Run all Rust tests (no AI calls, no AWS)
+test: ## Run all tests: Rust, Go, Python (no AI calls, no AWS)
 	cargo test --workspace
+	cd services/go/control && go test ./...
+	cd services/go/optimisation && go test ./...
+	cd ai && PYTHONPATH=src uv run --no-editable pytest -q
 
 dev: ## Start everything locally: DynamoDB, proxy, ingestion, cost, dashboard
 	scripts/dev.sh

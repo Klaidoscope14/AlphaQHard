@@ -38,6 +38,9 @@ pub struct UsageEvent {
     pub streamed: bool,
     /// When the request started, in milliseconds since the Unix epoch.
     pub ts_ms: u64,
+    /// Why the answer ended, as the provider reported it ("stop", "length", ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_reason: Option<String>,
 }
 
 /// Token counts reported by the provider.

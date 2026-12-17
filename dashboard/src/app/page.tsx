@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import SpikePanel from "@/components/SpikePanel";
+import WhyPanel from "@/components/WhyPanel";
 
 type Totals = {
   cost_usd: number;
@@ -34,6 +36,15 @@ type Summary = {
   by_model: Labelled[];
   by_version: Labelled[];
   recent: Recent[];
+};
+
+type Forecast = {
+  month_spent_usd: number;
+  daily_rate_usd: number;
+  lookback_hours: number;
+  days_left: number;
+  month_end_usd: number;
+  method: string;
 };
 
 const REFRESH_MS = 3000;
@@ -129,6 +140,7 @@ function Breakdown({ title, rows }: { title: string; rows: Labelled[] }) {
 export default function ObservePage() {
   const [data, setData] = useState<Summary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [forecast, setForecast] = useState<Forecast | null>(null);
 
   useEffect(() => {
     let stop = false;
@@ -140,6 +152,8 @@ export default function ObservePage() {
         if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
         setData(body);
         setError(null);
+        const f = await fetch("/api/costs/forecast?tenant=dev", { cache: "no-store" }).then((r) => r.json());
+        if (!stop && f.total) setForecast(f.total);
       } catch (e) {
         if (!stop) setError(e instanceof Error ? e.message : "could not load costs");
       }
@@ -172,7 +186,7 @@ export default function ObservePage() {
 
       {data && (
         <>
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
             <Stat label="Spend today" value={usd(data.today.cost_usd)} />
             <Stat label="Requests today" value={num(data.today.requests)} />
             <Stat
@@ -185,12 +199,24 @@ export default function ObservePage() {
               value={num(data.today.input_tokens + data.today.output_tokens)}
               sub={`${num(data.today.input_tokens)} in / ${num(data.today.output_tokens)} out`}
             />
+            <Stat
+              label="Month-end forecast"
+              value={forecast ? usd(forecast.month_end_usd) : "…"}
+              sub={
+                forecast
+                  ? `estimate: ${usd(forecast.month_spent_usd)} so far + ${usd(forecast.daily_rate_usd)}/day × ${forecast.days_left.toFixed(1)} days`
+                  : undefined
+              }
+            />
           </div>
 
           <section className="mt-6 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
             <h2 className="mb-2 font-medium">Cost per minute, last hour</h2>
             <MinuteChart points={data.per_minute} />
           </section>
+
+          <SpikePanel />
+          <WhyPanel />
 
           <div className="mt-6 grid gap-4 md:grid-cols-2">
             <Breakdown title="By model (today)" rows={data.by_model} />

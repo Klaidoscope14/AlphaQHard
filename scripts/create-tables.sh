@@ -29,3 +29,5 @@ create budgets
 create limit_state
 create decisions
 create alerts
+create detection_state
+create detection_settings

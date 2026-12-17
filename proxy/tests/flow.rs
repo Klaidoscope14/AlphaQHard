@@ -43,7 +43,7 @@ async fn fake_provider(State(seen): State<Seen>, headers: axum::http::HeaderMap,
             .body(Body::from(SSE))
             .unwrap()
     } else {
-        Json(json!({"choices": [{"message": {"content": "Hello"}}],
+        Json(json!({"choices": [{"message": {"content": "Hello"}, "finish_reason": "length"}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 5}}))
         .into_response()
     }
@@ -192,6 +192,7 @@ async fn plain_request_is_counted_with_default_labels() {
     assert_eq!((ev.app.as_str(), ev.version.as_str()), ("default-app", "v1"));
     assert_eq!((ev.usage.input_tokens, ev.usage.output_tokens), (10, 5));
     assert!(!ev.streamed);
+    assert_eq!(ev.finish_reason.as_deref(), Some("length"));
 }
 
 #[tokio::test]

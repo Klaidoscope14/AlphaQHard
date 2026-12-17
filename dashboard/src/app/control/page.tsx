@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import SpikeSettings from "@/components/SpikeSettings";
 import {
   type AppView,
   type Budget,
@@ -210,13 +211,10 @@ const emptyBudget: Budget = {
 };
 
 function BudgetForm({ initial, onSaved }: { initial: Budget; onSaved: () => void }) {
+  // The parent remounts this form (via `key`) when a different budget is picked.
   const [b, setB] = useState(initial);
   const [limitUsd, setLimitUsd] = useState(String(initial.limit_nusd / NUSD));
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    setB(initial);
-    setLimitUsd(String(initial.limit_nusd / NUSD));
-  }, [initial]);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -313,9 +311,12 @@ export default function ControlPage() {
   }, []);
 
   useEffect(() => {
-    load();
+    const first = setTimeout(load, 0);
     const id = setInterval(load, 2000);
-    return () => clearInterval(id);
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+    };
   }, [load]);
 
   async function removeBudget(app: string) {
@@ -389,8 +390,10 @@ export default function ControlPage() {
             </tbody>
           </table>
         )}
-        <BudgetForm initial={editing} onSaved={() => { setEditing(emptyBudget); load(); }} />
+        <BudgetForm key={`${editing.app}:${editing.limit_nusd}:${editing.period}`} initial={editing} onSaved={() => { setEditing(emptyBudget); load(); }} />
       </section>
+
+      <SpikeSettings />
 
       {history.length > 0 && (
         <section className="mt-8 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">

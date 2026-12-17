@@ -9,6 +9,7 @@ use serde_json::Value;
 pub struct UsageScanner {
     pending: Vec<u8>,
     usage: Option<Usage>,
+    finish_reason: Option<String>,
 }
 
 impl UsageScanner {
@@ -21,10 +22,11 @@ impl UsageScanner {
     }
 
     /// Call once the stream has ended, to read a last line with no newline.
-    pub fn finish(mut self) -> Option<Usage> {
+    /// Returns the usage and why the answer ended, if the provider said.
+    pub fn finish(mut self) -> (Option<Usage>, Option<String>) {
         let rest = std::mem::take(&mut self.pending);
         self.read_line(&rest);
-        self.usage
+        (self.usage, self.finish_reason)
     }
 
     fn read_line(&mut self, line: &[u8]) {
@@ -38,8 +40,16 @@ impl UsageScanner {
             if let Some(u) = chunk.get("usage").and_then(Usage::from_openai) {
                 self.usage = Some(u);
             }
+            if let Some(r) = finish_reason(&chunk) {
+                self.finish_reason = Some(r);
+            }
         }
     }
+}
+
+/// The first choice's `finish_reason`, if set (OpenAI format).
+pub fn finish_reason(v: &Value) -> Option<String> {
+    v.get("choices")?.get(0)?.get("finish_reason")?.as_str().map(str::to_string)
 }
 
 #[cfg(test)]
@@ -48,7 +58,7 @@ mod tests {
 
     const STREAM: &str = concat!(
         "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n",
-        "data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"length\"}]}\n\n",
         "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":38,\"completion_tokens\":18,",
         "\"completion_tokens_details\":{\"reasoning_tokens\":13}}}\n\n",
         "data: [DONE]\n\n"
@@ -58,8 +68,10 @@ mod tests {
     fn finds_usage_in_one_piece() {
         let mut s = UsageScanner::default();
         s.feed(STREAM.as_bytes());
-        let u = s.finish().unwrap();
+        let (u, reason) = s.finish();
+        let u = u.unwrap();
         assert_eq!((u.input_tokens, u.output_tokens, u.reasoning_tokens), (38, 18, 13));
+        assert_eq!(reason.as_deref(), Some("length"));
     }
 
     #[test]
@@ -69,13 +81,13 @@ mod tests {
         for piece in STREAM.as_bytes().chunks(7) {
             s.feed(piece);
         }
-        assert_eq!(s.finish().unwrap().input_tokens, 38);
+        assert_eq!(s.finish().0.unwrap().input_tokens, 38);
     }
 
     #[test]
     fn no_usage_is_none() {
         let mut s = UsageScanner::default();
         s.feed(b"data: {\"choices\":[]}\n\ndata: [DONE]");
-        assert!(s.finish().is_none());
+        assert!(s.finish().0.is_none());
     }
 }

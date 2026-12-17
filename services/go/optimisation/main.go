@@ -1,7 +1,164 @@
+// Optimisation service: savings ideas from real usage, and GPU server cards
+// (AWS prices and the account's GPU limits, read-only).
 package main
 
-import "fmt"
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"time"
+)
+
+type server struct {
+	http       *http.Client
+	apiKey     string
+	costURL    string
+	pricesFile string
+	gpus       *gpuCatalog
+}
+
+func env(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *server) authed(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-api-key") != s.apiKey {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "bad api key"})
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (s *server) getJSON(ctx context.Context, path string, q url.Values, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.costURL+path+"?"+q.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := s.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("cost service returned %d", resp.StatusCode)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+func (s *server) loadPrices() (Prices, error) {
+	raw, err := os.ReadFile(s.pricesFile)
+	if err != nil {
+		return nil, err
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return nil, err
+	}
+	p := Prices{}
+	for prov, models := range all {
+		if len(prov) > 0 && prov[0] == '_' {
+			continue // comments
+		}
+		var m map[string]Price
+		if err := json.Unmarshal(models, &m); err != nil {
+			return nil, err
+		}
+		p[prov] = m
+	}
+	return p, nil
+}
+
+// GET /v1/recommendations?tenant=dev — ideas from the last 24 hours of requests.
+func (s *server) recommendations(w http.ResponseWriter, r *http.Request) {
+	tenant := envOr(r.URL.Query().Get("tenant"), "dev")
+	now := time.Now()
+	q := url.Values{"tenant": {tenant}, "from_ms": {fmt.Sprint(now.Add(-24 * time.Hour).UnixMilli())}, "to_ms": {fmt.Sprint(now.UnixMilli())}}
+	var body struct {
+		Requests  []Request `json:"requests"`
+		Truncated bool      `json:"truncated"`
+	}
+	if err := s.getJSON(r.Context(), "/v1/requests", q, &body); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	prices, err := s.loadPrices()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read prices: " + err.Error()})
+		return
+	}
+	recs := recommend(body.Requests, prices, 1)
+	if recs == nil {
+		recs = []Rec{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tenant": tenant, "requests_analysed": len(body.Requests), "period_hours": 24,
+		"sample_truncated": body.Truncated, "recommendations": recs,
+	})
+}
+
+// GET /v1/gpus?tenant=dev — GPU cards with prices and whether the account's limits allow them.
+func (s *server) gpuCards(w http.ResponseWriter, r *http.Request) {
+	tenant := envOr(r.URL.Query().Get("tenant"), "dev")
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	cards, quotas, warn := s.gpus.get(ctx)
+	var forecast struct {
+		Total struct {
+			MonthEndUSD float64 `json:"month_end_usd"`
+			DailyRate   float64 `json:"daily_rate_usd"`
+		} `json:"total"`
+	}
+	_ = s.getJSON(ctx, "/v1/forecast", url.Values{"tenant": {tenant}}, &forecast)
+	if cards == nil {
+		cards = []GPUCard{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"region": s.gpus.region, "cards": cards, "quotas": quotas, "warning": warn,
+		"api_month_end_usd": forecast.Total.MonthEndUSD, "api_daily_rate_usd": forecast.Total.DailyRate,
+		"hours_per_month":   HoursPerMonth,
+		"quota_request_url": "https://console.aws.amazon.com/servicequotas/home/services/ec2/quotas/" + quotaGandVT,
+	})
+}
+
+func envOr(v, d string) string {
+	if v == "" {
+		return d
+	}
+	return v
+}
 
 func main() {
-	fmt.Println("optimisation service: hello")
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	s := &server{
+		http:       &http.Client{Timeout: 15 * time.Second},
+		apiKey:     env("AQ_API_KEY", "dev-key"),
+		costURL:    env("COST_URL", "http://127.0.0.1:8082"),
+		pricesFile: env("PRICES_FILE", "config/prices.json"),
+		gpus:       &gpuCatalog{region: env("GPU_REGION", "ap-south-1")},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /v1/recommendations", s.authed(s.recommendations))
+	mux.HandleFunc("GET /v1/gpus", s.authed(s.gpuCards))
+	listen := env("OPTIMISE_LISTEN", "127.0.0.1:8087")
+	slog.Info("optimisation service started", "listen", listen)
+	if err := http.ListenAndServe(listen, mux); err != nil {
+		slog.Error("server stopped", "err", err)
+		os.Exit(1)
+	}
 }
