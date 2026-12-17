@@ -1,0 +1,286 @@
+# PRD: AI Agent Cost Monitoring and Optimisation Platform
+
+**Working name:** to be decided (repo: AlphaQHard)
+**Status:** Draft v1, 18 Dec 2026
+**Event:** Winter Hacks (WeMakeDevs × AWS Builder Center), 17–20 Dec 2026, submission by 20 Dec midnight IST
+**Related files:** `architecture/00-overview.mmd` to `architecture/20-ai-communication.mmd`, `market-research.md`
+
+---
+
+## 1. Summary
+
+Companies that put AI agents into production cannot predict or control what those agents cost. One question might take an agent 2 steps; the next might take 20. Bills spike on busy days, and a single agent stuck in a loop can burn money for hours before anyone notices.
+
+Our product is a **cost monitoring and optimisation platform for AI agents running on AWS**. A customer connects in about two minutes, without changing code: one CloudFormation stack places our **proxy** (a Layer 7 AI gateway) in their own AWS account, and their AI apps are pointed at it by changing one setting. From then on, every AI call is counted, checked against the customer's rules and, when they choose, switched, held or stopped.
+
+It has three parts:
+
+| Part | Question it answers |
+|---|---|
+| **Observability** | What are we spending, on what, and why did it change? |
+| **Controllability** | How do we stop spend going over budget without breaking the product? |
+| **Optimisation** | How do we spend less for the same result? |
+
+---
+
+## 2. Problem
+
+### 2.1 What customers face
+1. **Unpredictable bills.** Agents work in loops, so cost per request varies widely, and monthly bills are hard to forecast.
+2. **Waste.** Many apps send easy questions to large, expensive models.
+3. **Late discovery.** AWS billing data arrives hours later, so overspend is found after the money is gone.
+4. **No safe way to act.** Teams can see a spike, but stopping an agent in production is risky and manual.
+5. **No link between cost and releases.** When a new version of a product makes AI cost jump, nobody can tell which change caused it.
+
+### 2.2 Evidence
+- AWS announced Bedrock Gateway (dollar spend caps) and Smart Routing (cheap models for easy questions, 40–50% lower cost in AWS's early results) on 1 Dec 2026, both in **gated, invite-only preview** with no public pricing. [About Amazon](https://www.aboutamazon.com/news/aws/amazon-bedrock-gateway-smart-routing-reduced-ai-costs)
+- Gartner (March 2026) warns that leaders face substantial cost overruns from LLM-based agent initiatives. [Gartner abstract](https://www.gartner.com/en/documents/7527385)
+- Google Cloud noted that traditional cost tools "typically alert managers, but don't enforce budget caps." [Google Cloud](https://cloud.google.com/blog/topics/cost-management/introducing-spend-caps-ai-cost-visibility-next26/)
+- Many vendors launched agent budget features in 2026 (Portal26, Harness, Airia, Cognition, Cloudflare), which shows real demand. See section 4.
+
+**Not yet proven:** that customers would pay for *our* product. No "I'd pay for this" quotes were found during research.
+
+---
+
+## 3. Goals and non-goals
+
+### 3.1 Goals
+1. Connect a customer's AI apps in **under 2 minutes, with no code changes, in any language**.
+2. Show the cost of every AI call **within seconds**, not hours.
+3. Let customers set rules once, then **enforce them automatically** (switch model, hold, stop, cut loops).
+4. Explain **why** cost changed, in plain English, down to the product version, model and end user.
+5. Recommend concrete savings, including whether to self-host on GPUs.
+6. **Never break the customer's app**, and never take prompts out of their account.
+
+### 3.2 Non-goals
+- We do not host or deploy the customer's app (unlike Porter).
+- We do not provide general cloud cost management for non-AI services.
+- We do not judge the quality of AI answers.
+- We do not make spending decisions the customer has not set a rule for.
+
+---
+
+## 4. Competitors and how we differ
+
+| Company | How customers connect | What they offer |
+|---|---|---|
+| Helicone | Change base URL + one header | Cost per model and user, alerts (status unclear in 2026) |
+| Portkey (acquired by Palo Alto Networks, May 2026) | Base URL swap | Cost per call, gateway features |
+| LiteLLM | Self-hosted proxy (Docker + Postgres) | Budgets per key, user, team, organisation |
+| Cloudflare AI Gateway | Base URL change | Spend limits per user/team/app; **block or route to cheaper model** (since June 2026) |
+| Datadog LLM Observability / AI Gateway | `ddtrace` auto-instrumentation; gateway | Tracing, budgets per user |
+| OpenLLMetry, OpenLIT, Langfuse | OpenTelemetry SDKs / operator | Observability, no enforcement |
+| AWS Bedrock Gateway | Gated preview | Dollar caps per user/role, smart routing |
+
+Sources: [Cloudflare spend limits](https://developers.cloudflare.com/ai-gateway/features/spend-limits), [Datadog auto-instrumentation](https://docs.datadoghq.com/llm_observability/instrumentation/auto_instrumentation/), [TrueFoundry on LiteLLM](https://www.truefoundry.com/blog/helicone-vs-litellm), [LLM gateway comparison](https://baeseokjae.github.io/posts/llm-gateway-comparison-2026/).
+
+**Not unique to us:** cost tracking, per-user spend limits, switching to a cheaper model at a limit, loop detection.
+
+**Our differentiators** (not found in the products checked; not an exhaustive search):
+1. **The proxy runs inside the customer's AWS account.** Prompts never leave it, and Bedrock requests are re-signed with the customer's own role.
+2. **Cost per product version**, with **rollback** and a **pre-launch cost check** before a new version goes live.
+3. **One-click discovery** of the AI apps in an AWS account.
+4. **Self-host vs API advice** using real GPU prices and the customer's real GPU limits, with a "Launch for me" option.
+
+---
+
+## 5. Users
+
+| Persona | Who | What they want |
+|---|---|---|
+| **Platform / DevOps engineer** (primary) | Runs the company's AWS and AI apps | Two-minute setup, nothing that can break production |
+| **Engineering manager** | Owns the AI feature and its budget | Clear numbers, alerts, the ability to approve stop/continue |
+| **Finance / FinOps** | Pays the bill | Forecasts, per-team and per-product cost |
+
+**Target customer:** a company running one or more AI agents in production on AWS, spending enough on AI that a surprise bill matters.
+
+---
+
+## 6. User journey
+
+### 6.1 Setup (about 2 minutes)
+1. **Sign up** with Google or GitHub.
+2. **Enter AWS account ID and click once.** A CloudFormation stack creates, in the customer's account:
+   - our **proxy** (2 copies on ECS Fargate, private network only),
+   - a **permission role** our platform can borrow,
+   - a small **S3 bucket** for sample requests.
+3. **Tick your AI apps.** We list Lambda functions and ECS services, score clues (Bedrock permissions, `OPENAI_API_KEY`-style setting names, AI libraries) and pre-tick the likely ones. The customer confirms.
+4. **Done.** We change one setting on each ticked app so its AI calls go to the proxy. Costs appear within a minute.
+
+### 6.2 Later, only when useful
+- A budget is **suggested** from real spend after a few days, accepted with one click.
+- Slack/Teams alerts, rollback and GPU features are offered when first needed.
+
+### 6.3 Example: Christmas sale day
+1. Traffic jumps tenfold. After 10 minutes of high spend, a **spike alert** arrives with an AI explanation: "92% of the increase comes from the gift-recommendation feature in version 2.3."
+2. At **80%** of budget, Slack suggests a cheaper model; one click switches it within seconds.
+3. At **100%**, new requests are held and the user chooses **Stop** or **Continue**.
+4. Before launching version 2.4, the **pre-launch check** shows it will cost 18% less.
+
+---
+
+## 7. Features and requirements
+
+Priority: **P0** = must work in the hackathon demo, **P1** = build if time allows, **P2** = in the architecture, later.
+
+### 7.1 Observability
+
+**F1. Cost dashboard** (P0)
+- Shows spend now, forecast to month end, and cost per product version, model and end user.
+- "Why did cost change?" button gives a plain-English answer from the root cause agent.
+- *Acceptance:* a request through the proxy appears on the dashboard within 10 seconds with correct cost (tokens × current price).
+
+**F2. Spike alerts with a wait time** (P0)
+- Alert only if spend stays above normal for X minutes (customer sets X).
+- *Acceptance:* a 1-minute burst does not alert when X = 5; a 6-minute rise does.
+
+**F3. Runaway loop detector** (P1)
+- Flags a conversation where the same tool is called with the same arguments repeatedly; cuts that conversation if the rule is on (on by default).
+- *Acceptance:* a test agent stuck in a loop is cut within 5 seconds of crossing the threshold.
+
+### 7.2 Controllability
+
+The customer sets rules once; we enforce them automatically. We never act without a rule the customer set or accepted.
+
+**F4. Early warning at 80%** (P0)
+- Notify the user and suggest a cheaper model with the estimated saving; one-click switch, or automatic if the rule says so.
+- *Acceptance:* after "Switch", new requests use the new model within 10 seconds.
+
+**F5. At 100%: hold, then stop or continue** (P0)
+- New requests wait in the proxy; the user chooses Stop or Continue. If no answer before the timeout, the customer's default applies.
+- *Acceptance:* held requests are released in order on Continue, and receive a clear error on Stop.
+
+**F6. Roll back** (P1)
+- **AI settings** (model, prompt, limits): instant rollback through the proxy.
+- **Product code**: rollback through our role (Lambda alias, ECS service revision) after user approval (P2).
+
+**F7. Pre-launch cost check** (P1)
+- Replays about 50 saved sample requests on the new settings and reports expected cost versus current.
+
+### 7.3 Optimisation
+
+**F8. Saving suggestions** (P1)
+- Daily recommendations: cheaper model for easy requests, Bedrock **Flex** (50% cheaper on supported models), **Batch** for answers that can wait 24h+, prompt caching.
+- Only suggests Flex for models whose model card lists it.
+
+**F9. Self-host vs API and GPU launcher** (P1 cards, P2 launch)
+- Customer enters expected users and what the agent does; we list options with monthly cost (API, GPU on-demand, GPU Spot).
+- We check the customer's GPU limit through Service Quotas.
+  - **Limit high enough:** cards with a **Launch for me** button; starts after the user confirms the hourly cost; auto-stops when idle.
+  - **Limit 0 or too low:** read-only cards with a link to request a higher limit and steps to start it themselves.
+- Example Mumbai prices (AWS Price List, Dec 2026): g4dn.xlarge $0.58/hr, g6.xlarge $0.97/hr, g5.xlarge $1.21/hr, g6e.xlarge $2.24/hr, p4d.24xlarge $26.34/hr, p5.48xlarge $66.05/hr.
+
+### 7.4 Platform
+
+**F10. App discovery and one-click setup** (P0 for Lambda, P1 for ECS, P2 for EKS)
+**F11. Notifications**: email (default), Slack, Teams, live dashboard alerts (P0 email + dashboard).
+**F12. Accounts**: organisations, teams, roles, API keys (P0 basic).
+
+---
+
+## 8. Architecture
+
+Full diagrams: `architecture/00-overview.mmd` (start here) and one file per part.
+
+### 8.1 Customer side
+- **Proxy:** Layer 7 HTTPS reverse proxy (AI gateway), Rust, 2 copies on ECS Fargate in the customer's private network. Reads requests in OpenAI, Anthropic and Bedrock formats; re-signs Bedrock requests (SigV4) with the customer role; passes streaming answers through; counts tokens; applies rules from a local copy refreshed every few seconds; holds requests at 100%.
+- **Permission role:** used by our platform for app discovery, GPU checks/launch, code rollback, bill reconciliation.
+- **S3 bucket:** sample requests for the pre-launch check. Prompts stay here.
+
+### 8.2 Our platform (AWS, Mumbai)
+- **Front door:** API Gateway (+ WAF, Cognito), dashboard (Next.js on Amplify), status page (Lightsail).
+- **Microservices:**
+
+| Service | Language / runtime | Job |
+|---|---|---|
+| Ingestion | Rust, Fargate | Receive usage from proxies, validate, put on Kinesis |
+| Cost | Rust, Lambda | Tokens × price; per-minute totals; daily bill check |
+| Limit | Rust, Fargate | Budgets and rules (Cedar); serves rules to proxies |
+| Detection | Rust, Lambda | Spikes (with wait time), loops |
+| Notification | Go, Lambda | Email/SMS (SNS), Slack/Teams, live dashboard (AppSync Events) |
+| Control | Go, Lambda + Step Functions | User decisions, rollback, pre-launch check, GPU launch |
+| Optimisation | Go, Lambda + EC2 benchmark | Price list, Flex support, self-host calculator |
+| Account | Go, Lambda + RDS | Sign-up, organisations, keys, CloudFormation link, discovery |
+| AI | Python, AgentCore + SageMaker | Root cause and recommendation agents (Strands), forecast model |
+
+- **Communication:** API Gateway for outside callers; Kinesis for usage; EventBridge for business events (`spend.updated`, `limit.close`, `limit.hit`, `spike.detected`, `loop.detected`, `decision.made`, `model.switched`, `price.updated`, `rca.completed`, `recommendations.ready`, `forecast.updated`); read-only internal APIs for agent tools. Every message carries customer ID and a unique ID; failures go to dead-letter queues.
+- **AI layer access:** agents read through AgentCore Gateway MCP tools (`get_costs`, `get_versions`, `get_prices`, `query_history`, `search_events`), read-only, enforced by Cedar policy.
+- **Data:** DynamoDB (live), RDS PostgreSQL (accounts), S3 + Athena + Glue (history), OpenSearch (event search).
+- **Infrastructure as code:** AWS CDK in Go.
+
+### 8.3 Tools from the Winter Hacks list
+Open source: Strands Agents, Cedar, SAM CLI, LocalStack, Finch, Corretto, OpenSearch, PartyRock, Firecracker (indirect, under Lambda/Fargate), EKS Anywhere (later).
+AWS: Lambda, API Gateway, ECS Fargate, EC2, Lightsail, Amplify, S3, DynamoDB, RDS, Cognito, SageMaker AI.
+Plus: Bedrock, AgentCore, Kinesis, Firehose, EventBridge, Step Functions, SQS, SNS, AppSync, Athena, Glue, CloudFront, WAF, ECR, CDK, CloudFormation, IAM, KMS, Secrets Manager, CloudWatch, X-Ray, CloudTrail, GuardDuty, Cost Explorer, Price List API, Service Quotas.
+See `architecture/16-tool-checklist.mmd`.
+
+---
+
+## 9. Non-functional requirements
+
+| Area | Requirement |
+|---|---|
+| Added delay | Rule check under 1 ms; total added delay about 1–2 ms per request (proxy in same private network) |
+| Availability | Proxy runs 2+ copies; if all fail, apps fall back to calling the model directly |
+| Fail-open | If our platform is unreachable, the proxy keeps forwarding with the last known rules and buffers usage |
+| Privacy | Prompts and answers never leave the customer's account; only numbers (tokens, cost, model, version, IDs) reach us |
+| Security | Borrowed IAM role (no stored keys); customer can revoke by deleting the role; KMS encryption; CloudTrail logging |
+| Freshness | Usage visible on dashboard within 10 s; rules reach proxies within 10 s |
+| Accuracy | Our computed cost reconciled daily against AWS billing data |
+| Multi-tenancy | Every record keyed by customer ID; per-customer rate limits at API Gateway |
+
+---
+
+## 10. Success metrics
+
+**Product**
+- Time from sign-up to first cost on dashboard: under 2 minutes (median).
+- Share of customers who set at least one rule in week 1.
+- Savings accepted: total estimated monthly saving from applied recommendations.
+- Zero customer outages caused by the proxy.
+
+**Hackathon**
+- Demo shows end to end, live: setup → cost appears → spike alert with explanation → switch model → hold and continue.
+- Writeup lists every AWS tool used and where.
+
+---
+
+## 11. Hackathon scope (18–20 Dec)
+
+| Build for the demo (P0) | Show as designed, not built (P1/P2) |
+|---|---|
+| Proxy (Rust) for Bedrock + OpenAI-format APIs, on Fargate | EKS discovery, code rollback |
+| One-click CloudFormation stack + Lambda app discovery | EKS Anywhere on-premise edition |
+| Ingestion, Cost, Limit (Cedar), Detection (spike), Notification (email + dashboard) | Daily bill reconciliation |
+| Control: switch model, hold → stop/continue (Step Functions) | GPU "Launch for me" |
+| Root cause agent (Strands on Bedrock) | SageMaker forecast (simple moving average instead) |
+| Dashboard: Observe + Control pages | OpenSearch, Kinesis (DynamoDB streams instead), Athena |
+| GPU cards (read-only) from Price List API | PartyRock mini-app |
+| Sample apps: Python and Java (Corretto) through the proxy | |
+
+**Demo story (under 3 minutes):** Christmas sale on a shop's AI support agent, as in section 6.3.
+
+**Cost guard:** the AWS account has $0 credits until the organisers' $100 code is redeemed. Use pay-per-use services; turn off Fargate, EC2 and any SageMaker endpoint after recording; no NAT gateway. Estimated build cost $15–40 (estimate).
+
+---
+
+## 12. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Crowded market (Cloudflare, Datadog, Portkey, AWS's own previews) | Lead with the four differentiators in section 4 |
+| Proxy outage breaks customer AI calls | 2+ copies, fail-open, fallback to direct calls |
+| Customers' infrastructure code undoes our setting on next deploy | Detect drift; show the one line to add to CDK/Terraform |
+| Bedrock re-signing or streaming bugs | Test Bedrock first; keep OpenAI-format path as backup |
+| 4-day timeline with Rust | Build the proxy on an existing framework (e.g. Pingora) if it fits; cut P1 items early |
+| AWS spend with no credits | Cost guard in section 11; Zero spend budget alert |
+| End-user cost needs app cooperation | Optional label header; everything else works without it |
+
+---
+
+## 13. Open questions
+1. Product name.
+2. Pricing model: per request tracked, percentage of AI spend saved, or flat per account?
+3. Is GPU "Launch for me" worth the extra permission customers must grant?
+4. Should rules ever act without a customer-set rule in emergencies (e.g. a hard loop ceiling)? Current answer: only through defaults the customer accepts at sign-up.
+5. Which framework for the proxy: build on tokio/hyper, or start from Pingora?
