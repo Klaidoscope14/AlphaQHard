@@ -1,0 +1,10 @@
+{
+  "agent": "amazon-pm-panelist",
+  "completed_at": "2026-12-12T05:17:49Z",
+  "outputs": [
+    "workspace/panel/amazon-pm-panelist.md"
+  ],
+  "notes": "",
+  "attempt": 1,
+  "mode": "custom"
+}

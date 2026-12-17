@@ -1,0 +1,16 @@
+flowchart LR
+  U["New customer"] --> SIGN["Sign up<br/>Cognito"]
+  SIGN --> ORG
+
+  subgraph ACC["ACCOUNT SERVICE - Go"]
+    direction TB
+    ORG["Create organisation + team"]
+    KEY["Create SDK API key<br/>stored hashed"]
+    STACK["Create one-click CloudFormation link"]
+    ORG --> KEY
+    KEY --> STACK
+  end
+
+  STACK --> CUST["Customer runs stack in their AWS account<br/>creates IAM role, hold queue, runner"]
+  CUST -->|"stack done"| CONF["Account connected"]
+  ORG --> DB[("Organisations, users, keys<br/>DynamoDB")]

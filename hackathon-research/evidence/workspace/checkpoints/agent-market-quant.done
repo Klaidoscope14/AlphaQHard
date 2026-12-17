@@ -1,0 +1,16 @@
+{
+  "agent": "market-quant",
+  "completed_at": "2026-12-11T14:46:05Z",
+  "outputs": [
+    "workspace/stock/findings.jsonl",
+    "workspace/stock/summary.md",
+    "workspace/stock/prices.csv",
+    "workspace/stock/metrics.csv",
+    "workspace/stock/large_moves.csv",
+    "workspace/stock/earnings_moves.csv",
+    "workspace/stock/amzn_vs_peers.html"
+  ],
+  "notes": "15 findings; CLI exit 0",
+  "attempt": 1,
+  "mode": "general-purpose-fallback"
+}

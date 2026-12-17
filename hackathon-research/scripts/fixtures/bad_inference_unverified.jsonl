@@ -1,0 +1,6 @@
+{"id": "DL-001", "claim": "UNVERIFIED: rumour", "category": "investment:ai", "internal_or_external": "n/a", "evidence_url": "", "source_date": "", "confidence": "low", "notes": ""}
+{"id": "DL-002", "claim": "Fact.", "category": "partnership:ai", "internal_or_external": "n/a", "evidence_url": "https://aws.amazon.com/blogs/aws/x", "source_date": "2026-03-02", "confidence": "high", "notes": ""}
+{"id": "DL-003", "claim": "Fact.", "category": "partnership:ai", "internal_or_external": "n/a", "evidence_url": "https://aws.amazon.com/blogs/aws/x", "source_date": "2026-03-02", "confidence": "high", "notes": ""}
+{"id": "DL-004", "claim": "Fact.", "category": "partnership:ai", "internal_or_external": "n/a", "evidence_url": "https://aws.amazon.com/blogs/aws/x", "source_date": "2026-03-02", "confidence": "high", "notes": ""}
+{"id": "DL-005", "claim": "Fact.", "category": "partnership:ai", "internal_or_external": "n/a", "evidence_url": "https://aws.amazon.com/blogs/aws/x", "source_date": "2026-03-02", "confidence": "high", "notes": ""}
+{"id": "DL-006", "claim": "Inference: x.", "category": "gap_signal:ai", "internal_or_external": "n/a", "evidence_url": "https://aws.amazon.com/blogs/aws/x", "source_date": "2026-03-02", "confidence": "high", "notes": "Inference: from DL-001"}

@@ -1,0 +1,18 @@
+flowchart LR
+  subgraph DET["DETECTION SERVICE - Rust"]
+    direction TB
+    SPIKE{"Spending faster than normal?"}
+    WAIT{"Still high after X minutes?<br/>user sets X"}
+    LOOP{"Same tool called with same arguments<br/>again and again in one conversation?"}
+    SPIKE -->|"yes"| WAIT
+  end
+
+  BUSIN["Event bus<br/>spend updated"] --> SPIKE
+  KIN["Usage stream"] --> LOOP
+
+  SPIKE -->|"no"| IGN["Ignore"]
+  WAIT -->|"no, short burst"| IGN
+  WAIT -->|"yes"| SPK["spike event"]
+  LOOP -->|"yes"| LP["runaway loop event<br/>user can stop that conversation"]
+  SPK --> BUSOUT["Event bus"]
+  LP --> BUSOUT

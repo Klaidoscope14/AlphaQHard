@@ -1,0 +1,11 @@
+{
+  "agent": "eng-blog-miner",
+  "completed_at": "2026-12-11T14:48:35Z",
+  "outputs": [
+    "workspace/eng_blogs/findings.jsonl",
+    "workspace/eng_blogs/summary.md"
+  ],
+  "notes": "31 findings, 6 groups",
+  "attempt": 1,
+  "mode": "general-purpose-fallback"
+}

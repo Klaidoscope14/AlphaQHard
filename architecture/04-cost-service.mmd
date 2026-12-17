@@ -1,0 +1,19 @@
+flowchart LR
+  KIN["Usage stream"] --> CALC
+
+  subgraph COST["COST SERVICE - Rust"]
+    direction TB
+    CALC["Work out cost<br/>tokens x price x tier"]
+    AGG["Add up every minute<br/>per customer, version, end user, model"]
+    API["Cost API<br/>cost now, per version, per user"]
+    RECON["Daily bill check<br/>our numbers vs AWS bill"]
+    CALC --> AGG
+  end
+
+  PRICES["Price list<br/>owned by Optimisation Service"] -.-> CALC
+  AGG --> DB[("Cost tables<br/>DynamoDB")]
+  AGG -->|"spend updated"| BUS["Event bus"]
+  GW["API Gateway<br/>/v1/costs"] --> API
+  API --> DB
+  RECON -->|"Cost Explorer, via customer role"| CUST["Customer AWS account"]
+  RECON --> DB

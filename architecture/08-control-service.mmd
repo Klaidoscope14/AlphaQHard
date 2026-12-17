@@ -1,0 +1,18 @@
+flowchart LR
+  GW["API Gateway<br/>/v1/decisions, /v1/versions"] --> DEC
+
+  subgraph CTL["CONTROL SERVICE - Go"]
+    direction TB
+    DEC["Decision API<br/>user's choice"]
+    WF{"Decision workflow<br/>Step Functions<br/>waits for user, default on timeout"}
+    PRE["Pre-launch cost check<br/>replays 50 past requests on the new version"]
+    DEC --> WF
+  end
+
+  WF -->|"switch to cheaper model"| SW["model switched event<br/>SDK picks it up"]
+  WF -->|"continue or stop"| RUN["Customer account<br/>runner releases or drops held requests"]
+  WF -->|"roll back"| RB["Previous product version<br/>via customer IAM role"]
+  DEC --> VDB[("Versions + decisions<br/>DynamoDB")]
+  GW -->|"test new version"| PRE
+  PRE --> RUN
+  PRE --> REP["Report: new vs current cost"]

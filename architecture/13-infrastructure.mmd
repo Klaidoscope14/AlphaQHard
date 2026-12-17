@@ -1,0 +1,46 @@
+flowchart TB
+  subgraph IAC["ALL INFRASTRUCTURE WRITTEN AS CODE - AWS CDK in Go - region Mumbai"]
+    direction TB
+
+    subgraph EDGE["Front door"]
+      direction LR
+      A1["CloudFront + WAF"]
+      A2["API Gateway"]
+      A3["Cognito"]
+      A4["Amplify Hosting"]
+    end
+
+    subgraph RUN["Where services run"]
+      direction LR
+      B1["Lambda arm64<br/>Rust and Go services"]
+      B2["Bedrock AgentCore Runtime<br/>Python AI service"]
+      B3["Step Functions<br/>decision workflows"]
+    end
+
+    subgraph MOVE["How data moves"]
+      direction LR
+      C1["Kinesis<br/>usage stream"]
+      C2["EventBridge<br/>event bus"]
+      C3["SQS<br/>dead-letter queues"]
+      C4["Firehose<br/>to S3"]
+    end
+
+    subgraph KEEP["Where data lives"]
+      direction LR
+      D1["DynamoDB<br/>tables per service"]
+      D2["S3<br/>history in Parquet"]
+      D3["Athena + Glue<br/>query history"]
+    end
+
+    subgraph SAFE["Security and monitoring"]
+      direction LR
+      E1["KMS + Secrets Manager"]
+      E2["CloudTrail + GuardDuty"]
+      E3["CloudWatch + X-Ray<br/>alarms"]
+    end
+
+    EDGE --> RUN
+    RUN --> MOVE
+    MOVE --> KEEP
+    KEEP --> SAFE
+  end

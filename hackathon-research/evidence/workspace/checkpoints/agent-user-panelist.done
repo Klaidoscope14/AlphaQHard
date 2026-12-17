@@ -1,0 +1,10 @@
+{
+  "agent": "user-panelist",
+  "completed_at": "2026-12-12T05:17:50Z",
+  "outputs": [
+    "workspace/panel/user-panelist.md"
+  ],
+  "notes": "",
+  "attempt": 1,
+  "mode": "custom"
+}

@@ -1,0 +1,46 @@
+flowchart TB
+
+  subgraph CLIENTS["1 - WHO USES IT"]
+    direction LR
+    CAPP["Customer's AI app<br/>with our SDK inside"]
+    DASH["Dashboard website<br/>Next.js, TypeScript"]
+  end
+
+  MODELS["AI models<br/>Bedrock, OpenAI, Anthropic, Google"]
+
+  GW["2 - API GATEWAY<br/>one front door: checks who you are, limits traffic, routes to the right service"]
+
+  subgraph SVC["3 - MICROSERVICES"]
+    direction LR
+    S1["Ingestion<br/>Rust"]
+    S2["Cost<br/>Rust"]
+    S3["Limit<br/>Rust"]
+    S4["Detection<br/>Rust"]
+    S5["Notification<br/>Go"]
+    S6["Control<br/>Go"]
+    S7["Optimisation<br/>Go"]
+    S8["Account<br/>Go"]
+  end
+
+  subgraph AIL["4 - AGENTIC AI / ML"]
+    S9["AI Service<br/>Python, Strands Agents<br/>root cause, recommendations, forecast"]
+  end
+
+  BUS["5 - EVENT BUS + USAGE STREAM<br/>EventBridge + Kinesis<br/>services talk through here, never call each other directly"]
+
+  subgraph INFRA["6 - SHARED AWS INFRASTRUCTURE"]
+    direction LR
+    I1["DynamoDB<br/>each service has its own tables"]
+    I2["S3 + Athena<br/>cost history"]
+    I3["Cognito<br/>sign-in"]
+    I4["CloudWatch<br/>monitoring"]
+  end
+
+  CAPP -->|"AI calls go straight to the model"| MODELS
+  CAPP -->|"usage reports + limit checks"| GW
+  DASH -->|"all screens"| GW
+  GW --> SVC
+  GW --> AIL
+  SVC <--> BUS
+  AIL <--> BUS
+  SVC -->|"each service stores its own data"| INFRA

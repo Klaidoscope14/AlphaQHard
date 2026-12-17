@@ -1,0 +1,18 @@
+flowchart TB
+  GW["API Gateway<br/>/v1/ai: why did cost change?"] --> RCA
+  SCHED["Daily schedule"] --> RECA
+  SCHED --> FC
+
+  subgraph AI["AI SERVICE - Python, Strands Agents on Bedrock AgentCore"]
+    direction LR
+    RCA["Root cause agent"]
+    RECA["Recommendation agent"]
+    FC["Forecast model"]
+  end
+
+  AI --> TOOLS["Agent tools<br/>read cost history, versions, prices"]
+  AI --> LLM["Bedrock model<br/>Nova 2 Lite or Claude Haiku"]
+
+  RCA -->|"plain-English answer"| ANS["Dashboard"]
+  RECA -->|"savings ideas"| BUS["Event bus"]
+  FC -->|"expected bill"| BUS

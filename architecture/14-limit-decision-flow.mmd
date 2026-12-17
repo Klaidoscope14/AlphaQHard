@@ -1,0 +1,29 @@
+flowchart TB
+  REQ["Customer app makes an AI request"] --> SDKC{"SDK checks cached limit state"}
+
+  SDKC -->|"under 80%"| SEND["Send to model<br/>Bedrock or outside API"]
+  SDKC -->|"80% to 99%"| WARN["Send to model<br/>and notify user: limit is close"]
+  SDKC -->|"100%"| HOLD["Put request in hold queue<br/>inside customer account"]
+
+  WARN --> SUG["Suggest a cheaper model<br/>with estimated saving"]
+  SUG --> SW{"User switches model?"}
+  SW -->|"yes"| NEWM["Active model updated<br/>SDK picks it up within 5 s"]
+  SW -->|"no"| KEEP["Keep current model"]
+
+  HOLD --> ASK["Notify user: stop or continue?<br/>email, Slack, dashboard"]
+  ASK --> CH{"User choice"}
+  CH -->|"continue"| RAISE["User raises the limit<br/>held requests released in order"]
+  CH -->|"stop"| DROP["Held requests dropped<br/>end users get a friendly message"]
+  CH -->|"no answer before timeout"| DEF["Apply the default the user set in advance<br/>continue or stop"]
+
+  SEND --> EVT["SDK sends usage event"]
+  NEWM --> EVT
+  KEEP --> EVT
+  RAISE --> EVT
+  EVT --> CALC["Cost calculated and counters updated"]
+  CALC --> SPK{"Spend rate above normal?"}
+  SPK -->|"no"| DONE["Dashboard updated"]
+  SPK -->|"yes"| WAIT{"Still high after X minutes?"}
+  WAIT -->|"no, short burst"| DONE
+  WAIT -->|"yes"| ALERT["Spike alert with forecast<br/>and root cause link"]
+  ALERT --> DONE

@@ -1,0 +1,4 @@
+idea_id,title,product,internal_or_external,profile,lens,judge_idea_impact,judge_built_on_aws,judge_design_usability,judge_likely_execution,judge_demo_appeal,pm_problem_real,pm_gap_open,pm_amazon_would_care,arch_stack_fit,arch_buildable,arch_low_risk,vc_so_what,vc_differentiation,vc_survives_objection,user_would_use_P1,user_would_use_P2,user_would_use_P3,user_would_use_P4,user_would_use_target,overall_judge,overall_pm,overall_arch,overall_vc,overall_user,total,overall_mean,top3_votes,overall_spread,audience_spread,disagreement_flag
+I02,Idea I02,Amazon Pay,external,P1,own_pain,4,4,4,4,4,3,3,3,3,3,3,3,3,3,2,2,2,,2,4,3,3,3,2,49,3.00,5,2,0,no
+I03,Idea I03,Amazon Pay,external,P1,own_pain,4,4,4,4,4,3,3,3,3,3,3,3,3,3,2,2,2,,2,4,3,3,3,2,49,3.00,5,2,0,no
+I01,Idea I01,Amazon Pay,external,P1,own_pain,4,4,4,4,4,3,3,3,3,3,3,3,3,3,1,1,1,,1,4,3,3,5,1,48,3.20,5,4,0,yes

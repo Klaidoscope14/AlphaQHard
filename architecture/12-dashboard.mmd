@@ -1,0 +1,14 @@
+flowchart LR
+  USER["User"] --> SIGN["Sign in<br/>Cognito"]
+  SIGN --> APPUI
+
+  subgraph APPUI["DASHBOARD - Next.js + TypeScript, on Amplify Hosting"]
+    direction TB
+    OBS["Observe page<br/>cost now, forecast, per version, per user, root cause"]
+    CTL["Control page<br/>budgets, alerts, stop / continue, roll back, pre-launch check"]
+    OPT["Optimise page<br/>savings ideas, self-host vs API"]
+    LIVE["Live alerts bar"]
+  end
+
+  APPUI -->|"every request"| GW["API Gateway"]
+  NOTIF["Notification Service"] -.->|"push"| LIVE

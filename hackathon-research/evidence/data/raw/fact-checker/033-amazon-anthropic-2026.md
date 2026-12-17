@@ -1,0 +1,5 @@
+url: https://www.aboutamazon.com/news/company-news/amazon-invests-additional-5-billion-anthropic-ai
+fetched_at: 2026-12-11T15:23:38Z
+tool: Playwright
+
+Published: April 20, 2026. "Anthropic to secure up to 5 gigawatts (GW) of current and future generations of Amazon's Trainium chips". "a commitment from Anthropic to spend more than $100 billion over the next ten years on AWS technologies. This encompasses current and future generations of Trainium ... and tens of millions of Graviton cores". "the commitment includes Trainium2, Trainium3, Trainium4". "Amazon will invest $5 billion in Anthropic today and up to an additional $20 billion in the future tied to certain commercial milestones." "over 100,000 organizations of all sizes are running them on Amazon Bedrock". "Claude also powers experiences across ... Amazon Connect, Kiro, and Amazon Quick". "Claude Platform on AWS lets customers access Anthropic's Claude Platform through their existing AWS account, with no additional credentials, contracts or billing relationships".

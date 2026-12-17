@@ -1,0 +1,21 @@
+flowchart LR
+  BUSIN["Event bus<br/>spend updated"] --> EVAL
+
+  subgraph LIM["LIMIT SERVICE - Rust"]
+    direction TB
+    EVAL{"Spend vs budget"}
+    STATEAPI["Limit-state API<br/>SDK asks every 5 s"]
+    BAPI["Budget API<br/>user sets limits"]
+  end
+
+  EVAL -->|"under 80%"| OK["Nothing to do"]
+  EVAL -->|"80% or more"| CLOSE["limit close event"]
+  EVAL -->|"100%"| HIT["limit hit event<br/>SDK starts holding requests"]
+  CLOSE --> BUSOUT["Event bus"]
+  HIT --> BUSOUT
+  EVAL --> DB[("Limit state + budgets<br/>DynamoDB")]
+
+  GW1["API Gateway<br/>/v1/limits"] --> STATEAPI
+  GW1 --> BAPI
+  STATEAPI --> DB
+  BAPI --> DB
