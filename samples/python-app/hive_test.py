@@ -8,6 +8,7 @@ Uses only the Python standard library.
 import json
 import os
 import pathlib
+import ssl
 import sys
 import time
 import urllib.request
@@ -47,7 +48,11 @@ def main() -> None:
     )
     started = time.monotonic()
     answer, usage = [], None
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    # python.org builds on macOS may lack CA certificates; fall back to the
+    # system bundle. Certificate checks stay on.
+    cafile = "/etc/ssl/cert.pem" if pathlib.Path("/etc/ssl/cert.pem").exists() else None
+    ctx = ssl.create_default_context(cafile=cafile)
+    with urllib.request.urlopen(req, timeout=60, context=ctx) as resp:
         for raw in resp:
             line = raw.decode().strip()
             if not line.startswith("data:"):

@@ -28,7 +28,7 @@ Needs Rust, Go, Node.js, uv, Docker, AWS CDK CLI.
 ```bash
 make help        # list tasks
 make build       # build everything
-make dev-up      # start LocalStack (fake AWS) locally
+make dev-up      # start DynamoDB Local (port 8000)
 make hive-test   # one test call to Hive (put HIVE_API_KEY in .env first)
 ```
 

@@ -11,10 +11,10 @@ build: ## Build every part (Rust, Go, Python, dashboard, CDK)
 	cd dashboard && npm run build
 	cd infra && cdk synth --quiet
 
-dev-up: ## Start LocalStack (fake AWS) in Docker
+dev-up: ## Start DynamoDB Local in Docker (port 8000)
 	docker compose up -d
 
-dev-down: ## Stop LocalStack
+dev-down: ## Stop DynamoDB Local
 	docker compose down
 
 synth: ## Generate CloudFormation templates without deploying
