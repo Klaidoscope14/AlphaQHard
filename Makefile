@@ -7,7 +7,8 @@ help:
 build: ## Build every part (Rust, Go, Python, dashboard, CDK)
 	cargo build --workspace
 	go build ./services/go/notification ./services/go/control ./services/go/optimisation ./services/go/account ./infra/...
-	cd ai && uv run ai
+	# --no-editable: macOS can mark uv's link file hidden, and Python 3.13 skips hidden .pth files.
+	cd ai && uv run --no-editable ai
 	cd dashboard && npm run build
 	cd infra && cdk synth --quiet
 

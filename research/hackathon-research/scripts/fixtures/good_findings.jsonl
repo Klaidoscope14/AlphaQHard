@@ -1,3 +1,0 @@
-{"id": "DL-001", "claim": "Amazon invested USD4 billion in X.", "category": "investment:ai", "internal_or_external": "n/a", "evidence_url": "https://aws.amazon.com/blogs/aws/x", "source_date": "2026-03-02", "confidence": "high", "notes": ""}
-{"id": "DL-002", "claim": "Amazon partnered with Y.", "category": "partnership:ai", "internal_or_external": "n/a", "evidence_url": "https://aws.amazon.com/blogs/aws/x", "source_date": "2026-03-02", "confidence": "high", "notes": ""}
-{"id": "DL-003", "claim": "Inference: Amazon is betting on AI models.", "category": "gap_signal:ai", "internal_or_external": "n/a", "evidence_url": "https://aws.amazon.com/blogs/aws/x", "source_date": "2026-03-02", "confidence": "high", "notes": "Inference: from DL-001; DL-002"}

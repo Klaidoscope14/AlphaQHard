@@ -19,7 +19,6 @@ Our **proxy** (a Layer 7 AI gateway) runs in the customer's own AWS account. The
 | `dashboard/` | Web dashboard | Next.js + TypeScript |
 | `infra/` | AWS infrastructure (PlatformStack, CustomerStack) | AWS CDK in Go |
 | `samples/` | Test apps that call AI through the proxy | Python, Java |
-| `research/` | Earlier research, kept for reference | |
 
 ## Try it locally (Phase 1)
 

@@ -20,3 +20,8 @@ infra/cdk.out/
 
 # Local dev logs
 .dev/
+
+# Kept locally, not part of the product repo
+research/
+.claude/
+.skills.json
