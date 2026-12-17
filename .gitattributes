@@ -1,0 +1,4 @@
+# Keep GitHub's language bar about our code, not the research files.
+research/** linguist-vendored
+docs/** linguist-documentation
+*.mmd linguist-documentation
