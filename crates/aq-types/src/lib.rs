@@ -3,6 +3,10 @@
 //! A [`UsageEvent`] is the only thing the proxy sends to our platform:
 //! numbers about one AI request, never the prompt or the answer.
 
+pub mod pricing;
+
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -82,6 +86,44 @@ pub struct IngestResult {
     pub accepted: usize,
     pub duplicates: usize,
     pub rejected: usize,
+}
+
+/// What an app may do right now, as decided by the limit service.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppMode {
+    /// Under budget.
+    #[default]
+    Normal,
+    /// Past the warning level; calls still allowed.
+    Warning,
+    /// Budget reached; the proxy holds new calls until the owner decides.
+    Holding,
+    /// Calls refused (budget reached with "stop", or stopped by the owner).
+    Stopped,
+}
+
+/// Rules the proxy applies to one app.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppRule {
+    pub mode: AppMode,
+    /// While holding: when the hold ends if nobody decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_until_ms: Option<u64>,
+    /// Model replacements the owner approved: requested model -> model to use.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_switch: BTreeMap<String, String>,
+    /// Short explanation for apps whose calls are held or refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Everything the proxy needs, fetched from the limit service every few seconds.
+/// Apps not listed are unrestricted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rules {
+    pub generated_ms: u64,
+    pub apps: BTreeMap<String, AppRule>,
 }
 
 #[cfg(test)]

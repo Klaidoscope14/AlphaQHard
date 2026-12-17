@@ -31,6 +31,16 @@ make traffic                               # 2 minutes of agent-like traffic, ca
 
 Open http://127.0.0.1:3000 to watch the cost appear. An app only changes its base URL to `http://127.0.0.1:8080/v1`; it keeps its own provider key. Optional headers `x-aq-app`, `x-aq-version`, `x-aq-user` label requests on the dashboard.
 
+## Budgets and control (Phase 2)
+
+`make dev` also starts the limit (:8083), control (:8084) and notification (:8085) services. On the dashboard's **Control** page, set a budget per app (or `*` for every app):
+
+- At the warning level (default 80%) an alert suggests a cheaper model. Switching always asks first.
+- At 100% the proxy **holds** new calls (or refuses them, if the budget says stop) and asks the owner to **Continue** (raise the limit) or **Stop**. If nobody answers in time, the owner's preset default applies.
+- Budget rules are Cedar policies in `config/policies/limits.cedar`. The decision workflow's Step Functions version is in `infra/stepfunctions/`.
+
+Apps get an OpenAI-style `429` with code `aq_budget_reached` when a call is refused. When a model switch applies, responses carry `x-aq-model-switched: from -> to`.
+
 ## Getting started
 
 Needs Rust, Go, Node.js, uv, Docker, AWS CDK CLI.

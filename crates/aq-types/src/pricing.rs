@@ -5,8 +5,9 @@
 
 use std::collections::HashMap;
 
-use aq_types::Usage;
 use serde::Deserialize;
+
+use crate::Usage;
 
 /// USD per 1 million tokens.
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -23,7 +24,7 @@ pub struct Prices {
 }
 
 impl Prices {
-    pub fn from_json(text: &str) -> anyhow::Result<Self> {
+    pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
         let raw: HashMap<String, serde_json::Value> = serde_json::from_str(text)?;
         let mut by_provider = HashMap::new();
         for (provider, models) in raw {
@@ -33,6 +34,30 @@ impl Prices {
             by_provider.insert(provider, serde_json::from_value(models)?);
         }
         Ok(Self { by_provider })
+    }
+
+    /// Price of a model, if known.
+    pub fn get(&self, provider: &str, model: &str) -> Option<ModelPrice> {
+        self.by_provider.get(provider)?.get(model).copied()
+    }
+
+    /// Finds which provider prices this model (first match).
+    pub fn find(&self, model: &str) -> Option<(&str, ModelPrice)> {
+        self.by_provider
+            .iter()
+            .find_map(|(prov, models)| models.get(model).map(|p| (prov.as_str(), *p)))
+    }
+
+    /// The cheapest other model from the same provider, judged by output price
+    /// (output dominates agent bills), if it is cheaper than `model`.
+    pub fn cheaper_than(&self, model: &str) -> Option<String> {
+        let (provider, current) = self.find(model)?;
+        self.by_provider
+            .get(provider)?
+            .iter()
+            .filter(|(m, p)| m.as_str() != model && p.output < current.output)
+            .min_by(|a, b| a.1.output.total_cmp(&b.1.output))
+            .map(|(m, _)| m.clone())
     }
 
     /// Cost in nano-dollars, or `None` if we have no price for this model.
@@ -68,6 +93,14 @@ mod tests {
         let p = Prices::from_json(JSON).unwrap();
         let u = Usage { input_tokens: 1_000_000, output_tokens: 0, reasoning_tokens: 0, cached_tokens: 1_000_000 };
         assert_eq!(p.cost_nusd("hive", "m", &u), Some(6_000_000)); // $0.006
+    }
+
+    #[test]
+    fn finds_a_cheaper_model() {
+        let p = Prices::from_json(r#"{"hive": {"big": {"input": 1.0, "output": 4.0}, "small": {"input": 0.5, "output": 1.0}}}"#).unwrap();
+        assert_eq!(p.cheaper_than("big"), Some("small".to_string()));
+        assert_eq!(p.cheaper_than("small"), None);
+        assert_eq!(p.cheaper_than("unknown"), None);
     }
 
     #[test]

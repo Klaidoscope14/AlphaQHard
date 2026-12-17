@@ -23,6 +23,8 @@ pub struct ApiState {
 pub fn router(state: ApiState) -> Router {
     Router::new()
         .route("/v1/costs", get(costs))
+        // Internal: spend so far per app, read by the limit service.
+        .route("/v1/spend", get(spend))
         .route("/healthz", get(|| async { "ok" }))
         .with_state(state)
 }
@@ -109,6 +111,136 @@ impl Totals {
     }
 }
 
+/// All per-minute total rows for a tenant between two Unix minutes.
+async fn minute_rows(
+    db: &Client,
+    tenant: &str,
+    from_min: i64,
+    to_min: i64,
+) -> anyhow::Result<Vec<HashMap<String, AttributeValue>>> {
+    let mut rows = Vec::new();
+    let mut next: Option<HashMap<String, AttributeValue>> = None;
+    loop {
+        let out = db
+            .query()
+            .table_name(aq_store::COST_BY_MINUTE)
+            .key_condition_expression("pk = :pk AND sk BETWEEN :a AND :b")
+            .expression_attribute_values(":pk", AttributeValue::S(tenant.into()))
+            .expression_attribute_values(":a", AttributeValue::S(format!("MIN#{from_min:010}")))
+            .expression_attribute_values(":b", AttributeValue::S(format!("MIN#{:010}~", to_min + 1)))
+            .set_exclusive_start_key(next)
+            .send()
+            .await?;
+        rows.extend(out.items().iter().cloned());
+        next = out.last_evaluated_key().cloned();
+        if next.is_none() {
+            return Ok(rows);
+        }
+    }
+}
+
+#[derive(Serialize, Default)]
+struct AppSpend {
+    app: String,
+    day_nusd: u64,
+    month_nusd: u64,
+    /// Requests whose model has no price, so their cost is missing above.
+    unpriced_requests: u64,
+    /// Models used today, most expensive first.
+    models_today: Vec<ModelSpend>,
+}
+
+#[derive(Serialize, Default, Clone)]
+struct ModelSpend {
+    model: String,
+    day_nusd: u64,
+    requests: u64,
+}
+
+#[derive(Serialize)]
+struct Spend {
+    tenant: String,
+    generated_ms: u64,
+    day_start_ms: u64,
+    month_start_ms: u64,
+    apps: Vec<AppSpend>,
+}
+
+async fn spend(State(state): State<ApiState>, Query(p): Query<Params>) -> Response {
+    let tenant = p.tenant.unwrap_or_else(|| "dev".into());
+    let now = now_ms();
+    let now_min = (now / 60_000) as i64;
+    let day_min = today_start_minute(now_min, state.tz_offset_min);
+    let month_min = month_start_minute(now_min, state.tz_offset_min);
+    match minute_rows(&state.db, &tenant, month_min, now_min).await {
+        Ok(rows) => {
+            let mut apps: BTreeMap<String, AppSpend> = BTreeMap::new();
+            for row in &rows {
+                let app = text(row, "app");
+                let entry = apps.entry(app.clone()).or_insert_with(|| AppSpend { app, ..Default::default() });
+                let cost = num(row, "cost_nusd");
+                entry.month_nusd += cost;
+                if num(row, "minute") as i64 >= day_min {
+                    entry.day_nusd += cost;
+                    entry.unpriced_requests += num(row, "unpriced");
+                    let model = text(row, "model");
+                    match entry.models_today.iter_mut().find(|m| m.model == model) {
+                        Some(m) => {
+                            m.day_nusd += cost;
+                            m.requests += num(row, "requests");
+                        }
+                        None => entry.models_today.push(ModelSpend { model, day_nusd: cost, requests: num(row, "requests") }),
+                    }
+                }
+            }
+            for a in apps.values_mut() {
+                a.models_today.sort_by(|x, y| y.day_nusd.cmp(&x.day_nusd).then(y.requests.cmp(&x.requests)));
+            }
+            Json(Spend {
+                tenant,
+                generated_ms: now,
+                day_start_ms: day_min as u64 * 60_000,
+                month_start_ms: month_min as u64 * 60_000,
+                apps: apps.into_values().collect(),
+            })
+            .into_response()
+        }
+        Err(e) => {
+            warn!(error = %e, "spend query failed");
+            (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"error": "spend unavailable"}))).into_response()
+        }
+    }
+}
+
+/// Days since 1970-01-01 for a calendar date (proleptic Gregorian).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Calendar (year, month) for days since 1970-01-01.
+fn year_month_from_days(z: i64) -> (i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m)
+}
+
+/// Start of the current calendar month as a Unix minute, in the given time zone.
+pub fn month_start_minute(now_minute: i64, tz_offset_min: i64) -> i64 {
+    let local_day = (now_minute + tz_offset_min).div_euclid(1440);
+    let (y, m) = year_month_from_days(local_day);
+    days_from_civil(y, m, 1) * 1440 - tz_offset_min
+}
+
 /// Start of "today" as a Unix minute, in the given time zone.
 pub fn today_start_minute(now_minute: i64, tz_offset_min: i64) -> i64 {
     (now_minute + tz_offset_min).div_euclid(1440) * 1440 - tz_offset_min
@@ -131,26 +263,7 @@ async fn summary(state: &ApiState, tenant: &str) -> anyhow::Result<Summary> {
     let start_min = today_start_minute(now_min, state.tz_offset_min).min(now_min - 59);
 
     // Every per-minute row from the start of today (or the last hour, if earlier).
-    let mut rows = Vec::new();
-    let mut next: Option<HashMap<String, AttributeValue>> = None;
-    loop {
-        let out = state
-            .db
-            .query()
-            .table_name(aq_store::COST_BY_MINUTE)
-            .key_condition_expression("pk = :pk AND sk BETWEEN :a AND :b")
-            .expression_attribute_values(":pk", AttributeValue::S(tenant.into()))
-            .expression_attribute_values(":a", AttributeValue::S(format!("MIN#{start_min:010}")))
-            .expression_attribute_values(":b", AttributeValue::S(format!("MIN#{:010}~", now_min + 1)))
-            .set_exclusive_start_key(next)
-            .send()
-            .await?;
-        rows.extend(out.items().iter().cloned());
-        next = out.last_evaluated_key().cloned();
-        if next.is_none() {
-            break;
-        }
-    }
+    let rows = minute_rows(&state.db, tenant, start_min, now_min).await?;
 
     let today_min = today_start_minute(now_min, state.tz_offset_min);
     let (mut today, mut last_hour) = (Totals::default(), Totals::default());
@@ -236,5 +349,14 @@ mod tests {
         let start = today_start_minute(now_min, 330);
         // Local midnight IST 2026-12-18 00:00 = 2026-12-17 18:30 UTC.
         assert_eq!(start, 1_797_532_200 / 60);
+    }
+
+    #[test]
+    fn month_starts_on_the_first_at_local_midnight() {
+        // 2026-12-17 21:30 UTC is 18 Dec in India; the month began 1 Dec 00:00 IST
+        // = 2026-11-30 18:30 UTC = 1_796_063_400 s.
+        assert_eq!(month_start_minute(1_797_543_000 / 60, 330), 1_796_063_400 / 60);
+        // Unaffected by time zone at UTC.
+        assert_eq!(month_start_minute(1_797_543_000 / 60, 0), 1_796_083_200 / 60);
     }
 }

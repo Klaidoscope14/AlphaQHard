@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aq_types::{EventBatch, UsageEvent};
+use aq_types::{AppMode, AppRule, EventBatch, Rules, UsageEvent};
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::header;
@@ -62,9 +62,24 @@ struct Harness {
     proxy: String,
     seen: Seen,
     events: Arc<Mutex<Vec<UsageEvent>>>,
+    /// Rules the fake limit service hands out; tests change them.
+    rules: Arc<Mutex<Rules>>,
+}
+
+impl Harness {
+    fn set_rule(&self, app: &str, rule: AppRule) {
+        self.rules.lock().unwrap().apps.insert(app.to_string(), rule);
+    }
+    fn clear_rule(&self, app: &str) {
+        self.rules.lock().unwrap().apps.remove(app);
+    }
 }
 
 async fn harness(ingest_up: bool) -> Harness {
+    harness_opts(ingest_up, true).await
+}
+
+async fn harness_opts(ingest_up: bool, limit_up: bool) -> Harness {
     let seen = Seen::default();
     let provider = serve(Router::new().route("/chat/completions", post(fake_provider)).with_state(seen.clone())).await;
 
@@ -88,6 +103,19 @@ async fn harness(ingest_up: bool) -> Harness {
         "http://127.0.0.1:9/v1/events".to_string()
     };
 
+    let rules: Arc<Mutex<Rules>> = Arc::default();
+    let limit = {
+        let rules = rules.clone();
+        serve(Router::new().route(
+            "/v1/rules",
+            axum::routing::get(move || {
+                let r = rules.lock().unwrap().clone();
+                async move { Json(r) }
+            }),
+        ))
+        .await
+    };
+
     let cfg = proxy::Config {
         listen: String::new(),
         upstream_base: provider,
@@ -99,8 +127,12 @@ async fn harness(ingest_up: bool) -> Harness {
         default_version: "v1".into(),
         flush_interval: Duration::from_millis(50),
         batch_size: 100,
+        // Nothing listens on port 9: the limit service is "down".
+        rules_url: if limit_up { format!("{limit}/v1/rules") } else { "http://127.0.0.1:9/v1/rules".into() },
+        rules_interval: Duration::from_millis(30),
+        max_hold: Duration::from_secs(5),
     };
-    Harness { proxy: serve(proxy::build(cfg)).await, seen, events }
+    Harness { proxy: serve(proxy::build(cfg)).await, seen, events, rules }
 }
 
 async fn wait_for_events(h: &Harness, n: usize) -> Vec<UsageEvent> {
@@ -196,4 +228,134 @@ async fn proxy_overhead_is_small() {
     let (p50, p99) = (overheads[100], overheads[197]);
     println!("proxy time before forwarding: p50 {p50} us, p99 {p99} us");
     assert!(p50 < 1_000, "p50 overhead {p50} us should be under 1 ms");
+}
+
+async fn send(h: &Harness, app: &str, model: &str) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", h.proxy))
+        .header("x-aq-app", app)
+        .json(&json!({"model": model, "stream": true, "messages": []}))
+        .send()
+        .await
+        .unwrap()
+}
+
+/// Gives the proxy time to fetch rules changed by a test.
+async fn rules_settle() {
+    tokio::time::sleep(Duration::from_millis(150)).await;
+}
+
+#[tokio::test]
+async fn stopped_app_is_refused_without_calling_the_provider() {
+    let h = harness(true).await;
+    h.set_rule("bot", AppRule { mode: AppMode::Stopped, message: Some("budget reached for bot".into()), ..Default::default() });
+    rules_settle().await;
+    let resp = send(&h, "bot", "deepseek").await;
+    assert_eq!(resp.status(), 429);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "aq_budget_reached");
+    assert_eq!(body["error"]["message"], "budget reached for bot");
+    assert!(h.seen.bodies.lock().unwrap().is_empty(), "provider must not be called");
+    // Other apps are unaffected.
+    assert_eq!(send(&h, "other-app", "deepseek").await.status(), 200);
+    let ev = wait_for_events(&h, 2).await;
+    assert!(ev.iter().any(|e| e.app == "bot" && e.status == 429));
+}
+
+#[tokio::test]
+async fn held_request_waits_and_goes_through_when_released() {
+    let h = harness(true).await;
+    let far = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 60_000;
+    h.set_rule("bot", AppRule { mode: AppMode::Holding, hold_until_ms: Some(far), ..Default::default() });
+    rules_settle().await;
+
+    let started = std::time::Instant::now();
+    let pending = tokio::spawn({
+        let url = format!("{}/v1/chat/completions", h.proxy);
+        async move {
+            reqwest::Client::new()
+                .post(url)
+                .header("x-aq-app", "bot")
+                .json(&json!({"model": "deepseek", "stream": true, "messages": []}))
+                .send()
+                .await
+                .unwrap()
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!pending.is_finished(), "request should be on hold");
+    assert!(h.seen.bodies.lock().unwrap().is_empty());
+
+    h.clear_rule("bot"); // owner chose Continue
+    let resp = pending.await.unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.text().await.unwrap(), SSE);
+    assert!(started.elapsed() >= Duration::from_millis(400));
+}
+
+#[tokio::test]
+async fn held_request_is_refused_when_the_owner_stops() {
+    let h = harness(true).await;
+    let far = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 60_000;
+    h.set_rule("bot", AppRule { mode: AppMode::Holding, hold_until_ms: Some(far), ..Default::default() });
+    rules_settle().await;
+    let pending = tokio::spawn({
+        let url = format!("{}/v1/chat/completions", h.proxy);
+        async move {
+            reqwest::Client::new()
+                .post(url)
+                .header("x-aq-app", "bot")
+                .json(&json!({"model": "deepseek", "messages": []}))
+                .send()
+                .await
+                .unwrap()
+                .status()
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    h.set_rule("bot", AppRule { mode: AppMode::Stopped, ..Default::default() });
+    assert_eq!(pending.await.unwrap(), 429);
+}
+
+#[tokio::test]
+async fn hold_never_exceeds_the_proxy_maximum() {
+    let h = harness(true).await; // max_hold = 5 s in the harness
+    // A hold with no deadline at all.
+    h.set_rule("bot", AppRule { mode: AppMode::Holding, ..Default::default() });
+    rules_settle().await;
+    let started = std::time::Instant::now();
+    assert_eq!(send(&h, "bot", "deepseek").await.status(), 429);
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_secs(4) && waited < Duration::from_secs(7), "waited {waited:?}");
+}
+
+#[tokio::test]
+async fn approved_model_switch_rewrites_the_request() {
+    let h = harness(true).await;
+    let mut switch = std::collections::BTreeMap::new();
+    switch.insert("expensive".to_string(), "cheap".to_string());
+    h.set_rule("bot", AppRule { mode: AppMode::Warning, model_switch: switch, ..Default::default() });
+    rules_settle().await;
+
+    let resp = send(&h, "bot", "expensive").await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.headers()["x-aq-model-switched"], "expensive -> cheap");
+    resp.bytes().await.unwrap();
+    assert_eq!(h.seen.bodies.lock().unwrap()[0]["model"], "cheap");
+    let ev = wait_for_events(&h, 1).await.pop().unwrap();
+    assert_eq!(ev.model, "cheap", "usage is recorded against the model actually used");
+
+    // Requests for other models are untouched.
+    send(&h, "bot", "other").await.bytes().await.unwrap();
+    assert_eq!(h.seen.bodies.lock().unwrap()[1]["model"], "other");
+}
+
+#[tokio::test]
+async fn proxy_works_when_the_limit_service_is_down() {
+    let h = harness_opts(true, false).await;
+    // A rule exists, but the proxy cannot reach the limit service to learn it.
+    h.set_rule("bot", AppRule { mode: AppMode::Stopped, ..Default::default() });
+    rules_settle().await;
+    // Fail-open: with no rules ever fetched, every app is unrestricted.
+    assert_eq!(send(&h, "bot", "deepseek").await.status(), 200);
 }

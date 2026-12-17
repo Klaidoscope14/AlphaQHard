@@ -25,3 +25,7 @@ create() {
 
 create usage_events --stream-specification StreamEnabled=true,StreamViewType=NEW_IMAGE
 create cost_by_minute
+create budgets
+create limit_state
+create decisions
+create alerts

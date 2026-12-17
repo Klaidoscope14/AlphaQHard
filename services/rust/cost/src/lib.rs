@@ -3,4 +3,4 @@
 
 pub mod api;
 pub mod consumer;
-pub mod pricing;
+pub use aq_types::pricing;

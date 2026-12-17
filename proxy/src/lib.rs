@@ -3,12 +3,13 @@
 //! the answer straight back, and record token usage in the background.
 
 pub mod events;
+pub mod rules;
 pub mod sse;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use aq_types::{Usage, UsageEvent};
+use aq_types::{AppMode, AppRule, Usage, UsageEvent};
 use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
@@ -21,6 +22,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tracing::{debug, warn};
 
 use crate::events::{EventSender, FlushSettings};
+use crate::rules::{RulesRx, RulesSettings};
 use crate::sse::UsageScanner;
 
 /// Request headers apps may set to label a request. Removed before forwarding.
@@ -29,6 +31,10 @@ const HDR_VERSION: &str = "x-aq-version";
 const HDR_USER: &str = "x-aq-user";
 /// Response header with the time the proxy spent before forwarding.
 const HDR_OVERHEAD: &str = "x-aq-overhead-us";
+/// Response header set when the owner's model switch was applied: "from -> to".
+const HDR_SWITCHED: &str = "x-aq-model-switched";
+/// How long past the hold deadline to wait for the owner's default to apply.
+const HOLD_GRACE: Duration = Duration::from_secs(15);
 
 /// Settings, read from environment variables.
 #[derive(Debug, Clone)]
@@ -44,6 +50,11 @@ pub struct Config {
     pub default_version: String,
     pub flush_interval: Duration,
     pub batch_size: usize,
+    /// Limit service rules endpoint, e.g. http://127.0.0.1:8083/v1/rules
+    pub rules_url: String,
+    pub rules_interval: Duration,
+    /// Longest any request is held, whatever the rules say.
+    pub max_hold: Duration,
 }
 
 impl Config {
@@ -62,6 +73,9 @@ impl Config {
                 var("FLUSH_INTERVAL_MS", "2000").parse().unwrap_or(2000),
             ),
             batch_size: var("BATCH_SIZE", "100").parse().unwrap_or(100),
+            rules_url: var("RULES_URL", "http://127.0.0.1:8083/v1/rules"),
+            rules_interval: Duration::from_millis(var("RULES_INTERVAL_MS", "2000").parse().unwrap_or(2000)),
+            max_hold: Duration::from_secs(var("MAX_HOLD_S", "300").parse().unwrap_or(300)),
         }
     }
 }
@@ -71,6 +85,7 @@ pub struct AppState {
     cfg: Arc<Config>,
     http: reqwest::Client,
     events: EventSender,
+    rules: RulesRx,
 }
 
 /// Builds the proxy's routes and starts its background usage sender.
@@ -88,7 +103,16 @@ pub fn build(cfg: Config) -> Router {
             batch_size: cfg.batch_size,
         },
     );
-    let state = AppState { cfg: Arc::new(cfg), http, events };
+    let rules = rules::start(
+        http.clone(),
+        RulesSettings {
+            url: cfg.rules_url.clone(),
+            api_key: cfg.api_key.clone(),
+            tenant_id: cfg.tenant_id.clone(),
+            interval: cfg.rules_interval,
+        },
+    );
+    let state = AppState { cfg: Arc::new(cfg), http, events, rules };
     Router::new()
         // OpenAI clients add /chat/completions to whatever base URL they are given.
         .route("/v1/chat/completions", post(chat))
@@ -137,25 +161,57 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
 
     // Read the request. Anything that is not JSON is forwarded untouched.
     let mut parsed: Option<Value> = serde_json::from_slice(&body).ok();
-    let model = parsed
+    let mut model = parsed
         .as_ref()
         .and_then(|v| v.get("model"))
         .and_then(Value::as_str)
         .unwrap_or("unknown")
         .to_string();
     let streamed = parsed.as_ref().and_then(|v| v.get("stream")).and_then(Value::as_bool) == Some(true);
+
+    let label = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let app = label(HDR_APP).unwrap_or_else(|| state.cfg.default_app.clone());
+
+    // Apply the owner's rules: wait while held, refuse when stopped.
+    let rule = match wait_for_go(&state, &app, started).await {
+        Ok(rule) => rule,
+        Err(message) => {
+            let p = Pending {
+                version: label(HDR_VERSION).unwrap_or_else(|| state.cfg.default_version.clone()),
+                end_user: label(HDR_USER),
+                app,
+                state: state.clone(),
+                started,
+                ts_ms,
+                model,
+                streamed,
+            };
+            p.record(429, None);
+            return budget_refusal(&message);
+        }
+    };
+
+    // Owner-approved model switch.
+    let mut switched = None;
+    if let (Some(to), Some(v)) = (rule.model_switch.get(&model), parsed.as_mut()) {
+        v["model"] = json!(to);
+        switched = Some(format!("{model} -> {to}"));
+        model = to.clone();
+    }
+
     let out_body = match parsed.as_mut() {
-        // Ask for token usage at the end of the stream; harmless to clients.
-        Some(v) if streamed => {
-            v["stream_options"]["include_usage"] = json!(true);
+        Some(v) if streamed || switched.is_some() => {
+            if streamed {
+                // Ask for token usage at the end of the stream; harmless to clients.
+                v["stream_options"]["include_usage"] = json!(true);
+            }
             Bytes::from(serde_json::to_vec(v).unwrap_or_else(|_| body.to_vec()))
         }
         _ => body,
     };
 
-    let label = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
     let pending = Pending {
-        app: label(HDR_APP).unwrap_or_else(|| state.cfg.default_app.clone()),
+        app,
         version: label(HDR_VERSION).unwrap_or_else(|| state.cfg.default_version.clone()),
         end_user: label(HDR_USER),
         state: state.clone(),
@@ -191,6 +247,9 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
     if let Ok(v) = HeaderValue::from_str(&overhead_us.to_string()) {
         resp_headers.insert(HeaderName::from_static(HDR_OVERHEAD), v);
     }
+    if let Some(v) = switched.as_deref().and_then(|s| HeaderValue::from_str(s).ok()) {
+        resp_headers.insert(HeaderName::from_static(HDR_SWITCHED), v);
+    }
     let is_sse = upstream
         .headers()
         .get(header::CONTENT_TYPE)
@@ -210,6 +269,63 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         *resp.headers_mut() = resp_headers;
         resp
     }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Waits while the app is on hold. Returns the rule to apply, or the reason
+/// the request is refused.
+async fn wait_for_go(state: &AppState, app: &str, started: Instant) -> Result<AppRule, String> {
+    let mut rx = state.rules.clone();
+    let mut held = false;
+    loop {
+        let rule = rx.borrow_and_update().apps.get(app).cloned().unwrap_or_default();
+        match rule.mode {
+            AppMode::Normal | AppMode::Warning => {
+                if held {
+                    debug!(app, waited_ms = started.elapsed().as_millis() as u64, "hold released");
+                }
+                return Ok(rule);
+            }
+            AppMode::Stopped => {
+                return Err(rule.message.unwrap_or_else(|| format!("AI calls for {app} are stopped")));
+            }
+            AppMode::Holding => {
+                held = true;
+                // Wait until the owner's deadline (plus time for the default to
+                // apply), but never longer than this proxy's own maximum.
+                let until_deadline = rule
+                    .hold_until_ms
+                    .map(|t| Duration::from_millis(t.saturating_sub(now_ms())) + HOLD_GRACE)
+                    .unwrap_or(state.cfg.max_hold);
+                let left = until_deadline.min(state.cfg.max_hold.saturating_sub(started.elapsed()));
+                if left.is_zero() {
+                    return Err(format!("AI budget reached for {app}; held too long without a decision"));
+                }
+                tokio::select! {
+                    changed = rx.changed() => {
+                        if changed.is_err() {
+                            return Ok(AppRule::default()); // rules task gone: fail open
+                        }
+                    }
+                    _ = tokio::time::sleep(left) => {
+                        return Err(format!("AI budget reached for {app}; held too long without a decision"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// OpenAI-style error for a call blocked by a budget.
+fn budget_refusal(message: &str) -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        Json(json!({"error": {"message": message, "type": "budget_limit", "code": "aq_budget_reached"}})),
+    )
+        .into_response()
 }
 
 /// Passes a streamed answer through as it arrives, reading usage on the way.
