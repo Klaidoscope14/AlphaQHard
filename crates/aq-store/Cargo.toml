@@ -1,0 +1,11 @@
+[package]
+name = "aq-store"
+version = "0.1.0"
+edition = "2024"
+description = "DynamoDB table names, clients and item conversion shared by services"
+
+[dependencies]
+aq-types.workspace = true
+aws-config.workspace = true
+aws-sdk-dynamodb.workspace = true
+aws-sdk-dynamodbstreams.workspace = true

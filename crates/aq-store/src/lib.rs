@@ -1,0 +1,119 @@
+//! DynamoDB helpers shared by the ingestion and cost services.
+//!
+//! Set `DYNAMODB_ENDPOINT` (e.g. http://127.0.0.1:8000) to use DynamoDB Local;
+//! leave it unset to use real DynamoDB in `AWS_REGION` (default ap-south-1).
+
+use std::collections::HashMap;
+
+use aq_types::{Usage, UsageEvent};
+use aws_sdk_dynamodb::types::AttributeValue;
+
+/// Raw usage events. Key: `pk` = tenant id, `sk` = `{ts_ms:013}#{event_id}`.
+/// Has a stream (NEW_IMAGE) that the cost service reads.
+pub const USAGE_EVENTS: &str = "usage_events";
+/// Per-minute cost totals. Key: `pk` = tenant id,
+/// `sk` = `MIN#{minute:010}#{app}#{version}#{model}`.
+pub const COST_BY_MINUTE: &str = "cost_by_minute";
+
+async fn sdk_config() -> aws_config::SdkConfig {
+    let region = std::env::var("AWS_REGION").unwrap_or_else(|_| "ap-south-1".into());
+    let mut loader = aws_config::defaults(aws_config::BehaviorVersion::latest())
+        .region(aws_config::Region::new(region));
+    if let Ok(endpoint) = std::env::var("DYNAMODB_ENDPOINT") {
+        loader = loader.endpoint_url(endpoint);
+    }
+    loader.load().await
+}
+
+pub async fn dynamodb() -> aws_sdk_dynamodb::Client {
+    aws_sdk_dynamodb::Client::new(&sdk_config().await)
+}
+
+pub async fn dynamodb_streams() -> aws_sdk_dynamodbstreams::Client {
+    aws_sdk_dynamodbstreams::Client::new(&sdk_config().await)
+}
+
+/// Sort key for a usage event: time first, so newest-first queries work.
+pub fn event_sort_key(ev: &UsageEvent) -> String {
+    format!("{:013}#{}", ev.ts_ms, ev.event_id)
+}
+
+fn s(v: &str) -> AttributeValue {
+    AttributeValue::S(v.to_string())
+}
+fn n(v: u64) -> AttributeValue {
+    AttributeValue::N(v.to_string())
+}
+
+pub fn event_to_item(ev: &UsageEvent) -> HashMap<String, AttributeValue> {
+    let mut item = HashMap::from([
+        ("pk".into(), s(&ev.tenant_id)),
+        ("sk".into(), s(&event_sort_key(ev))),
+        ("event_id".into(), s(&ev.event_id)),
+        ("app".into(), s(&ev.app)),
+        ("version".into(), s(&ev.version)),
+        ("provider".into(), s(&ev.provider)),
+        ("model".into(), s(&ev.model)),
+        ("input_tokens".into(), n(ev.usage.input_tokens)),
+        ("output_tokens".into(), n(ev.usage.output_tokens)),
+        ("reasoning_tokens".into(), n(ev.usage.reasoning_tokens)),
+        ("cached_tokens".into(), n(ev.usage.cached_tokens)),
+        ("latency_ms".into(), n(ev.latency_ms)),
+        ("status".into(), n(ev.status as u64)),
+        ("streamed".into(), AttributeValue::Bool(ev.streamed)),
+        ("ts_ms".into(), n(ev.ts_ms)),
+    ]);
+    if let Some(u) = &ev.end_user {
+        item.insert("end_user".into(), s(u));
+    }
+    item
+}
+
+/// Reads a usage event back from a table item. `None` if a field is missing.
+pub fn item_to_event(item: &HashMap<String, AttributeValue>) -> Option<UsageEvent> {
+    let get_s = |k: &str| item.get(k)?.as_s().ok().cloned();
+    let get_n = |k: &str| item.get(k)?.as_n().ok()?.parse::<u64>().ok();
+    Some(UsageEvent {
+        event_id: get_s("event_id")?,
+        tenant_id: get_s("pk")?,
+        app: get_s("app")?,
+        version: get_s("version")?,
+        end_user: get_s("end_user"),
+        provider: get_s("provider")?,
+        model: get_s("model")?,
+        usage: Usage {
+            input_tokens: get_n("input_tokens")?,
+            output_tokens: get_n("output_tokens")?,
+            reasoning_tokens: get_n("reasoning_tokens").unwrap_or(0),
+            cached_tokens: get_n("cached_tokens").unwrap_or(0),
+        },
+        latency_ms: get_n("latency_ms").unwrap_or(0),
+        status: get_n("status").unwrap_or(0) as u16,
+        streamed: item.get("streamed").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
+        ts_ms: get_n("ts_ms")?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_round_trips_through_an_item() {
+        let ev = UsageEvent {
+            event_id: "e1".into(),
+            tenant_id: "t1".into(),
+            app: "bot".into(),
+            version: "v2".into(),
+            end_user: Some("u9".into()),
+            provider: "hive".into(),
+            model: "m".into(),
+            usage: Usage { input_tokens: 38, output_tokens: 18, reasoning_tokens: 13, cached_tokens: 2 },
+            latency_ms: 1490,
+            status: 200,
+            streamed: true,
+            ts_ms: 1_766_000_000_000,
+        };
+        assert_eq!(item_to_event(&event_to_item(&ev)), Some(ev));
+    }
+}

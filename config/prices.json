@@ -1,0 +1,6 @@
+{
+  "_note": "USD per 1 million tokens. Hive DeepSeek figures are list prices from a third-party tracker (pricingsaas.com, Sep 2026); confirm on Hive's dashboard. Models not listed are counted but shown as unpriced.",
+  "hive": {
+    "deepseek-ai/deepseek-v4.1-flash-1017": { "input": 0.30, "output": 1.20, "cached_input": 0.006 }
+  }
+}

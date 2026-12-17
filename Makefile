@@ -1,5 +1,5 @@
 # Common tasks. Run `make help` to list them.
-.PHONY: help build test dev-up dev-down synth hive-test
+.PHONY: help build test dev dev-up dev-down tables synth hive-test traffic
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -10,6 +10,15 @@ build: ## Build every part (Rust, Go, Python, dashboard, CDK)
 	cd ai && uv run ai
 	cd dashboard && npm run build
 	cd infra && cdk synth --quiet
+
+test: ## Run all Rust tests (no AI calls, no AWS)
+	cargo test --workspace
+
+dev: ## Start everything locally: DynamoDB, proxy, ingestion, cost, dashboard
+	scripts/dev.sh
+
+tables: ## Create the local DynamoDB tables
+	scripts/create-tables.sh
 
 dev-up: ## Start DynamoDB Local in Docker (port 8000)
 	docker compose up -d
@@ -22,3 +31,6 @@ synth: ## Generate CloudFormation templates without deploying
 
 hive-test: ## Send one small request to Hive (needs HIVE_API_KEY in .env)
 	python3 samples/python-app/hive_test.py
+
+traffic: ## Send sample agent traffic through the proxy (costs Hive credits, capped)
+	cd samples/python-app && uv run traffic.py

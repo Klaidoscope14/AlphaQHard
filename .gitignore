@@ -17,3 +17,6 @@ __pycache__/
 
 # CDK
 infra/cdk.out/
+
+# Local dev logs
+.dev/

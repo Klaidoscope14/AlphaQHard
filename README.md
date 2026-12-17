@@ -21,6 +21,16 @@ Our **proxy** (a Layer 7 AI gateway) runs in the customer's own AWS account. The
 | `samples/` | Test apps that call AI through the proxy | Python, Java |
 | `research/` | Earlier research, kept for reference | |
 
+## Try it locally (Phase 1)
+
+```bash
+make dev                                   # DynamoDB Local, proxy :8080, ingestion :8081, cost :8082, dashboard :3000
+cd samples/python-app && uv run agent.py   # one AI request through the proxy
+make traffic                               # 2 minutes of agent-like traffic, capped at $0.02
+```
+
+Open http://127.0.0.1:3000 to watch the cost appear. An app only changes its base URL to `http://127.0.0.1:8080/v1`; it keeps its own provider key. Optional headers `x-aq-app`, `x-aq-version`, `x-aq-user` label requests on the dashboard.
+
 ## Getting started
 
 Needs Rust, Go, Node.js, uv, Docker, AWS CDK CLI.

@@ -2,5 +2,14 @@
 name = "ingestion"
 version = "0.1.0"
 edition = "2024"
+description = "Receives usage events from proxies and stores them once"
 
 [dependencies]
+aq-store.workspace = true
+aq-types.workspace = true
+aws-sdk-dynamodb.workspace = true
+axum.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
