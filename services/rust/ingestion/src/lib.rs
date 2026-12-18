@@ -53,8 +53,10 @@ pub fn problem(ev: &UsageEvent) -> Option<&'static str> {
     let odd = |v: &str, max: usize| v.is_empty() || v.len() > max || v.contains('#');
     if ev.loop_info.as_ref().is_some_and(|l| odd(&l.id, 64) || l.tool.len() > 400)
         || ev.test.as_ref().is_some_and(|t| odd(&t.id, 64) || odd(&t.copy_of, 64))
+        || ev.conversation.as_ref().is_some_and(|c| odd(&c.id, 64))
+        || ev.switched_from.as_ref().is_some_and(|m| odd(m, 200))
     {
-        return Some("bad loop or test details");
+        return Some("bad loop, test or conversation details");
     }
     if ev.ts_ms == 0 {
         return Some("missing timestamp");

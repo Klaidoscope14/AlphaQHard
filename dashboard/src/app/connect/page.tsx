@@ -12,6 +12,7 @@ import { postJSON } from "@/lib/types";
 type Connection = {
   account_id: string;
   region: string;
+  provider: string;
   status: "waiting" | "connected";
 };
 type Candidate = {
@@ -47,7 +48,8 @@ function Step({ n, title, done, children }: { n: number; title: string; done: bo
 
 export default function ConnectPage() {
   const [account, setAccount] = useState("");
-  const [region, setRegion] = useState("ap-south-1");
+  const [provider, setProvider] = useState("hive");
+  const [upstream, setUpstream] = useState("");
   const [link, setLink] = useState<string | null>(null);
   const [conn, setConn] = useState<Connection | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
@@ -88,7 +90,8 @@ export default function ConnectPage() {
   // After connecting apps, wait for their first AI call to show up.
   useEffect(() => {
     if (!results?.some((r) => r.ok)) return;
-    const names = new Set(results.filter((r) => r.ok).map((r) => r.function));
+    // ECS services are named ecs:<cluster>/<service> here, but <service> in costs.
+    const names = new Set(results.filter((r) => r.ok).map((r) => r.function.replace(/^ecs:.*\//, "")));
     const id = setInterval(async () => {
       const c = await fetch(`/api/costs`, { cache: "no-store" }).then((r) => r.json()).catch(() => null);
       const hit = c?.recent?.find((x: { app: string; ts_ms: number }) => names.has(x.app) && x.ts_ms >= (connectedAt.current ?? 0));
@@ -105,7 +108,7 @@ export default function ConnectPage() {
     setBusy(true);
     setError(null);
     try {
-      const b = await postJSON("/api/connect/start", { account_id: account.trim(), region });
+      const b = await postJSON("/api/connect/start", { account_id: account.trim(), provider, upstream: provider === "other" ? upstream.trim() : "" });
       setLink(b.connect_url);
       setConn(b.connection);
     } catch (err) {
@@ -171,13 +174,19 @@ export default function ConnectPage() {
             <input className="field" value={account} onChange={(e) => setAccount(e.target.value)} placeholder="123456789012" inputMode="numeric" />
           </label>
           <label className="flex flex-col gap-1">
-            Region
-            <select className="field" value={region} onChange={(e) => setRegion(e.target.value)}>
-              <option value="ap-south-1">Asia Pacific (Mumbai)</option>
-              <option value="us-east-1">US East (N. Virginia)</option>
-              <option value="eu-west-1">Europe (Ireland)</option>
+            AI provider
+            <select className="field" value={provider} onChange={(e) => setProvider(e.target.value)}>
+              <option value="hive">Hive</option>
+              <option value="openai">OpenAI</option>
+              <option value="other">Another (OpenAI-compatible)</option>
             </select>
           </label>
+          {provider === "other" && (
+            <label className="flex flex-col gap-1">
+              Its address
+              <input className="field" type="url" required value={upstream} onChange={(e) => setUpstream(e.target.value)} placeholder="https://api.example.com/v1" />
+            </label>
+          )}
           <button disabled={busy || !/^\d{12}$/.test(account.trim())} className="btn btn-main">
             Continue
           </button>
@@ -185,6 +194,7 @@ export default function ConnectPage() {
         {conn && (
           <p className="mt-2 text-sm text-muted">
             Account {conn.account_id} in {conn.region}.
+            {conn.provider !== "hive" && " Add your models' prices on the Settings page, so their costs can be counted."}
           </p>
         )}
       </Step>

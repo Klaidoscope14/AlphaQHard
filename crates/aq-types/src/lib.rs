@@ -28,6 +28,15 @@ pub struct LoopInfo {
     pub cut: bool,
 }
 
+/// Where a call sits in its conversation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationInfo {
+    /// Fingerprint of the app, the user and the first question.
+    pub id: String,
+    /// Answers the conversation already had: 0 on its first call.
+    pub step: u32,
+}
+
 /// Marks a call the proxy copied for a cost test.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestInfo {
@@ -73,6 +82,11 @@ pub struct UsageEvent {
     /// Set on calls copied for a cost test.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<TestInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<ConversationInfo>,
+    /// The model the app asked for, if the owner's switch replaced it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switched_from: Option<String>,
 }
 
 /// Token counts reported by the provider.

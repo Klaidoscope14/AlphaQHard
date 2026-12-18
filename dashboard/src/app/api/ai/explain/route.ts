@@ -2,18 +2,34 @@
 // AgentCore Runtime; locally it calls the AI service directly.
 import { BedrockAgentCoreClient, InvokeAgentRuntimeCommand } from "@aws-sdk/client-bedrock-agentcore";
 import type { NextRequest } from "next/server";
-import { SERVICES, bodyFor, relay, signedIn } from "@/lib/backend";
+import { KEY, SERVICES, bodyFor, relay, signedIn } from "@/lib/backend";
 
 const RUNTIME_ARN = process.env.AGENTCORE_RUNTIME_ARN;
 const agentcore = RUNTIME_ARN ? new BedrockAgentCoreClient({ region: process.env.AWS_REGION ?? "ap-south-1" }) : null;
 // The agent may make several AI calls, so allow up to 90 s.
 const local = relay("POST", `${SERVICES.ai}/v1/explain`, { timeoutMs: 90_000 });
 
+// Visitors get the calculated answer; asking the AI costs money.
+async function forDemo(request: NextRequest, tenant: string) {
+  const asked = await request.json().catch(() => ({}));
+  const minutes = (v: unknown) => (typeof v === "number" ? v : 60);
+  const body = { tenant, use_ai: false, current_minutes: minutes(asked?.current_minutes), baseline_minutes: minutes(asked?.baseline_minutes) };
+  const res = await fetch(`${SERVICES.ai}/v1/explain`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": KEY },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => null);
+  if (!res?.ok) return Response.json({ error: "the explanation is unavailable right now" }, { status: 502 });
+  return Response.json(await res.json());
+}
+
 export async function POST(request: NextRequest) {
+  const who = await signedIn(request, false, true);
+  if (who instanceof Response) return who;
+  if (who.demo) return forDemo(request, who.tenant);
   if (!agentcore || !RUNTIME_ARN) return local(request);
-  const session = await signedIn(request);
-  if (session instanceof Response) return session;
-  const body = await bodyFor(request, session);
+  const body = await bodyFor(request, who);
   if (!body) return Response.json({ error: "bad request" }, { status: 400 });
   try {
     const res = await agentcore.send(

@@ -7,7 +7,29 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 export const SESSION_COOKIE = "aq_session";
 export const LOGIN_COOKIE = "aq_login"; // state and PKCE verifier during sign-in
 
-export type Session = { user: string; tenant: string; roles: string[] };
+export const DEMO_COOKIE = "aq_demo";
+
+export type Session = { user: string; tenant: string; roles: string[]; demo?: boolean };
+
+/** The customer with made-up data that visitors may look at, if there is a demo. */
+export function demoTenant(): string | null {
+  return process.env.DEMO_TENANT || null;
+}
+
+/** Where people reach us. Behind the load balancer the request itself does not say. */
+export function siteUrl(requestUrl: string): string {
+  return cognito()?.appUrl ?? new URL(requestUrl).origin;
+}
+
+type Cookies = { get(name: string): { value: string } | undefined };
+
+/** Who is asking: a demo visitor, or whoever signed in. The demo cookie can be
+ * made by anyone, which is fine: it only ever leads to the made-up data. */
+export async function sessionFrom(cookies: Cookies): Promise<Session | null> {
+  const demo = demoTenant();
+  if (demo && cookies.get(DEMO_COOKIE)?.value === "1") return { user: "Demo visitor", tenant: demo, roles: [], demo: true };
+  return verify(cookies.get(SESSION_COOKIE)?.value);
+}
 
 // Read when asked, not when built: the same image runs everywhere.
 export function cognito() {

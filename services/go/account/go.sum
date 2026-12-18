@@ -16,6 +16,8 @@ github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19 h1:zcdMrup6257dWZ7NJJ3/a6e0M1u
 github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19/go.mod h1:K6c7OLSfgNbxGUsFdBXNFuzpWHiFeLSfJXLcxkDxXlA=
 github.com/aws/aws-sdk-go-v2/service/cloudformation v1.89.2 h1:GCVStbs1TcndSh6JtzkaG3WRfi/fB1eTx/c9mEseE28=
 github.com/aws/aws-sdk-go-v2/service/cloudformation v1.89.2/go.mod h1:/4JlFkj7R5MKilp05qK53ZvRQWUB3uoC7xM/soNYa6A=
+github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider v1.82.2 h1:DkOlzZAKqHzRwL+O1TLU2kChQneYo6gurFDLFPtO7Zw=
+github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider v1.82.2/go.mod h1:nhzxwV0+FEUn6I9ZsCzLJpuSAbwWFBdPj9McLshJUoI=
 github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.2 h1:PcFUteZWP/S+kJbtjvZJbO6JZRu55F4V8tXrK2o+HS0=
 github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.2/go.mod h1:gdoolcL5fMBI7Yoly6ccoT+KK27yc01rqyQj8JsXfEM=
 github.com/aws/aws-sdk-go-v2/service/ecs v1.109.1 h1:hIB/nNLYFjnGCmMfTouqMUMPl0lTTFVOzoxxlr1kpEE=

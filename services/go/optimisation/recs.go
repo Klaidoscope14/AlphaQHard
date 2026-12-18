@@ -109,7 +109,7 @@ func recommend(reqs []Request, prices Prices, days float64) []Rec {
 				ID: "unpriced:" + k, App: g.app, Model: g.model, Kind: "unpriced",
 				Title:  "Add a price for " + g.model,
 				Detail: fmt.Sprintf("%d requests in this period used a model with no known price, so they are missing from spend, budgets and forecasts.", g.n),
-				Basis:  "Add the model's price per million tokens to config/prices.json.",
+				Basis:  "Add the model's price per million tokens on the Settings page.",
 			})
 			continue
 		}

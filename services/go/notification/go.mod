@@ -11,6 +11,8 @@ require (
 	github.com/google/uuid v1.6.0
 )
 
+require github.com/aws/aws-sdk-go-v2/service/sns v1.50.2
+
 require (
 	github.com/Klaidoscope14/AlphaQHard/services/go/kit v0.0.0
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.2 // indirect

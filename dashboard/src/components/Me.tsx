@@ -2,9 +2,10 @@
 
 // Who is signed in. Also notices when the sign-in has run out.
 
+import { usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useState } from "react";
 
-type Me = { user: string; admin: boolean; canSignOut: boolean };
+type Me = { user: string; admin: boolean; canSignOut: boolean; demo: boolean };
 
 const MeContext = createContext<Me | null>(null);
 
@@ -16,7 +17,9 @@ export const useMe = () => useContext(MeContext);
 
 export function MeProvider({ children }: { children: React.ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
+  const isPublic = usePathname() === "/welcome";
   useEffect(() => {
+    if (isPublic) return;
     async function load() {
       const r = await fetch("/api/me", { cache: "no-store" }).catch(() => null);
       if (r?.status === 401) {
@@ -33,6 +36,6 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
       clearTimeout(first);
       clearInterval(id);
     };
-  }, []);
+  }, [isPublic]);
   return <MeContext value={me}>{children}</MeContext>;
 }

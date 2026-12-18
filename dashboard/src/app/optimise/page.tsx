@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import CostTests, { type Idea } from "@/components/CostTests";
 import { useAdmin } from "@/components/Me";
+import Savings from "@/components/Savings";
 import { ErrorText, Page, Section, Tag } from "@/components/ui";
 import { usd } from "@/lib/types";
 
@@ -71,6 +72,8 @@ export default function OptimisePage() {
   const cheapest = gpus?.cards[0];
   return (
     <Page title="Spend less for the same answers" intro="Worked out from your real requests. Every estimate shows how it was calculated.">
+      <Savings />
+
       <Section label="Savings ideas, last 24 hours">
         {!recs ? (
           <p className="text-sm text-muted">Loading…</p>

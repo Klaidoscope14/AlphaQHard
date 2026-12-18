@@ -13,7 +13,8 @@ control and cost) on their own ports, then checks:
   6. an agent stuck in a loop is reported, and stopped only when told to
   7. a cost test copies the right number of calls and compares them
   8. changes are written down and can be undone
-  9. the active copy of each service is killed -> the other takes over
+  9. a customer added to the database is served without a restart, at their own prices
+  10. the active copy of each service is killed -> the other takes over
 
 Build first (`make e2e` does): cargo build, go build into .dev/bin.
 """
@@ -333,7 +334,33 @@ def run(ddb: str) -> None:
     check(undo(changes[0]["id"], **admin) == 200 and app_state("shop")["model_switch"] == {}, "undone")
     check(undo(changes[0]["id"], **admin) == 409, "an old change cannot be undone over a newer one")
 
-    print("9. the active copies die")
+    print("9. a new customer")
+    for table, row in (("tenants", {"pk": {"S": "TENANT"}, "sk": {"S": "newco"}, "data": {"S": "{}"}}),):
+        subprocess.run(["aws", "dynamodb", "put-item", "--endpoint-url", ddb, "--table-name", table, "--item", json.dumps(row)],
+                       env={**os.environ, **aws}, check=True)  # fmt: skip
+    price = lambda p, **who: call("PUT", url["limit"] + "/v1/prices", {"tenant": "newco", "provider": "hive", "model": MODEL, "price": p}, **who)[0]  # noqa: E731, E501
+    check(price({"input": 1, "output": 1}, x_aq_user="ravi", x_aq_roles="viewer") == 403, "a viewer cannot set prices")
+    check(price({"input": -1, "output": 1}, **admin) == 409, "a negative price is refused")
+    check(price({"input": 1, "output": 2}, **admin) == 200, "an admin can")
+    newco = {"tenant": "newco", "budget": {**budget, "app": "bot", "limit_nusd": 1}}
+    check(call("PUT", url["limit"] + "/v1/budgets", newco, **admin)[0] == 200, "and a budget")
+    time.sleep(16)  # services remember the customer list and prices for 15 s
+    now = int(time.time() * 1000)
+    evs = [{**ev, "event_id": f"n{i}", "tenant_id": "newco", "app": "bot", "model": MODEL, "input_tokens": 1000, "output_tokens": 1000, "ts_ms": now + i,
+            "conversation": {"id": "c1", "step": i}, "switched_from": CHEAP} for i in range(3)]  # fmt: skip
+    check(call("POST", url["ingestion"] + "/v1/events", {"events": evs})[1]["accepted"] == 3, "its calls are accepted")
+    costs = lambda: call("GET", url["cost"] + "/v1/costs?tenant=newco")[1]["today"]  # noqa: E731
+    wait("the costs", lambda: costs()["requests"] == 3)
+    check(abs(costs()["cost_usd"] - 3 * 0.003) < 1e-9, "counted at its own price")
+    state = lambda t: call("GET", url["limit"] + f"/v1/state?tenant={t}")[1]["apps"]  # noqa: E731
+    wait("its budget to hold", lambda: any(a["mode"] == "holding" for a in state("newco")))
+    check(not any(a["app"] == "bot" and a["mode"] == "holding" for a in state("acme")), "another customer's app of the same name is not touched")
+    saved = call("GET", url["cost"] + "/v1/savings?tenant=newco")[1]["total"]
+    check(saved["switched_calls"] == 3 and abs(saved["saved_usd"] - 3 * (CHEAP_COST - 0.003)) < 1e-9, "a switch to a dearer model shows as a loss")
+    own = call("GET", url["cost"] + f"/v1/requests?tenant=newco&from_ms={now - 1000}&to_ms={now + 1000}")[1]["requests"]
+    check([(r["conversation"], r["step"]) for r in own] == [("c1", 0), ("c1", 1), ("c1", 2)], "calls keep their conversation")
+
+    print("10. the active copies die")
     active = {s: next(c for c in "ab" if "this copy is now active" in (logs / f"{s}-{c}.log").read_text()) for s in ("cost", "limit")}
     # Paid requests so far. (Refused ones are listed too, at no cost.)
     counted = lambda: abs(spent()["cost_usd"] - provider_cost) < 1e-9  # noqa: E731

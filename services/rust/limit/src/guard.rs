@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use aq_store::{CHANGES, COST_TESTS, LOOPS};
+use aq_types::pricing::ModelPrice;
 use aq_types::{LOOP_REPEATS, LoopRule, TestRule};
 use aws_sdk_dynamodb::types::AttributeValue;
 use serde::{Deserialize, Serialize};
@@ -139,6 +140,13 @@ pub struct NewTest {
     pub max_tokens: Option<u64>,
     pub calls: u64,
     pub cap_usd: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewPrice {
+    pub provider: String,
+    pub model: String,
+    pub price: Option<ModelPrice>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -499,8 +507,8 @@ impl Engine {
             return no("the answer limit must be at least 1 token");
         }
         // Without a price we could not keep to the spending cap.
-        if self.prices.find(&new.to).is_none() {
-            return Ok(Err(format!("there is no price for {}; add it to config/prices.json first", new.to)));
+        if self.prices.of(tenant).await.find(&new.to).is_none() {
+            return Ok(Err(format!("there is no price for {}; add it on the Settings page first", new.to)));
         }
         if self.tests(tenant).await.iter().any(|t| t.running() && t.test.app == new.app) {
             return Ok(Err(format!("a test is already running for {}", new.app)));
@@ -601,6 +609,38 @@ impl Engine {
             Err(e) if e.as_service_error().is_some_and(|e| e.is_conditional_check_failed_exception()) => Ok(false),
             Err(e) => Err(db_err(e)),
         }
+    }
+
+    // --- model prices ---
+
+    /// Every price this customer's costs use, and which ones are their own.
+    pub async fn list_prices(&self, tenant: &str) -> anyhow::Result<serde_json::Value> {
+        let own = self.prices.own(tenant).await.map_err(anyhow::Error::msg)?;
+        let own: Vec<_> = own.iter().map(|(provider, model, p)| json!({"provider": provider, "model": model, "price": p})).collect();
+        Ok(json!({"prices": self.prices.of(tenant).await.all(), "own": own}))
+    }
+
+    /// `price = None`: back to the shared price, if there is one.
+    pub async fn set_price(&self, tenant: &str, (user, roles): (&str, &[String]), new: NewPrice) -> Answer<()> {
+        if let Some(no) = self.refused(user, roles, Manage::EditPrices, "*") {
+            return Ok(Err(no));
+        }
+        let name_ok = |s: &str, max: usize| !s.is_empty() && s.len() <= max && !s.contains('#') && !s.contains(char::is_control);
+        if !name_ok(&new.provider, 40) || !name_ok(&new.model, 200) {
+            return Ok(Err("provider and model are required".into()));
+        }
+        // USD per million tokens; the top keeps a typing mistake from looking like a fortune.
+        let fine = |v: f64| v.is_finite() && (0.0..=1000.0).contains(&v);
+        if new.price.is_some_and(|p| !fine(p.input) || !fine(p.output) || p.cached_input.is_some_and(|c| !fine(c))) {
+            return Ok(Err("prices are in USD per million tokens, from 0 to 1000".into()));
+        }
+        self.prices.set(tenant, &new.provider, &new.model, new.price).await.map_err(anyhow::Error::msg)?;
+        let summary = match new.price {
+            Some(p) => format!("Price of {}: ${} in, ${} out per million tokens", new.model, p.input, p.output),
+            None => format!("Price of {}: own price removed", new.model),
+        };
+        self.note(tenant, user, "*", summary, None, None).await;
+        Ok(Ok(()))
     }
 
     // --- history ---

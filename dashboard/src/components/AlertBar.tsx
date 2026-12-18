@@ -3,8 +3,9 @@
 // Live alerts shown on every page. Model switches always ask first.
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { useAdmin } from "@/components/Me";
+import { useAdmin, useMe } from "@/components/Me";
 import { type Alert, postJSON, savingText } from "@/lib/types";
 
 const SHOW_FOR_MS = 30 * 60_000; // hide alerts older than 30 minutes
@@ -17,11 +18,14 @@ const style: Record<Alert["level"], string> = {
 
 export default function AlertBar() {
   const admin = useAdmin();
+  const me = useMe();
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const isPublic = usePathname() === "/welcome";
   const load = useCallback(async () => {
+    if (isPublic) return;
     try {
       const res = await fetch("/api/alerts", { cache: "no-store" });
       if (!res.ok) return;
@@ -39,7 +43,7 @@ export default function AlertBar() {
     } catch {
       /* alerts are best-effort */
     }
-  }, []);
+  }, [isPublic]);
 
   useEffect(() => {
     const first = setTimeout(load, 0);
@@ -124,9 +128,11 @@ export default function AlertBar() {
               Decide
             </Link>
           )}
-          <button onClick={() => dismiss(a)} className="text-xs underline opacity-70 hover:opacity-100">
-            Dismiss
-          </button>
+          {!me?.demo && (
+            <button onClick={() => dismiss(a)} className="text-xs underline opacity-70 hover:opacity-100">
+              Dismiss
+            </button>
+          )}
         </div>
       ))}
     </div>

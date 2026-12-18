@@ -14,7 +14,7 @@ import time
 import traceback
 from dataclasses import asdict
 
-from . import clients, config, releases, store
+from . import clients, config, demo, releases, store
 from .agent import explain
 from .changepoint import assess
 from .lease import Lease
@@ -45,7 +45,8 @@ def app_settings(all_settings: dict[str, dict], app: str) -> dict:
 def announce_spike(tenant: str, app: str, a, ratio: float | None, minutes: list[int], now_ms: int, record: dict) -> None:
     change_ms = minutes[a.change_minute_index] if a.change_minute_index is not None else now_ms
     baseline = max(15, min(60, (a.change_minute_index or 30)))
-    why = explain(tenant, current_minutes=a.run_length, baseline_minutes=baseline, question=f"Why did {app}'s AI spend jump?")
+    why = explain(tenant, current_minutes=a.run_length, baseline_minutes=baseline, question=f"Why did {app}'s AI spend jump?",
+                  use_ai=tenant != config.DEMO_TENANT)  # fmt: skip
     text = why["ai_summary"] or why["calculated_summary"]
     when = time.strftime("%H:%M", time.localtime(change_ms / 1000))
     size = f"about {ratio:.1f}x its expected spend" if ratio else "spending from near zero"
@@ -120,16 +121,16 @@ def check_releases(tenant: str) -> None:
     got = clients.cost("/v1/requests", tenant=tenant, from_ms=now_ms - RELEASE_DAYS * 86_400_000, to_ms=now_ms,
                        limit=RELEASE_REQUESTS, newest=True)  # fmt: skip
     known = {k: v for k, v in store.all_items(store.STATE, tenant).items() if k.startswith("REL#")}
-    found = {f"REL#{app}": (app, c) for app, c in releases.check_all(got["requests"]).items() if app != config.AGENT_APP}
+    found = {f"REL#{app}": (app, c) for app, c in releases.check_all(got["requests"], now_ms).items() if app != config.AGENT_APP}
     for key in known.keys() - found.keys():
         store.delete(store.STATE, tenant, key)
     for key, (app, c) in found.items():
         told = known.get(key, {}).get("told_version")
         record = {**c.to_dict(), "reason": releases.reason(c), "checked_ms": now_ms, "told_version": told}
-        if c.verdict == "dearer" and told != c.version:
+        if releases.dearer(c) and told != c.version:
             record["told_version"] = c.version
             clients.alert(tenant, app, "warning", "release_cost", releases.message(app, c), version=c.version, previous=c.previous)
-            print(f"[{tenant}] {app} {c.version} is dearer: {c.change_pct:.0f}%")
+            print(f"[{tenant}] {app} {c.version} is dearer")
         store.put(store.STATE, tenant, key, record)
 
 
@@ -151,10 +152,12 @@ def run() -> None:
         with_releases = time.monotonic() >= releases_at
         if with_releases:
             releases_at = time.monotonic() + RELEASE_EVERY_S
-        for tenant in config.TENANTS:
+        for tenant in store.tenants():
             if not lease.held:
                 break  # the other copy is doing it
             try:
+                if tenant == config.DEMO_TENANT:
+                    demo.tick()
                 check_tenant(tenant)
             except Exception:
                 traceback.print_exc()

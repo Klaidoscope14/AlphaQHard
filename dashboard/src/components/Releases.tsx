@@ -22,6 +22,17 @@ type Check = {
   low_pct: number | null;
   high_pct: number | null;
   reason: string;
+  conversation: {
+    verdict: "dearer" | "cheaper" | "same";
+    conversations: number;
+    usd: number;
+    previous_usd: number;
+    change_pct: number;
+    low_pct: number;
+    high_pct: number;
+    calls: number;
+    previous_calls: number;
+  } | null;
 };
 type Choice = { id: string; version: string; when: string; newer: boolean };
 type Choices = { current?: string; releases: Choice[]; why_none?: string };
@@ -91,7 +102,7 @@ export default function Releases() {
   return (
     <Section
       label="New releases"
-      intro="Compares the cost of one request before and after each release, so a busy day is not mistaken for an expensive one."
+      intro="Compares the cost of one request, and of one conversation, before and after each release. A busy day is not mistaken for an expensive one."
     >
       {apps.length === 0 ? (
         <p className="card text-sm text-muted">Nothing to compare yet. This fills in when an app gets a second version.</p>
@@ -130,6 +141,17 @@ export default function Releases() {
                   : `Likely range: ${signed(c.low_pct ?? 0)} to ${signed(c.high_pct ?? 0)}.`}
                 {c.verdict !== "learning" && c.reason && ` Measured difference: ${c.reason}.`}
               </p>
+              {c.conversation && (
+                <p className="mt-3 border-t border-line pt-3">
+                  Per conversation:{" "}
+                  <Tag tone={TONE[c.conversation.verdict]}>
+                    {c.conversation.verdict === "same" ? "About the same" : signed(c.conversation.change_pct)}
+                  </Tag>{" "}
+                  {usd(c.conversation.previous_usd)} before, {usd(c.conversation.usd)} now, with {c.conversation.previous_calls.toFixed(1)} calls
+                  before and {c.conversation.calls.toFixed(1)} now. Likely range: {signed(c.conversation.low_pct)} to{" "}
+                  {signed(c.conversation.high_pct)}.
+                </p>
+              )}
               {admin && <RollBack app={app} />}
             </article>
           ))}

@@ -79,6 +79,16 @@ To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheap
 - **ECS services** can be found, connected and watched like Lambda functions.
 - **Change history** with Undo for budgets, model switches and loop settings.
 
+## Ready for more than one company (Phase 8)
+
+- **Live demo:** visitors open `/demo` and look around a made-up shop. The data goes through the real services, nothing calls an AI model, and nothing can be changed.
+- **Cost per conversation:** one question and every AI call made to answer it. The release check uses it too, because agents usually get dearer by taking more steps.
+- **Savings report:** what model switches saved, from real calls. Stopped loops are counted in calls, not money, because nobody knows how long they would have gone on.
+- **Alerts in Slack and by email** (Amazon SNS) for what matters, with a test button.
+- **Customers and teams:** the customer list is in the database, so a new one needs no restart. Create a company's first person with `scripts/add-user.sh`; admins then invite their team on the Settings page.
+- **Other providers:** Hive, OpenAI or any OpenAI-compatible address, with your own model prices.
+- **Other AWS accounts:** the Connect link now works outside our own account, in the same region (Mumbai).
+
 ## Getting started
 
 Needs Rust, Go, Node.js, uv, Docker, AWS CDK CLI.

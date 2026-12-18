@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Klaidoscope14/AlphaQHard/services/go/kit/tenants"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -194,9 +195,9 @@ func (s *server) checkTenant(ctx context.Context, tenant string) error {
 	return nil
 }
 
-func (s *server) watchDrift(ctx context.Context, tenants []string, every time.Duration) {
+func (s *server) watchDrift(ctx context.Context, customers *tenants.List, every time.Duration) {
 	for {
-		for _, t := range tenants {
+		for _, t := range customers.Get(ctx) {
 			if err := s.checkTenant(ctx, t); err != nil {
 				slog.Warn("drift check failed", "tenant", t, "err", err)
 			}

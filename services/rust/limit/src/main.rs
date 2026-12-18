@@ -21,7 +21,7 @@ async fn main() -> anyhow::Result<()> {
         control_url: var("CONTROL_URL", "http://127.0.0.1:8084"),
         notify_url: var("NOTIFY_URL", "http://127.0.0.1:8085"),
         api_key: var("AQ_API_KEY", "dev-key"),
-        tenants: var("TENANTS", "dev").split(',').map(|s| s.trim().to_string()).collect(),
+        tenants: var("TENANTS", "dev"),
         tick: Duration::from_millis(var("LIMIT_TICK_MS", "2000").parse().unwrap_or(2000)),
     };
     let db = aq_store::dynamodb().await;

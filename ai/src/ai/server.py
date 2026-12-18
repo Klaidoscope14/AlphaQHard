@@ -5,18 +5,22 @@ Extra routes for the dashboard:
   POST /v1/explain              root-cause explanation
   GET  /v1/anomaly?tenant=dev   latest spike assessment per app
   GET  /v1/releases?tenant=dev  cost of each app's newest version, compared with the one before
+  GET  /v1/conversations?tenant=dev  cost per conversation, last 24 hours
   GET/PUT /v1/detection/settings
 """
 
 from __future__ import annotations
 
+import time
+
+import httpx
 import uvicorn
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import config, store
+from . import clients, config, conversations, store
 from .agent import explain
 
 app = BedrockAgentCoreApp()
@@ -70,6 +74,21 @@ async def releases_route(request: Request) -> JSONResponse:
     return JSONResponse({"apps": {k.removeprefix("REL#"): v for k, v in items.items() if k.startswith("REL#")}})
 
 
+def _conversations(tenant: str) -> dict:
+    now_ms = int(time.time() * 1000)
+    got = clients.cost("/v1/requests", tenant=tenant, from_ms=now_ms - 86_400_000, to_ms=now_ms, limit=5000, newest=True)
+    return {"apps": conversations.summary(got["requests"], now_ms), "period_hours": 24}
+
+
+async def conversations_route(request: Request) -> JSONResponse:
+    if not _authed(request):
+        return JSONResponse({"error": "bad api key"}, status_code=401)
+    try:
+        return JSONResponse(await run_in_threadpool(_conversations, request.query_params.get("tenant", "dev")))
+    except httpx.HTTPError:
+        return JSONResponse({"error": "cost data unavailable"}, status_code=503)
+
+
 async def settings_route(request: Request) -> JSONResponse:
     if not _authed(request):
         return JSONResponse({"error": "bad api key"}, status_code=401)
@@ -96,6 +115,7 @@ async def settings_route(request: Request) -> JSONResponse:
 
 app.add_route("/v1/explain", explain_route, methods=["POST"])
 app.add_route("/v1/anomaly", anomaly_route, methods=["GET"])
+app.add_route("/v1/conversations", conversations_route, methods=["GET"])
 app.add_route("/v1/releases", releases_route, methods=["GET"])
 app.add_route("/v1/detection/settings", settings_route, methods=["GET", "PUT"])
 

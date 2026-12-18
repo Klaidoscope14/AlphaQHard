@@ -28,9 +28,14 @@ def secret(name: str, default: str = "") -> str:
 
 COST_URL = env("COST_URL", "http://127.0.0.1:8082")
 LIMIT_URL = env("LIMIT_URL", "http://127.0.0.1:8083")
+CONTROL_URL = env("CONTROL_URL", "http://127.0.0.1:8084")
 NOTIFY_URL = env("NOTIFY_URL", "http://127.0.0.1:8085")
+INGEST_URL = env("INGEST_URL", "http://127.0.0.1:8081")
 API_KEY = secret("AQ_API_KEY", "dev-key")
 TENANTS = [t.strip() for t in env("TENANTS", "dev").split(",") if t.strip()]
+
+# Customer whose data is made up, for the public demo ("" = no demo).
+DEMO_TENANT = env("DEMO_TENANT", "")
 
 # The agent calls its AI model through our own proxy, so its cost shows up
 # on our dashboard like any customer app.

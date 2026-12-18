@@ -9,7 +9,6 @@
 //! shard, so a restart or takeover continues there instead of re-reading a day.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aq_store::lease::{LEASES, Lease};
@@ -20,7 +19,7 @@ use aws_sdk_dynamodb::types::{AttributeValue, TransactWriteItem, Update};
 use aws_sdk_dynamodbstreams::types::{AttributeValue as StreamValue, OperationType, ShardIteratorType};
 use tracing::{debug, info, warn};
 
-use crate::pricing::Prices;
+use aq_store::prices::PriceBook;
 
 /// Loops are forgotten this long after their last call.
 const LOOP_KEEP_DAYS: u64 = 7;
@@ -28,7 +27,7 @@ const LOOP_KEEP_DAYS: u64 = 7;
 pub struct Consumer {
     pub db: aws_sdk_dynamodb::Client,
     pub streams: aws_sdk_dynamodbstreams::Client,
-    pub prices: Arc<Prices>,
+    pub prices: PriceBook,
     pub lease: Lease,
     /// Print a once-a-minute lag metric (CloudWatch reads it from the logs).
     pub metrics: bool,
@@ -187,7 +186,14 @@ impl Consumer {
 
     /// Prices one event and adds it to the totals, once.
     pub async fn apply(&self, ev: &UsageEvent) -> anyhow::Result<Applied> {
-        let cost = self.prices.cost_nusd(&ev.provider, &ev.model, &ev.usage);
+        let prices = self.prices.of(&ev.tenant_id).await;
+        let cost = prices.cost_nusd(&ev.provider, &ev.model, &ev.usage);
+        // What the same tokens would have cost on the model the app asked for.
+        let saved: i128 = match (cost, &ev.switched_from) {
+            (Some(now), Some(from)) => prices.cost_nusd(&ev.provider, from, &ev.usage).map_or(0, |was| was as i128 - now as i128),
+            _ => 0,
+        };
+        let cut = ev.loop_info.as_ref().is_some_and(|l| l.cut);
         let n = |v: u64| AttributeValue::N(v.to_string());
         let s = |v: &str| AttributeValue::S(v.to_string());
         let minute = ev.ts_ms / 60_000;
@@ -211,7 +217,7 @@ impl Consumer {
             .key("pk", s(&ev.tenant_id))
             .key("sk", s(&format!("MIN#{minute:010}#{}#{}#{}", ev.app, ev.version, ev.model)))
             .update_expression(
-                "ADD #cost :c, #req :one, #in :in, #out :out, #unpriced :up \
+                "ADD #cost :c, #req :one, #in :in, #out :out, #unpriced :up, #saved :saved, #sw :sw, #cuts :cuts \
                  SET #app = :app, #ver = :ver, #model = :model, #minute = :min",
             )
             .expression_attribute_names("#cost", "cost_nusd")
@@ -223,6 +229,12 @@ impl Consumer {
             .expression_attribute_names("#ver", "version")
             .expression_attribute_names("#model", "model")
             .expression_attribute_names("#minute", "minute")
+            .expression_attribute_names("#saved", "saved_nusd")
+            .expression_attribute_names("#sw", "switched")
+            .expression_attribute_names("#cuts", "loop_cuts")
+            .expression_attribute_values(":saved", AttributeValue::N(saved.to_string()))
+            .expression_attribute_values(":sw", n(u64::from(ev.switched_from.is_some() && ev.status < 400)))
+            .expression_attribute_values(":cuts", n(u64::from(cut)))
             .expression_attribute_values(":c", n(cost.unwrap_or(0)))
             .expression_attribute_values(":one", n(1))
             .expression_attribute_values(":in", n(ev.usage.input_tokens))

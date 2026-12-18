@@ -29,3 +29,6 @@ research/
 # Build output
 samples/lambda-java/build/
 infra/cdk-outputs.json
+
+# Knowledge graph made by graphify
+graphify-out/

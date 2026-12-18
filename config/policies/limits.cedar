@@ -20,11 +20,12 @@ forbid (principal, action == Action::"call_model", resource)
 when { context.stopped_by_owner };
 
 // Only admins may change anything: budgets, models, loop settings, cost tests
-// (they spend money) and rollbacks. Everyone else who can sign in may only look.
+// (they spend money), rollbacks, prices and the team. Everyone else who can sign in may only look.
 @id("admins-manage-budgets")
 permit (
   principal in Role::"admin",
   action in [Action::"edit_budget", Action::"raise_limit", Action::"stop", Action::"resume", Action::"switch_model",
-    Action::"edit_loops", Action::"stop_loop", Action::"run_test", Action::"roll_back"],
+    Action::"edit_loops", Action::"stop_loop", Action::"run_test", Action::"roll_back",
+    Action::"edit_prices", Action::"manage_team"],
   resource
 );

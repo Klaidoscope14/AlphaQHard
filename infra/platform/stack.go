@@ -41,21 +41,23 @@ import (
 
 const (
 	hiveBase = "https://api-cdn.thehive.ai/api/v3"
-	tenants  = "dev"
+	tenants  = "dev," + demoTenant
+	// Made-up data for visitors without an account.
+	demoTenant = "demo"
 )
 
 // Tables, all keyed by pk (tenant) + sk.
 var tableNames = []string{
 	"usage_events", "cost_by_minute", "budgets", "limit_state", "decisions",
 	"alerts", "detection_state", "detection_settings", "connections", "api_keys", "leases",
-	"loops", "cost_tests", "changes",
+	"loops", "cost_tests", "changes", "tenants", "prices", "channels",
 }
 
 var (
 	// DynamoDB deletes rows here once their `ttl` passes.
 	expiring = map[string]bool{"usage_events": true, "alerts": true, "decisions": true, "leases": true, "loops": true, "changes": true}
 	// Restorable to any second of the last 35 days: people's choices, not recomputable.
-	backedUp = map[string]bool{"budgets": true, "decisions": true, "connections": true, "api_keys": true, "changes": true}
+	backedUp = map[string]bool{"budgets": true, "decisions": true, "connections": true, "api_keys": true, "changes": true, "tenants": true, "prices": true, "channels": true}
 )
 
 type service struct {
@@ -239,15 +241,18 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 		SupportedIdentityProviders: &[]awscognito.UserPoolClientIdentityProvider{awscognito.UserPoolClientIdentityProvider_COGNITO()},
 	})
 
-	// --- templates bucket (the customer stack, for the one-click link) ---
-	templates := awss3.NewBucket(stack, jsii.String("Templates"), &awss3.BucketProps{
+	// --- downloads bucket (for the one-click Connect link) ---
+	// Any AWS account must be able to read these two files to connect: the stack's
+	// template and the proxy's code. Neither holds a secret. Nothing else goes here.
+	downloads := awss3.NewBucket(stack, jsii.String("Downloads"), &awss3.BucketProps{
 		Encryption:        awss3.BucketEncryption_S3_MANAGED,
-		BlockPublicAccess: awss3.BlockPublicAccess_BLOCK_ALL(),
+		BlockPublicAccess: awss3.BlockPublicAccess_BLOCK_ACLS_ONLY(),
+		PublicReadAccess:  jsii.Bool(true),
 		EnforceSSL:        jsii.Bool(true),
 		RemovalPolicy:     awscdk.RemovalPolicy_DESTROY,
 		AutoDeleteObjects: jsii.Bool(true),
 	})
-	templateURL := fmt.Sprintf("https://%s.s3.%s.amazonaws.com/customer-stack.json", *templates.BucketName(), *stack.Region())
+	templateURL := fmt.Sprintf("https://%s.s3.%s.amazonaws.com/customer-stack.json", *downloads.BucketName(), *stack.Region())
 
 	// --- the root-cause agent on Bedrock AgentCore Runtime ---
 	agentRole := awsiam.NewRole(stack, jsii.String("AgentRuntimeRole"), &awsiam.RoleProps{
@@ -296,36 +301,44 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	services := []service{
 		{name: "ingestion", port: 8081, copies: n, health: binary, cpu: 256, memMiB: 512, image: rustImg("ingestion"), tables: []string{"usage_events"}, reads: []string{"api_keys"},
 			env: map[string]string{"INGEST_LISTEN": "0.0.0.0:8081"}},
-		{name: "cost", port: 8082, copies: n, health: binary, cpu: 256, memMiB: 512, image: rustImg("cost"), tables: []string{"usage_events", "cost_by_minute", "leases", "loops", "cost_tests"}, stream: true,
+		{name: "cost", port: 8082, copies: n, health: binary, cpu: 256, memMiB: 512, image: rustImg("cost"), tables: []string{"usage_events", "cost_by_minute", "leases", "loops", "cost_tests"}, reads: []string{"prices"}, stream: true,
 			env: map[string]string{"COST_LISTEN": "0.0.0.0:8082", "AQ_METRICS": "1"}},
-		{name: "limit", port: 8083, copies: n, health: binary, cpu: 256, memMiB: 512, image: rustImg("limit"), tables: []string{"budgets", "limit_state", "leases", "loops", "cost_tests", "changes"}, reads: []string{"api_keys"},
+		{name: "limit", port: 8083, copies: n, health: binary, cpu: 256, memMiB: 512, image: rustImg("limit"), tables: []string{"budgets", "limit_state", "leases", "loops", "cost_tests", "changes", "prices"}, reads: []string{"api_keys", "tenants"},
 			env: map[string]string{"LIMIT_LISTEN": "0.0.0.0:8083", "COST_URL": url("cost", 8082), "CONTROL_URL": url("control", 8084), "NOTIFY_URL": url("notification", 8085)}},
-		{name: "control", port: 8084, copies: n, health: binary, cpu: 256, memMiB: 512, image: goImg("control"), tables: []string{"decisions"},
+		{name: "control", port: 8084, copies: n, health: binary, cpu: 256, memMiB: 512, image: goImg("control"), tables: []string{"decisions"}, reads: []string{"tenants"},
 			env: map[string]string{"CONTROL_LISTEN": "0.0.0.0:8084", "LIMIT_URL": url("limit", 8083), "NOTIFY_URL": url("notification", 8085)}},
-		{name: "notification", port: 8085, copies: n, health: binary, cpu: 256, memMiB: 512, image: goImg("notification"), tables: []string{"alerts"},
-			env: map[string]string{"NOTIFY_LISTEN": "0.0.0.0:8085"}},
+		{name: "notification", port: 8085, copies: n, health: binary, cpu: 256, memMiB: 512, image: goImg("notification"), tables: []string{"alerts", "channels"},
+			env: map[string]string{"NOTIFY_LISTEN": "0.0.0.0:8085", "APP_URL": apiURL, "ALERT_TOPIC_PREFIX": "aq-alerts-"},
+			extra: []awsiam.PolicyStatement{awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+				Actions:   jsii.Strings("sns:CreateTopic", "sns:Subscribe", "sns:Unsubscribe", "sns:ListSubscriptionsByTopic", "sns:Publish"),
+				Resources: jsii.Strings(fmt.Sprintf("arn:aws:sns:%s:%s:aq-alerts-*", *stack.Region(), *stack.Account())),
+			})}},
 		{name: "optimisation", port: 8087, copies: 1, health: binary, cpu: 256, memMiB: 512, image: goImg("optimisation"),
-			env: map[string]string{"OPTIMISE_LISTEN": "0.0.0.0:8087", "COST_URL": url("cost", 8082)},
+			env: map[string]string{"OPTIMISE_LISTEN": "0.0.0.0:8087", "COST_URL": url("cost", 8082), "LIMIT_URL": url("limit", 8083)},
 			extra: []awsiam.PolicyStatement{awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 				Actions: jsii.Strings("pricing:GetProducts", "servicequotas:GetServiceQuota"), Resources: jsii.Strings("*"),
 			})}},
-		{name: "account", port: 8088, copies: 1, health: binary, cpu: 256, memMiB: 512, image: goImg("account"), tables: []string{"connections", "api_keys", "changes"},
+		{name: "account", port: 8088, copies: 1, health: binary, cpu: 256, memMiB: 512, image: goImg("account"), tables: []string{"connections", "api_keys", "changes", "tenants"},
 			env: map[string]string{"ACCOUNT_LISTEN": "0.0.0.0:8088", "PLATFORM_ACCOUNT_ID": *stack.Account(), "PLATFORM_API_URL": apiURL,
-				"CUSTOMER_TEMPLATE_URL": templateURL, "UPSTREAM_BASE_URL": hiveBase, "NOTIFY_URL": url("notification", 8085), "LIMIT_URL": url("limit", 8083)},
+				"CUSTOMER_TEMPLATE_URL": templateURL, "UPSTREAM_BASE_URL": hiveBase, "NOTIFY_URL": url("notification", 8085), "LIMIT_URL": url("limit", 8083),
+				"CUSTOMER_CODE_BUCKET": *downloads.BucketName(), "USER_POOL_ID": *users.UserPoolId()},
 			extra: []awsiam.PolicyStatement{awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+				Actions:   jsii.Strings("cognito-idp:AdminCreateUser", "cognito-idp:AdminDeleteUser", "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup"),
+				Resources: &[]*string{users.UserPoolArn()},
+			}), awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 				// Only roles made by our customer stack, and only with the customer's external ID.
 				Actions: jsii.Strings("sts:AssumeRole"), Resources: jsii.Strings("arn:aws:iam::*:role/aq-connector-*"),
 			})}},
 		{name: "ai", port: 8086, copies: 1, health: append(python[:4:4], "serve"), cpu: 256, memMiB: 1024, image: aiImg, cmd: []string{"serve"}, tables: []string{"detection_state", "detection_settings"},
 			env: map[string]string{"AI_PORT": "8086", "COST_URL": url("cost", 8082), "LIMIT_URL": url("limit", 8083), "NOTIFY_URL": url("notification", 8085), "PROXY_URL": hiveBase}},
-		{name: "detector", copies: n, health: append(python[:4:4], "detect"), cpu: 256, memMiB: 1024, image: aiImg, cmd: []string{"detect"}, tables: []string{"detection_state", "detection_settings", "leases"},
-			env: map[string]string{"COST_URL": url("cost", 8082), "LIMIT_URL": url("limit", 8083), "NOTIFY_URL": url("notification", 8085), "PROXY_URL": hiveBase}},
+		{name: "detector", copies: n, health: append(python[:4:4], "detect"), cpu: 256, memMiB: 1024, image: aiImg, cmd: []string{"detect"}, tables: []string{"detection_state", "detection_settings", "leases"}, reads: []string{"tenants"},
+			env: map[string]string{"CONTROL_URL": url("control", 8084), "INGEST_URL": url("ingestion", 8081), "DEMO_TENANT": demoTenant, "COST_URL": url("cost", 8082), "LIMIT_URL": url("limit", 8083), "NOTIFY_URL": url("notification", 8085), "PROXY_URL": hiveBase}},
 		{name: "dashboard", port: 3000, copies: n, health: []string{"node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"}, cpu: 512, memMiB: 1024, image: fromAsset(image("Img_dashboard", "docker/dashboard.Dockerfile", nil)),
 			env: map[string]string{"COST_API_URL": url("cost", 8082), "LIMIT_API_URL": url("limit", 8083), "CONTROL_API_URL": url("control", 8084),
 				"NOTIFY_API_URL": url("notification", 8085), "AI_API_URL": url("ai", 8086), "OPTIMISE_API_URL": url("optimisation", 8087),
 				"ACCOUNT_API_URL": url("account", 8088), "AGENTCORE_RUNTIME_ARN": *agentArn,
 				"COGNITO_ISSUER": *users.UserPoolProviderUrl(), "COGNITO_CLIENT_ID": *client.UserPoolClientId(),
-				"COGNITO_DOMAIN": *signIn.BaseUrl(nil), "APP_URL": apiURL},
+				"COGNITO_DOMAIN": *signIn.BaseUrl(nil), "APP_URL": apiURL, "DEMO_TENANT": demoTenant},
 			extra: []awsiam.PolicyStatement{awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 				Actions:   jsii.Strings("bedrock-agentcore:InvokeAgentRuntime"),
 				Resources: &[]*string{agentArn, jsii.String(*agentArn + "/*")},
@@ -450,7 +463,7 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 
 	awscdk.NewCfnOutput(stack, jsii.String("UserPoolId"), &awscdk.CfnOutputProps{Value: users.UserPoolId()})
 	awscdk.NewCfnOutput(stack, jsii.String("DashboardUrl"), &awscdk.CfnOutputProps{Value: jsii.String(apiURL)})
-	awscdk.NewCfnOutput(stack, jsii.String("TemplatesBucket"), &awscdk.CfnOutputProps{Value: templates.BucketName()})
+	awscdk.NewCfnOutput(stack, jsii.String("DownloadsBucket"), &awscdk.CfnOutputProps{Value: downloads.BucketName()})
 	awscdk.NewCfnOutput(stack, jsii.String("AgentRuntimeArn"), &awscdk.CfnOutputProps{Value: agentArn})
 	awscdk.NewCfnOutput(stack, jsii.String("InternalApiKeySecret"), &awscdk.CfnOutputProps{Value: apiKey.SecretName()})
 	return stack

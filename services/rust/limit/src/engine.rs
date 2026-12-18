@@ -9,6 +9,8 @@ use aq_types::pricing::Prices;
 use aq_types::{AppMode, AppRule, Rules};
 use aws_sdk_dynamodb::Client;
 use aq_store::lease::Lease;
+use aq_store::prices::PriceBook;
+use aq_store::tenants::Tenants;
 use aws_sdk_dynamodb::types::{AttributeValue, Put, TransactWriteItem};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -28,7 +30,8 @@ pub struct Settings {
     pub control_url: String,
     pub notify_url: String,
     pub api_key: String,
-    pub tenants: Vec<String>,
+    /// Customer ids that are always checked, besides those in the database.
+    pub tenants: String,
     pub tick: Duration,
 }
 
@@ -56,7 +59,8 @@ pub struct Engine {
     pub(crate) db: Client,
     http: reqwest::Client,
     policies: Policies,
-    pub(crate) prices: Prices,
+    pub(crate) prices: PriceBook,
+    customers: Tenants,
     pub settings: Settings,
     /// A copy of what is saved, refreshed on every check. DynamoDB is the truth.
     pub(crate) tenants: Mutex<HashMap<String, Tenant>>,
@@ -133,16 +137,17 @@ fn saving_pct(old: f64, new: f64) -> Option<i64> {
 impl Engine {
     pub async fn new(db: Client, policies: Policies, prices: Prices, settings: Settings) -> anyhow::Result<Self> {
         let engine = Self {
-            db,
+            customers: Tenants::new(db.clone(), &settings.tenants),
             http: reqwest::Client::builder().timeout(Duration::from_secs(5)).build()?,
             policies,
-            prices,
+            prices: PriceBook::new(db.clone(), prices),
+            db,
             settings,
             tenants: Mutex::new(HashMap::new()),
             turn: Mutex::new(()),
         };
-        for t in &engine.settings.tenants {
-            engine.refresh(t).await?;
+        for t in engine.customers.list().await {
+            engine.refresh(&t).await?;
             info!(tenant = %t, "loaded saved limits");
         }
         Ok(engine)
@@ -242,7 +247,7 @@ impl Engine {
 
     pub async fn run(&self, lease: Lease) {
         loop {
-            for tenant in &self.settings.tenants {
+            for tenant in &self.customers.list().await {
                 if let Err(e) = self.tick(tenant, lease.held()).await {
                     warn!(tenant = %tenant, error = %e, "limit check failed");
                 }
@@ -272,6 +277,7 @@ impl Engine {
             .json()
             .await?;
         let now = now_ms();
+        let prices = self.prices.of(tenant).await;
 
         let mut updates: Vec<Update> = Vec::new();
         {
@@ -318,7 +324,7 @@ impl Engine {
                 );
                 let suggestion = a
                     .and_then(|a| a.models_today.first())
-                    .and_then(|m| self.suggest(&m.model, &budget, &next));
+                    .and_then(|m| suggest(&prices, &m.model, &budget, &next));
                 match &suggestion {
                     Some(sug) => t.suggestions.insert(app.clone(), sug.clone()),
                     None => t.suggestions.remove(&app),
@@ -343,23 +349,6 @@ impl Engine {
         }
         self.register_pending_decisions(tenant).await;
         Ok(())
-    }
-
-    fn suggest(&self, current: &str, budget: &Budget, state: &AppState) -> Option<Suggestion> {
-        if state.model_switch.contains_key(current) {
-            return None; // already switched
-        }
-        let to = budget
-            .suggest_model
-            .clone()
-            .filter(|m| m != current)
-            .or_else(|| self.prices.cheaper_than(current))?;
-        let (old, new) = (self.prices.find(current).map(|p| p.1), self.prices.find(&to).map(|p| p.1));
-        let (input_saving_pct, output_saving_pct) = match (old, new) {
-            (Some(o), Some(n)) => (saving_pct(o.input, n.input), saving_pct(o.output, n.output)),
-            _ => (None, None),
-        };
-        Some(Suggestion { from: current.to_string(), to, input_saving_pct, output_saving_pct })
     }
 
     // --- telling other services ---
@@ -649,6 +638,23 @@ fn history_of(
             (summary, saved(switches.get(from).cloned()), saved(to.clone()))
         }
     }
+}
+
+fn suggest(prices: &Prices, current: &str, budget: &Budget, state: &AppState) -> Option<Suggestion> {
+    if state.model_switch.contains_key(current) {
+        return None; // already switched
+    }
+    let to = budget
+        .suggest_model
+        .clone()
+        .filter(|m| m != current)
+        .or_else(|| prices.cheaper_than(current))?;
+    let (old, new) = (prices.find(current).map(|p| p.1), prices.find(&to).map(|p| p.1));
+    let (input_saving_pct, output_saving_pct) = match (old, new) {
+        (Some(o), Some(n)) => (saving_pct(o.input, n.input), saving_pct(o.output, n.output)),
+        _ => (None, None),
+    };
+    Some(Suggestion { from: current.to_string(), to, input_saving_pct, output_saving_pct })
 }
 
 /// What an owner's change does to an app's state, and to its budget if any.

@@ -1,6 +1,4 @@
-use std::sync::Arc;
-
-use aq_store::{lease::Lease, runtime};
+use aq_store::{lease::Lease, prices::PriceBook, runtime};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -19,7 +17,7 @@ async fn main() -> anyhow::Result<()> {
     let consumer = cost::consumer::Consumer {
         db: db.clone(),
         streams: aq_store::dynamodb_streams().await,
-        prices: Arc::new(prices),
+        prices: PriceBook::new(db.clone(), prices),
         lease: lease.clone(),
         metrics: std::env::var("AQ_METRICS").is_ok_and(|v| v == "1"),
     };

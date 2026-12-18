@@ -1,6 +1,6 @@
 # Threat model
 
-Who could attack the platform, what stops them, and what is still open. Written 18 Dec 2026 (Phases 6 and 7).
+Who could attack the platform, what stops them, and what is still open. Written 18 Dec 2026 (Phases 6 to 8).
 
 ## What we protect
 
@@ -26,8 +26,11 @@ Who could attack the platform, what stops them, and what is still open. Written 
 | 10 | A cost test runs up a bill | Admins only. Calls are counted in one place, so the number is exact however many proxies ask, and the spending cap is checked before each one. A model without a price is refused | `services/rust/limit/src/guard.rs` |
 | 11 | A rollback puts the wrong code live | Admins only (Cedar), confirmed, and only to a version AWS already has that was connected before. Refused if a deploy happened in between. We have no permission to upload code | `services/go/account/rollback.go` |
 | 12 | Connecting an app puts unreleased work live | If a function has an alias and unpublished changes, we refuse | `services/go/account/target_lambda.go` |
-| 13 | A vulnerable dependency | CI audits Rust, Go, npm and Python packages on every push | `.github/workflows/ci.yml` |
-| 14 | Our platform fails and takes customers' apps down | The proxy keeps working without us, with the last known rules | `proxy/src/rules.rs` |
+| 13 | A demo visitor changes something or sees real data | The demo session is tied to the made-up customer, has no role, and may only read. "Why?" never asks the AI. Tested on every changing route | `dashboard/src/lib/auth.ts`, `dashboard/tests/auth.test.mjs` |
+| 14 | Someone uses our alerts to call other addresses, or to post links or pings | Only `https://hooks.slack.com/services/...`, no redirects. Messages are escaped. The address is never shown again or logged | `services/go/notification/channels.go` |
+| 15 | An admin reaches people of another customer | The customer comes from the admin's own sign-in. Roles change only for people already in that team, and an address with an account elsewhere is refused | `services/go/account/team.go` |
+| 16 | A vulnerable dependency | CI audits Rust, Go, npm and Python packages on every push | `.github/workflows/ci.yml` |
+| 17 | Our platform fails and takes customers' apps down | The proxy keeps working without us, with the last known rules | `proxy/src/rules.rs` |
 
 ## Still open
 
@@ -41,4 +44,9 @@ Who could attack the platform, what stops them, and what is still open. Written 
 - **Our containers have public IP addresses** (to avoid paying for a NAT gateway). Their security group accepts traffic only from each other.
 - **A signed-in session cannot be ended early** by us; it runs out after 8 hours. Removing a user stops new sign-ins.
 - **Request limits are shared by everyone**, so one very busy customer could slow others down.
+- **Someone removed from a team stays signed in for up to 8 hours**, like every session.
+- **Slack addresses are stored as they are** in DynamoDB, which encrypts its disks. Someone who can read our database could post to those channels.
+- **The download bucket is public** (the stack template and the proxy's code). It holds no secrets, and the code is open source.
+- **An admin can point the proxy at any https address.** Their own apps' prompts and provider keys then go there, so choose admins with care.
+- **The demo shares the public entrance** with customers. Answers are cached for 3 seconds, but a flood of visitors could still use up the request limit.
 - **No web application firewall.** API Gateway's HTTP API needs CloudFront in front for that.

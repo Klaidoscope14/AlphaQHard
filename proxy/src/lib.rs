@@ -7,6 +7,7 @@
 //! use is `https://<proxy>/s/<secret>/a/<app>/<version>/v1`: the secret keeps
 //! strangers out, and the app and version label requests with no code change.
 
+pub mod conversation;
 pub mod events;
 pub mod lambda;
 pub mod loops;
@@ -17,7 +18,7 @@ pub mod trial;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use aq_types::{AppMode, AppRule, LoopInfo, Usage, UsageEvent};
+use aq_types::{AppMode, AppRule, ConversationInfo, LoopInfo, Usage, UsageEvent};
 use axum::body::{Body, Bytes};
 use std::collections::HashMap;
 
@@ -198,6 +199,8 @@ struct Pending {
     streamed: bool,
     event_id: String,
     loop_info: Option<LoopInfo>,
+    conversation: Option<ConversationInfo>,
+    switched_from: Option<String>,
     /// A copied call for a cost test, if one is running.
     copy: Option<tokio::task::JoinHandle<()>>,
 }
@@ -227,6 +230,8 @@ impl Pending {
             finish_reason,
             loop_info: self.loop_info,
             test: None,
+            conversation: self.conversation,
+            switched_from: self.switched_from,
         })
         .await;
         // Lambda stops between requests, so the copy must end within this one.
@@ -266,8 +271,13 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         streamed,
         event_id: uuid::Uuid::new_v4().to_string(),
         loop_info: parsed.as_ref().and_then(|v| loops::find(v, salt)),
+        conversation: None,
+        switched_from: None,
         copy: None,
     };
+
+    pending.conversation =
+        parsed.as_ref().and_then(|v| conversation::find(v, salt, &app, pending.end_user.as_deref()));
 
     // Apply the owner's rules: wait while held, refuse when stopped.
     let rule = match wait_for_go(&state, &app, started).await {
@@ -291,6 +301,7 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
     if let (Some(to), Some(v)) = (rule.model_switch.get(&model), parsed.as_mut()) {
         v["model"] = json!(to);
         switched = Some(format!("{model} -> {to}"));
+        pending.switched_from = Some(model.clone());
         model = to.clone();
     }
     pending.model = model;

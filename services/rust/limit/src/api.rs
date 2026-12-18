@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::engine::{Engine, ManageRequest};
-use crate::guard::{LoopSetting, NewTest};
+use crate::guard::{LoopSetting, NewPrice, NewTest};
 use crate::policy::Manage;
 use crate::state::Budget;
 
@@ -69,6 +69,13 @@ struct PutTest {
 }
 
 #[derive(Deserialize)]
+struct PutPrice {
+    tenant: Option<String>,
+    #[serde(flatten)]
+    price: NewPrice,
+}
+
+#[derive(Deserialize)]
 struct Claim {
     tenant: String,
     test_id: String,
@@ -88,6 +95,7 @@ pub fn router(engine: Arc<Engine>, keys: KeyRing) -> Router {
         .route("/v1/loops/stop", post(stop_loop))
         .route("/v1/tests", get(list_tests).post(start_test))
         .route("/v1/tests/stop", post(stop_test))
+        .route("/v1/prices", get(list_prices).put(put_price))
         .route("/v1/changes", get(list_changes))
         .route("/v1/changes/undo", post(undo))
         // For the control and account services.
@@ -185,6 +193,18 @@ async fn stop_test(State(e): State<Arc<Engine>>, headers: HeaderMap, Json(b): Js
     answer(e.stop_test(&tenant(b.tenant), (&user, &roles), &b.id).await)
 }
 
+async fn list_prices(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {
+    match e.list_prices(&tenant(q.tenant)).await {
+        Ok(v) => Json(v).into_response(),
+        Err(err) => failed(err),
+    }
+}
+
+async fn put_price(State(e): State<Arc<Engine>>, headers: HeaderMap, Json(b): Json<PutPrice>) -> Response {
+    let (user, roles) = user_and_roles(&headers);
+    answer(e.set_price(&tenant(b.tenant), (&user, &roles), b.price).await)
+}
+
 async fn list_changes(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {
     match e.history(&tenant(q.tenant)).await {
         Ok(changes) => Json(json!({"changes": changes})).into_response(),
@@ -205,7 +225,12 @@ async fn may(
     Query(q): Query<AppQuery>,
 ) -> Response {
     let (user, roles) = user_and_roles(&headers);
-    let allowed = action == "roll_back" && e.may(&user, &roles, Manage::RollBack, &q.app);
+    let what = match action.as_str() {
+        "roll_back" => Some(Manage::RollBack),
+        "manage_team" => Some(Manage::ManageTeam),
+        _ => None,
+    };
+    let allowed = what.is_some_and(|w| e.may(&user, &roles, w, &q.app));
     Json(json!({"allowed": allowed})).into_response()
 }
 

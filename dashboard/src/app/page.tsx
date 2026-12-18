@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import SpikePanel from "@/components/SpikePanel";
+import Checklist from "@/components/Checklist";
+import Conversations from "@/components/Conversations";
 import WhyPanel from "@/components/WhyPanel";
 import { Page, Section, Stat } from "@/components/ui";
 import { usd } from "@/lib/types";
@@ -167,7 +169,8 @@ export default function ObservePage() {
     >
       {data && (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <Checklist hasCalls={data.recent.length > 0} />
+          <div className="mt-10 grid grid-cols-2 gap-3 first:mt-0 lg:grid-cols-5">
             <Stat label="Spend today" value={usd(data.today.cost_usd)} />
             <Stat label="Requests today" value={num(data.today.requests)} />
             <Stat
@@ -199,6 +202,8 @@ export default function ObservePage() {
 
           <SpikePanel />
           <WhyPanel />
+
+          <Conversations />
 
           <Section label="Where today's money went">
             <div className="grid gap-3 lg:grid-cols-2">
