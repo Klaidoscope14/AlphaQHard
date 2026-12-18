@@ -34,7 +34,14 @@ export type AppView = {
   reasons: string[];
   budget: Budget | null;
   suggestion: Suggestion | null;
+  /** Calls waiting in proxies for a decision right now. Missing from older limit services. */
+  waiting_calls?: number;
 };
+
+/** "1 call is" / "12 calls are" waiting. */
+export function waitingText(n: number): string {
+  return n === 1 ? "1 call is waiting" : `${n.toLocaleString("en-US")} calls are waiting`;
+}
 
 export type Decision = {
   decision_id: string;

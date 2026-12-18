@@ -91,6 +91,8 @@ struct Req {
     priced: bool,
     status: u64,
     finish_reason: Option<String>,
+    /// Time from the proxy receiving the call to the end of the answer.
+    latency_ms: u64,
     test_id: Option<String>,
     conversation: Option<String>,
     step: u64,
@@ -135,6 +137,7 @@ pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQue
                 priced: it.get("priced").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
                 status: num(it, "status"),
                 finish_reason: it.get("finish_reason").and_then(|v| v.as_s().ok()).cloned(),
+                latency_ms: num(it, "latency_ms"),
                 test_id: it.get("test_id").and_then(|v| v.as_s().ok()).cloned(),
                 conversation: it.get("conversation").and_then(|v| v.as_s().ok()).cloned(),
                 step: num(it, "step"),

@@ -29,6 +29,14 @@ struct AppQuery {
     app: String,
 }
 
+/// A proxy instance's held calls per app (see the proxy's `held` module).
+#[derive(Deserialize)]
+struct HeldReport {
+    tenant: Option<String>,
+    instance: String,
+    apps: std::collections::BTreeMap<String, u32>,
+}
+
 #[derive(Deserialize)]
 struct PutBudget {
     tenant: Option<String>,
@@ -232,6 +240,14 @@ async fn may(
     };
     let allowed = what.is_some_and(|w| e.may(&user, &roles, w, &q.app));
     Json(json!({"allowed": allowed})).into_response()
+}
+
+async fn held(State(e): State<Arc<Engine>>, Json(r): Json<HeldReport>) -> Response {
+    if r.instance.is_empty() || r.instance.len() > 100 || r.apps.len() > 1_000 {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "bad report"}))).into_response();
+    }
+    e.report_held(&tenant(r.tenant), &r.instance, &r.apps).await;
+    Json(json!({"ok": true})).into_response()
 }
 
 async fn state(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {

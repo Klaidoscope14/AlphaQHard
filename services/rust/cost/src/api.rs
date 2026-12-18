@@ -89,6 +89,8 @@ struct Recent {
     priced: bool,
     latency_ms: u64,
     status: u64,
+    /// "aq_budget_reached" marks a call refused by a budget rule.
+    finish_reason: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -331,6 +333,7 @@ async fn summary(state: &ApiState, tenant: &str) -> anyhow::Result<Summary> {
             priced: it.get("priced").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
             latency_ms: num(it, "latency_ms"),
             status: num(it, "status"),
+            finish_reason: it.get("finish_reason").and_then(|v| v.as_s().ok()).cloned(),
         })
         .collect();
 

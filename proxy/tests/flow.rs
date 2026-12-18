@@ -65,6 +65,8 @@ struct Harness {
     cfg: proxy::Config,
     /// Rules the fake limit service hands out; tests change them.
     rules: Arc<Mutex<Rules>>,
+    /// Held-call reports the fake limit service received.
+    held: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Harness {
@@ -110,23 +112,38 @@ async fn harness_full(ingest_up: bool, limit_up: bool, secret: Option<&str>, lam
 
     let rules: Arc<Mutex<Rules>> = Arc::default();
     let claims = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let held: Arc<Mutex<Vec<Value>>> = Arc::default();
     let limit = {
         let rules = rules.clone();
-        serve(Router::new().route(
-            "/v1/rules",
-            axum::routing::get(move || {
-                let r = rules.lock().unwrap().clone();
-                async move { Json(r) }
-            }),
+        let reports = held.clone();
+        serve(
+            Router::new()
+                .route(
+                    "/v1/rules",
+                    axum::routing::get(move || {
+                        let r = rules.lock().unwrap().clone();
+                        async move { Json(r) }
+                    }),
+                )
+                .route(
+                    "/v1/tests/claim",
+                    post(move || {
+                        // Two calls to give out, then no more.
+                        let go = claims.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2;
+                        async move { Json(json!({"go": go})) }
+                    }),
+                )
+                .route(
+                    "/v1/held",
+                    post(move |Json(b): Json<Value>| {
+                        let reports = reports.clone();
+                        async move {
+                            reports.lock().unwrap().push(b);
+                            Json(json!({"ok": true}))
+                        }
+                    }),
+                ),
         )
-        .route(
-            "/v1/tests/claim",
-            post(move || {
-                // Two calls to give out, then no more.
-                let go = claims.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2;
-                async move { Json(json!({"go": go})) }
-            }),
-        ))
         .await
     };
 
@@ -144,11 +161,12 @@ async fn harness_full(ingest_up: bool, limit_up: bool, secret: Option<&str>, lam
         // Nothing listens on port 9: the limit service is "down".
         rules_url: if limit_up { format!("{limit}/v1/rules") } else { "http://127.0.0.1:9/v1/rules".into() },
         rules_interval: Duration::from_millis(30),
+        held_url: if limit_up { format!("{limit}/v1/held") } else { "http://127.0.0.1:9/v1/held".into() },
         max_hold: Duration::from_secs(5),
         proxy_secret: secret.map(str::to_string),
         lambda,
     };
-    Harness { proxy: serve(proxy::build(cfg.clone())).await, cfg, seen, events, rules }
+    Harness { proxy: serve(proxy::build(cfg.clone())).await, cfg, seen, events, rules, held }
 }
 
 async fn wait_for_events(h: &Harness, n: usize) -> Vec<UsageEvent> {
@@ -276,7 +294,7 @@ async fn stopped_app_is_refused_without_calling_the_provider() {
     // Other apps are unaffected.
     assert_eq!(send(&h, "other-app", "deepseek").await.status(), 200);
     let ev = wait_for_events(&h, 2).await;
-    assert!(ev.iter().any(|e| e.app == "bot" && e.status == 429));
+    assert!(ev.iter().any(|e| e.app == "bot" && e.status == 429 && e.finish_reason.as_deref() == Some("aq_budget_reached")));
 }
 
 #[tokio::test]
@@ -436,6 +454,66 @@ async fn lambda_mode_holds_and_releases_with_on_demand_rules() {
     assert!(!pending.is_finished(), "should be on hold");
     h.clear_rule("bot");
     assert_eq!(pending.await.unwrap(), 200);
+}
+
+/// Held-call counts reported for `app`, oldest first.
+fn held_counts(h: &Harness, app: &str) -> Vec<u64> {
+    h.held.lock().unwrap().iter().filter_map(|r| r["apps"][app].as_u64()).collect()
+}
+
+async fn send_bot(h: &Harness) -> tokio::task::JoinHandle<u16> {
+    let url = format!("{}/v1/chat/completions", h.proxy);
+    tokio::spawn(async move {
+        reqwest::Client::new()
+            .post(url)
+            .header("x-aq-app", "bot")
+            .json(&json!({"model": "deepseek", "messages": []}))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    })
+}
+
+#[tokio::test]
+async fn held_calls_are_counted_and_reported() {
+    let h = harness(true).await;
+    let far = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 60_000;
+    h.set_rule("bot", AppRule { mode: AppMode::Holding, hold_until_ms: Some(far), ..Default::default() });
+    rules_settle().await;
+
+    let a = send_bot(&h).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let first = held_counts(&h, "bot");
+    assert_eq!(first.first(), Some(&1), "first held call is reported at once: {first:?}");
+    assert!(h.held.lock().unwrap()[0]["instance"].as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(h.held.lock().unwrap()[0]["tenant"], json!("t1"));
+
+    // A second call while the first is still held.
+    let b = send_bot(&h).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!a.is_finished() && !b.is_finished(), "both should be on hold");
+
+    // After the report interval, the next pass reports 2.
+    tokio::time::sleep(proxy::held::REPORT_EVERY).await;
+    h.set_rule("bot", AppRule { mode: AppMode::Holding, hold_until_ms: Some(far + 1), ..Default::default() }); // wake the waiters
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(held_counts(&h, "bot").contains(&2), "{:?}", held_counts(&h, "bot"));
+
+    h.clear_rule("bot"); // owner chose Continue
+    assert_eq!(a.await.unwrap(), 200);
+    assert_eq!(b.await.unwrap(), 200);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(held_counts(&h, "bot").last(), Some(&0), "count drops to 0 when the last call leaves");
+}
+
+#[tokio::test]
+async fn unheld_calls_send_no_held_report() {
+    let h = harness(true).await;
+    assert_eq!(send_bot(&h).await.await.unwrap(), 200);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(h.held.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

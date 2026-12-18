@@ -17,6 +17,7 @@ use serde_json::json;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
+use crate::held::HeldCounts;
 use crate::guard::{Guard, Saved};
 use crate::policy::{Manage, Policies};
 use crate::state::{AppState, Budget, Change, Period, step};
@@ -66,6 +67,8 @@ pub struct Engine {
     pub(crate) tenants: Mutex<HashMap<String, Tenant>>,
     /// Checks and changes in this process take turns.
     turn: Mutex<()>,
+    /// Calls waiting in proxies right now (reported by the proxies).
+    held: Mutex<HeldCounts>,
 }
 
 // What the cost service's /v1/spend returns (fields we use).
@@ -117,6 +120,8 @@ pub struct AppView {
     pub state: AppState,
     pub budget: Option<Budget>,
     pub suggestion: Option<Suggestion>,
+    /// Calls waiting in proxies for a decision right now (0 unless holding).
+    pub waiting_calls: u32,
 }
 
 /// New state, what happened, and what the alert needs.
@@ -144,6 +149,7 @@ impl Engine {
             db,
             settings,
             tenants: Mutex::new(HashMap::new()),
+            held: Mutex::new(HeldCounts::default()),
             turn: Mutex::new(()),
         };
         for t in engine.customers.list().await {
@@ -504,6 +510,8 @@ impl Engine {
         }
         let map = self.tenants.lock().await;
         let Some(t) = map.get(tenant) else { return (vec![], vec![]) };
+        let held = self.held.lock().await;
+        let now = now_ms();
         let views = t
             .states
             .values()
@@ -511,9 +519,15 @@ impl Engine {
                 state: s.clone(),
                 budget: budget_for(&t.budgets, &s.app).cloned(),
                 suggestion: t.suggestions.get(&s.app).cloned(),
+                waiting_calls: held.waiting(tenant, &s.app, now),
             })
             .collect();
         (views, t.budgets.values().cloned().collect())
+    }
+
+    /// A proxy instance's count of held calls per app.
+    pub async fn report_held(&self, tenant: &str, instance: &str, apps: &BTreeMap<String, u32>) {
+        self.held.lock().await.report(tenant, instance, apps, now_ms());
     }
 
     // --- changes ---

@@ -89,6 +89,19 @@ To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheap
 - **Other providers:** Hive, OpenAI or any OpenAI-compatible address, with your own model prices.
 - **Other AWS accounts:** the Connect link now works outside our own account, in the same region (Mumbai).
 
+## Synthetic customers and load spikes
+
+`tests/load/` makes up customers (sizes, apps, end users with a few heavy users and a long tail, their own time zones) and sends their traffic through the local platform, with scenarios laid on top: `spike`, `ramp`, `burst`, `noisy` (one customer floods), `release` and `loop`. It then checks the cost service counted every call exactly once, to the nano-dollar, and that spike alerts came where expected. No AI model is called, and it refuses any address that is not on this machine. Plan and details: [docs/testing/synthetic-load.md](docs/testing/synthetic-load.md).
+
+```bash
+make dev                                   # in another terminal
+python3 tests/load/run.py plan --tenants 20 --scenario spike:factor=10,at=-8   # what a run would send
+make load-spike                            # history + 10 live minutes, spike and burst
+python3 tests/load/run.py proxy --seconds 90 --rps 20 --scenario spike:factor=10,at=30,for=30   # through a real proxy, fake provider
+make seed-testenv                          # a production-like test environment (a day of history, budgets, settings)
+python3 tests/load/run.py forget           # remove the made-up customers
+```
+
 ## Getting started
 
 Needs Rust, Go, Node.js, uv, Docker, AWS CDK CLI.

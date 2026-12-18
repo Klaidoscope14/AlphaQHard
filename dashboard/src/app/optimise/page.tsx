@@ -1,11 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
+import { FlaskConical } from "lucide-react";
 import CostTests, { type Idea } from "@/components/CostTests";
 import { useAdmin } from "@/components/Me";
 import Savings from "@/components/Savings";
-import { ErrorText, Page, Section, Tag } from "@/components/ui";
-import { usd } from "@/lib/types";
+import { money as fmtMoney } from "@/lib/format";
 
 type Rec = {
   id: string;
@@ -15,9 +16,9 @@ type Rec = {
   title: string;
   detail: string;
   monthly_saving_usd: number | null;
+  to?: string; // model to try
   basis: string;
   assumption?: string;
-  to?: string; // model to try
 };
 
 type Card = {
@@ -43,23 +44,25 @@ type Gpus = {
   quota_request_url: string;
 };
 
-function money(v: number): string {
-  return v >= 1000 ? `$${Math.round(v).toLocaleString("en-US")}` : usd(v);
-}
+const money = fmtMoney;
 
 export default function OptimisePage() {
   const [recs, setRecs] = useState<{ recommendations: Rec[]; requests_analysed: number } | null>(null);
   const [gpus, setGpus] = useState<Gpus | null>(null);
   const [gpuError, setGpuError] = useState<string | null>(null);
   const [needed, setNeeded] = useState(1);
-  const [idea, setIdea] = useState<Idea | null>(null);
-  const admin = useAdmin();
+  // One forecast for the whole product: the cost service's, same as Overview.
+  const [forecast, setForecast] = useState<{ month_end_usd: number; daily_rate_usd: number } | null>(null);
 
   useEffect(() => {
     fetch("/api/optimise/recommendations", { cache: "no-store" })
       .then((r) => r.json())
       .then((b) => setRecs(b.recommendations ? b : { recommendations: [], requests_analysed: 0 }))
       .catch(() => setRecs({ recommendations: [], requests_analysed: 0 }));
+    fetch("/api/costs/forecast", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((b) => b.total && setForecast(b.total))
+      .catch(() => {});
     fetch("/api/optimise/gpus", { cache: "no-store" })
       .then(async (r) => {
         const b = await r.json();
@@ -69,24 +72,42 @@ export default function OptimisePage() {
       .catch((e) => setGpuError(e instanceof Error ? e.message : "could not load GPU prices"));
   }, []);
 
+  const [idea, setIdea] = useState<Idea | null>(null);
+  const admin = useAdmin();
   const cheapest = gpus?.cards[0];
+  const monthEnd = forecast?.month_end_usd ?? gpus?.api_month_end_usd ?? 0;
+  const dailyRate = forecast?.daily_rate_usd ?? gpus?.api_daily_rate_usd ?? 0;
   return (
-    <Page title="Spend less for the same answers" intro="Worked out from your real requests. Every estimate shows how it was calculated.">
-      <Savings />
+    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
+      <header className="mb-6">
+        <h1 className="text-2xl font-semibold tracking-tight">Optimise</h1>
+        <p className="text-sm text-muted">Ways to spend less, worked out from your real requests. Every estimate shows how it was calculated.</p>
+      </header>
 
-      <Section label="Savings ideas, last 24 hours">
+      <div className="mb-8">
+        <Savings />
+      </div>
+
+      <section>
+        <h2 className="mb-3 font-medium">Savings ideas, last 24 hours</h2>
         {!recs ? (
-          <p className="text-sm text-muted">Loading…</p>
+          <div className="grid gap-3 md:grid-cols-2" aria-busy="true">
+            {[0, 1].map((i) => (
+              <div key={i} className="h-36 animate-pulse rounded-xl bg-surface-muted" />
+            ))}
+          </div>
         ) : recs.recommendations.length === 0 ? (
-          <p className="card text-sm text-muted">No savings ideas from {recs.requests_analysed} requests. Nothing obvious to change.</p>
+          <p className="text-sm text-muted">No savings ideas from {recs.requests_analysed} requests. Nothing obvious to change.</p>
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
             {recs.recommendations.map((r) => (
-              <div key={r.id} className="card text-sm">
+              <div key={r.id} className="rounded-xl border border-border bg-surface p-5 text-sm">
                 <div className="flex items-start justify-between gap-2">
-                  <h3 className="text-lg leading-snug tracking-tight">{r.title}</h3>
+                  <h3 className="font-medium">{r.title}</h3>
                   {r.monthly_saving_usd !== null && (
-                    <Tag tone="mint">~{money(r.monthly_saving_usd)}/month</Tag>
+                    <span className="shrink-0 rounded-full bg-success-subtle px-2 py-0.5 text-xs font-medium text-success">
+                      ~{money(r.monthly_saving_usd)}/month
+                    </span>
                   )}
                 </div>
                 <p className="mt-1 text-xs text-muted break-all">
@@ -94,30 +115,42 @@ export default function OptimisePage() {
                 </p>
                 <p className="mt-2">{r.detail}</p>
                 <p className="mt-2 text-xs text-muted">How: {r.basis}</p>
-                {r.assumption && <p className="mt-1 text-xs text-amber-ink">Assumes: {r.assumption}</p>}
-                {admin && r.to && (
-                  <a
-                    href="#new-test"
-                    className="btn mt-3 inline-block"
-                    onClick={() => setIdea({ app: r.app, from: r.model, to: r.to ?? "" })}
-                  >
-                    Try it on a few calls
-                  </a>
-                )}
+                {r.assumption && <p className="mt-1 text-xs text-muted">Assumes: {r.assumption}</p>}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {admin && r.to && (
+                    <a
+                      href="#new-test"
+                      onClick={() => setIdea({ app: r.app, from: r.model, to: r.to ?? "" })}
+                      className="inline-flex min-h-10 items-center gap-2 rounded-md bg-primary px-3 font-medium text-primary-foreground hover:bg-primary-hover"
+                    >
+                      <FlaskConical aria-hidden className="size-4" /> Try it on a few calls
+                    </a>
+                  )}
+                  {r.kind === "cheaper_model" && (
+                    <Link href="/control" className="inline-flex min-h-10 items-center rounded-md border border-border-input px-3 font-medium hover:bg-surface-muted">
+                      Review the switch on Control
+                    </Link>
+                  )}
+                </div>
               </div>
             ))}
           </div>
         )}
-      </Section>
+      </section>
 
       <CostTests idea={idea} />
 
-      <Section label="Self-host on a GPU instead?">
-        {gpuError && <ErrorText>{gpuError}</ErrorText>}
+      <details className="group mt-8 rounded-xl border border-border bg-surface p-5">
+        <summary className="flex min-h-10 cursor-pointer items-center justify-between gap-2 font-medium">
+          Self-host on a GPU instead of paying per request?
+          <span className="text-sm font-normal text-muted group-open:hidden">Show</span>
+        </summary>
+        <div className="mt-3">
+        {gpuError && <p className="text-sm text-critical">{gpuError}</p>}
         {!gpus && !gpuError && <p className="text-sm text-muted">Reading AWS GPU prices…</p>}
         {gpus && (
           <>
-            <p className="mb-3 bg-paper text-sm text-muted">
+            <p className="mb-3 text-sm text-muted">
               AWS on-demand Linux prices in {gpus.region}, {gpus.hours_per_month} hours a month.{" "}
               {gpus.quotas.known ? (
                 <>
@@ -131,13 +164,13 @@ export default function OptimisePage() {
               ) : (
                 <>GPU limits unknown{gpus.quotas.error ? `: ${gpus.quotas.error}` : ""}.</>
               )}
-              {gpus.warning && <span className="text-amber-ink"> {gpus.warning}</span>}
+              {gpus.warning && <span className="text-warning"> {gpus.warning}</span>}
             </p>
 
-            <div className="mb-4 card text-sm">
+            <div className="mb-4 rounded-xl border border-border bg-surface p-5 text-sm">
               <p>
-                Your API spend is on course for <b>{usd(gpus.api_month_end_usd)}</b> this month (estimate,{" "}
-                {usd(gpus.api_daily_rate_usd)}/day).
+                Month-end forecast: <b>{money(monthEnd)}</b> ({money(dailyRate)} a day at the recent rate; same figure as
+                on Overview).
               </p>
               {cheapest && (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -148,13 +181,13 @@ export default function OptimisePage() {
                       min={1}
                       value={needed}
                       onChange={(e) => setNeeded(Math.max(1, Number(e.target.value)))}
-                      className="w-16 field"
+                      className="h-10 w-20 rounded-md border border-border-input bg-transparent px-2"
                     />
                   </label>
                   <span>
                     → cheapest option {needed} × {cheapest.instance_type} ≈ <b>{money(needed * cheapest.usd_per_month)}</b>/month running
                     all the time.{" "}
-                    {needed * cheapest.usd_per_month > gpus.api_month_end_usd ? "Paying per request is cheaper." : "Self-hosting could be cheaper."}
+                    {needed * cheapest.usd_per_month > monthEnd ? "Paying per request is cheaper." : "Self-hosting could be cheaper."}
                   </span>
                 </div>
               )}
@@ -165,10 +198,16 @@ export default function OptimisePage() {
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {gpus.cards.map((c) => (
-                <div key={c.instance_type} className="card text-sm">
+                <div key={c.instance_type} className="rounded-xl border border-border bg-surface p-5 text-sm">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-lg tracking-tight">{c.instance_type}</h3>
-                    <Tag tone={c.fits_quota ? "mint" : "plain"}>{c.fits_quota ? "Within your limit" : "Needs a higher limit"}</Tag>
+                    <h3 className="font-medium">{c.instance_type}</h3>
+                    <span
+                      className={`rounded px-2 py-0.5 text-xs ${ c.fits_quota ?"bg-success-subtle text-success"
+                          : "bg-surface-muted text-muted"
+                      }`}
+                    >
+                      {c.fits_quota ? "Within your limit" : "Needs a higher limit"}
+                    </span>
                   </div>
                   <p className="mt-1 text-muted">
                     {c.gpus >= 1 ? `${c.gpus} GPU` : `1/${Math.round(1 / c.gpus)} of a GPU`} · {c.gpu_memory} GPU memory · {c.vcpus} vCPU ·{" "}
@@ -182,7 +221,8 @@ export default function OptimisePage() {
             </div>
           </>
         )}
-      </Section>
-    </Page>
+        </div>
+      </details>
+    </main>
   );
 }

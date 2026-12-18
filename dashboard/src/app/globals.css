@@ -1,149 +1,252 @@
 @import "tailwindcss";
 
-/*
- * The look: white paper on a faint dotted grid, square corners, thin lines,
- * large light headings, black buttons, small monospace labels, and soft
- * mint / lavender accents. Colours mean something: mint = fine, amber = look,
- * red = stopped or over budget.
- */
+/* Design tokens: see docs/ui-ux/design-system.md. Components use the semantic
+   names (bg-surface, text-muted, bg-critical-subtle…), never raw palette
+   classes, so light and dark mode come from this file alone. */
+
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --paper: #ffffff;
-  --wash: #f2f4ef;
-  --line: #dde0d9;
-  --dot: #d3d7ce;
-  --ink: #0b0b0b;
-  --muted: #5d615b;
-  --mint: #c9f2c4;
-  --mint-ink: #14532d;
-  --mint-strong: #2f8f3e;
-  --lavender: #e6dcf8;
-  --lavender-ink: #43277a;
-  --lavender-strong: #8b68cf;
-  --amber: #fbe7b8;
-  --amber-ink: #704400;
-  --amber-strong: #d18a00;
-  --red: #fbd8d2;
-  --red-ink: #931a0b;
-  --red-strong: #d0321c;
-  color-scheme: light dark;
+  --background: #fafafa;
+  --surface: #ffffff;
+  --surface-muted: #f4f4f5;
+  --border: #e4e4e7;
+  --border-input: #71717a;
+  --foreground: #18181b;
+  --muted: #52525b;
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-foreground: #ffffff;
+  --primary-subtle: #eef2ff;
+  --ring: #4f46e5;
+  --destructive: #dc2626;
+  --destructive-hover: #b91c1c;
+
+  --success: #047857;
+  --success-subtle: #ecfdf5;
+  --success-solid: #047857;
+  --info: #1d4ed8;
+  --info-subtle: #eff6ff;
+  --info-solid: #1d4ed8;
+  --warning: #b45309;
+  --warning-subtle: #fffbeb;
+  --warning-solid: #b45309;
+  --hold: #c2410c;
+  --hold-subtle: #fff7ed;
+  --hold-solid: #c2410c;
+  --critical: #b91c1c;
+  --critical-subtle: #fef2f2;
+  --critical-solid: #dc2626;
+  --discovery: #6d28d9;
+  --discovery-subtle: #f5f3ff;
+
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-other: #a1a1aa;
+  --chart-band: #04785726;
+
+  --shadow-overlay: 0 10px 30px rgb(0 0 0 / 0.12), 0 2px 6px rgb(0 0 0 / 0.06);
+  --scrim: rgb(9 9 11 / 0.5);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #0d0e0d;
-    --wash: #181a17;
-    --line: #2c2f2a;
-    --dot: #262925;
-    --ink: #f3f5f0;
-    --muted: #a0a49c;
-    --mint: #17351b;
-    --mint-ink: #aeeaa8;
-    --mint-strong: #5cc46a;
-    --lavender: #2a2140;
-    --lavender-ink: #d3c2f5;
-    --lavender-strong: #a98be8;
-    --amber: #3a2a08;
-    --amber-ink: #f6cf7c;
-    --amber-strong: #e0a32e;
-    --red: #421710;
-    --red-ink: #ffb3a6;
-    --red-strong: #f0604a;
+  :root:not(.light) {
+    --background: #09090b;
+    --surface: #18181b;
+    --surface-muted: #27272a;
+    --border: #27272a;
+    --border-input: #71717a;
+    --foreground: #fafafa;
+    --muted: #a1a1aa;
+    --primary: #818cf8;
+    --primary-hover: #a5b4fc;
+    --primary-foreground: #1e1b4b;
+    --primary-subtle: #1e1b4b;
+    --ring: #818cf8;
+
+    --success: #6ee7b7;
+    --success-subtle: #022c22;
+    --success-solid: #10b981;
+    --info: #93c5fd;
+    --info-subtle: #172554;
+    --info-solid: #3b82f6;
+    --warning: #fcd34d;
+    --warning-subtle: #451a03;
+    --warning-solid: #f59e0b;
+    --hold: #fdba74;
+    --hold-subtle: #431407;
+    --hold-solid: #f97316;
+    --critical: #fca5a5;
+    --critical-subtle: #450a0a;
+    --critical-solid: #ef4444;
+    --discovery: #c4b5fd;
+    --discovery-subtle: #2e1065;
+
+    --chart-1: #338ced;
+    --chart-2: #e76624;
+    --chart-3: #00a888;
+    --chart-other: #71717a;
+    --chart-band: #10b98126;
+
+    --shadow-overlay: 0 10px 30px rgb(0 0 0 / 0.5);
+    --scrim: rgb(0 0 0 / 0.65);
   }
 }
 
 @theme inline {
-  --color-paper: var(--paper);
-  --color-wash: var(--wash);
-  --color-line: var(--line);
-  --color-ink: var(--ink);
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border: var(--border);
+  --color-border-input: var(--border-input);
+  --color-foreground: var(--foreground);
   --color-muted: var(--muted);
-  --color-mint: var(--mint);
-  --color-mint-ink: var(--mint-ink);
-  --color-mint-strong: var(--mint-strong);
-  --color-lavender: var(--lavender);
-  --color-lavender-ink: var(--lavender-ink);
-  --color-lavender-strong: var(--lavender-strong);
-  --color-amber: var(--amber);
-  --color-amber-ink: var(--amber-ink);
-  --color-amber-strong: var(--amber-strong);
-  --color-red: var(--red);
-  --color-red-ink: var(--red-ink);
-  --color-red-strong: var(--red-strong);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-subtle: var(--primary-subtle);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-destructive-hover: var(--destructive-hover);
+  --color-success: var(--success);
+  --color-success-subtle: var(--success-subtle);
+  --color-success-solid: var(--success-solid);
+  --color-info: var(--info);
+  --color-info-subtle: var(--info-subtle);
+  --color-info-solid: var(--info-solid);
+  --color-warning: var(--warning);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-warning-solid: var(--warning-solid);
+  --color-hold: var(--hold);
+  --color-hold-subtle: var(--hold-subtle);
+  --color-hold-solid: var(--hold-solid);
+  --color-critical: var(--critical);
+  --color-critical-subtle: var(--critical-subtle);
+  --color-critical-solid: var(--critical-solid);
+  --color-discovery: var(--discovery);
+  --color-discovery-subtle: var(--discovery-subtle);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-other: var(--chart-other);
+  --color-chart-band: var(--chart-band);
+  --color-scrim: var(--scrim);
+  --shadow-overlay: var(--shadow-overlay);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
+html {
+  color-scheme: light dark;
+}
+
 body {
-  background-color: var(--paper);
-  background-image: radial-gradient(var(--dot) 0.8px, transparent 0.8px);
-  background-size: 7px 7px;
-  color: var(--ink);
-  font-family: var(--font-geist-sans), Arial, sans-serif;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-feature-settings: "tnum" 0;
 }
 
 :focus-visible {
-  outline: 2px solid var(--lavender-strong);
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ------------------------------------------------------------------------
+   Compatibility with the panels added on master (Phase 6–8): their colour
+   names and shared classes, drawn from the tokens above so every panel
+   follows this design system in light and dark mode.
+   ------------------------------------------------------------------------ */
+@theme inline {
+  --color-paper: var(--surface);
+  --color-wash: var(--surface-muted);
+  --color-line: var(--border);
+  --color-ink: var(--foreground);
+  --color-mint: var(--success-subtle);
+  --color-mint-ink: var(--success);
+  --color-mint-strong: var(--success-solid);
+  --color-lavender: var(--primary-subtle);
+  --color-lavender-ink: var(--primary);
+  --color-lavender-strong: var(--primary);
+  --color-amber: var(--warning-subtle);
+  --color-amber-ink: var(--warning);
+  --color-amber-strong: var(--warning-solid);
+  --color-red: var(--critical-subtle);
+  --color-red-ink: var(--critical);
+  --color-red-strong: var(--critical-solid);
 }
 
 @layer components {
   .card {
-    background: var(--paper);
-    border: 1px solid var(--line);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
     padding: 1.25rem;
+    /* Inside grids and flex rows, let long text wrap instead of widening the page. */
+    min-width: 0;
   }
   .btn {
     display: inline-flex;
+    min-height: 2.5rem;
     align-items: center;
-    justify-content: space-between;
-    gap: 1.25rem;
-    border: 1px solid var(--line);
-    background: var(--paper);
-    color: var(--ink);
-    padding: 0.45rem 0.75rem;
+    justify-content: center;
+    gap: 0.5rem;
+    border: 1px solid var(--border-input);
+    border-radius: 0.375rem;
+    background: transparent;
+    color: var(--foreground);
+    padding: 0 0.75rem;
     font-size: 0.875rem;
     line-height: 1.25rem;
     white-space: nowrap;
-    transition: background-color 120ms;
+    transition: background-color 150ms;
   }
   .btn:hover:not(:disabled) {
-    background: var(--wash);
+    background: var(--surface-muted);
   }
   .btn:disabled {
-    opacity: 0.4;
+    opacity: 0.5;
   }
   .btn-main {
-    background: var(--ink);
-    border-color: var(--ink);
-    color: var(--paper);
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-weight: 500;
   }
   .btn-main:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--ink) 82%, var(--paper));
-  }
-  .btn-main::after {
-    content: "";
-    border-left: 5px solid currentColor;
-    border-block: 4px solid transparent;
+    background: var(--primary-hover);
   }
   .btn-danger {
-    border-color: var(--red-strong);
-    color: var(--red-ink);
+    border-color: var(--destructive);
+    color: var(--critical);
   }
   .btn-danger:hover:not(:disabled) {
-    background: var(--red);
+    background: var(--critical-subtle);
   }
   .field {
-    border: 1px solid var(--line);
-    background: var(--paper);
-    color: var(--ink);
-    padding: 0.4rem 0.6rem;
+    min-height: 2.5rem;
+    border: 1px solid var(--border-input);
+    border-radius: 0.375rem;
+    background: transparent;
+    color: var(--foreground);
+    padding: 0 0.75rem;
     font-size: 0.875rem;
+    max-width: 100%;
   }
+  /* Small secondary labels. Sentence case, one font (see design-system.md). */
   .mono {
-    font-family: var(--font-geist-mono), monospace;
-    font-size: 0.6875rem;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    font-size: 0.75rem;
+    color: var(--muted);
   }
   .table {
     width: 100%;
@@ -151,18 +254,14 @@ body {
     font-variant-numeric: tabular-nums;
   }
   .table th {
-    padding: 0 0.5rem 0.5rem 0;
+    padding: 0 0.75rem 0.5rem 0;
     text-align: left;
-    font-family: var(--font-geist-mono), monospace;
-    font-size: 0.6875rem;
     font-weight: 400;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--muted);
   }
   .table td {
-    padding: 0.5rem 0.5rem 0.5rem 0;
-    border-top: 1px solid var(--line);
+    padding: 0.5rem 0.75rem 0.5rem 0;
+    border-top: 1px solid var(--border);
   }
   .table :is(th, td):last-child {
     padding-right: 0;

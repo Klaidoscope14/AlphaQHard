@@ -16,6 +16,10 @@ export const SERVICES = {
   account: process.env.ACCOUNT_API_URL ?? "http://127.0.0.1:8088",
 };
 
+// AQ_MOCK=1 answers from sample data instead of the services (npm run dev:mock).
+// Sign-in still applies: without Cognito, `next dev` signs you in as a local admin.
+export const MOCK = process.env.AQ_MOCK === "1";
+
 type Options = {
   /** Only admins may call this. */
   admin?: boolean;
@@ -81,6 +85,11 @@ export function relay(method: "GET" | "POST" | "PUT" | "DELETE", target: string,
     }
     try {
       const ask = async () => {
+        if (MOCK) {
+          const { mockResponse } = await import("./mock");
+          const res = await mockResponse(url.href, { method, body });
+          return { status: res.status, text: await res.text() };
+        }
         const res = await fetch(url, {
         method,
         body,
