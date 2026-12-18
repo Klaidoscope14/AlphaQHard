@@ -361,6 +361,7 @@ async fn approved_model_switch_rewrites_the_request() {
     assert_eq!(h.seen.bodies.lock().unwrap()[0]["model"], "cheap");
     let ev = wait_for_events(&h, 1).await.pop().unwrap();
     assert_eq!(ev.model, "cheap", "usage is recorded against the model actually used");
+    assert_eq!(ev.switched_from.as_deref(), Some("expensive"));
 
     // Requests for other models are untouched.
     send(&h, "bot", "other").await.bytes().await.unwrap();
@@ -539,7 +540,7 @@ async fn loops_stop_by_themselves_if_the_owner_chose_that() {
 
 async fn a_cost_test(lambda: bool) {
     let h = harness_full(true, true, None, lambda).await;
-    let test = TestRule { id: "t-1".into(), from: "big".into(), model: "small".into(), max_tokens: None };
+    let test = TestRule { id: "t-1".into(), from: "big".into(), model: "small".into(), max_tokens: None, one_in: 1 };
     h.set_rule("bot", AppRule { test: Some(test), ..Default::default() });
     rules_settle().await;
     for _ in 0..4 {
@@ -568,4 +569,68 @@ async fn a_cost_test_copies_a_few_calls_and_leaves_the_app_alone() {
 #[tokio::test]
 async fn a_cost_test_works_in_lambda_mode() {
     a_cost_test(true).await;
+}
+
+/// A provider that takes its time, or never says what it used.
+async fn awkward_provider(Json(b): Json<Value>) -> Response {
+    let model = b["model"].as_str().unwrap_or_default().to_string();
+    if model.starts_with("slow") {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    match model.as_str() {
+        "silent" | "slow-silent" => Json(json!({"choices": [{"message": {"content": "hi"}}]})).into_response(),
+        "refuses" => (axum::http::StatusCode::BAD_REQUEST, Json(json!({"error": "no"}))).into_response(),
+        "silent-stream" => {
+            let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n";
+            Response::builder().header(header::CONTENT_TYPE, "text/event-stream").body(Body::from(sse)).unwrap()
+        }
+        _ => Json(json!({"choices": [], "usage": {"prompt_tokens": 9000, "completion_tokens": 500}})).into_response(),
+    }
+}
+
+async fn awkward() -> Harness {
+    let mut h = harness(true).await;
+    let provider = serve(Router::new().route("/chat/completions", post(awkward_provider))).await;
+    h.proxy = serve(proxy::build(proxy::Config { upstream_base: provider, ..h.cfg.clone() })).await;
+    h
+}
+
+fn ask(h: &Harness, app: &str, model: &str) -> reqwest::RequestBuilder {
+    reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", h.proxy))
+        .header("x-aq-app", app)
+        .json(&json!({"model": model, "messages": []}))
+}
+
+#[tokio::test]
+async fn unknown_usage_is_marked_and_refusals_are_free() {
+    let h = awkward().await;
+    for model in ["silent", "silent-stream", "refuses", "normal"] {
+        ask(&h, "bot", model).send().await.unwrap().bytes().await.unwrap();
+    }
+    let events = wait_for_events(&h, 4).await;
+    let missing = |m: &str| events.iter().find(|e| e.model == m).unwrap().usage_missing;
+    assert!(missing("silent") && missing("silent-stream"));
+    assert!(!missing("refuses") && !missing("normal"));
+}
+
+#[tokio::test]
+async fn a_call_the_app_gave_up_on_is_still_counted() {
+    let h = awkward().await;
+    assert!(ask(&h, "bot", "slow").timeout(Duration::from_millis(80)).send().await.is_err());
+    let events = wait_for_events(&h, 1).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!((events[0].usage.input_tokens, events[0].usage_missing), (9000, false));
+}
+
+#[tokio::test]
+async fn a_call_abandoned_during_a_hold_is_never_sent() {
+    let h = harness(true).await;
+    h.set_rule("bot", AppRule { mode: AppMode::Holding, ..Default::default() });
+    rules_settle().await;
+    assert!(ask(&h, "bot", "deepseek").timeout(Duration::from_millis(200)).send().await.is_err());
+    h.clear_rule("bot");
+    rules_settle().await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(h.seen.bodies.lock().unwrap().is_empty(), "nobody is waiting for it, so nobody should pay for it");
 }

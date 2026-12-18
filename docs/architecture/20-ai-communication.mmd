@@ -24,7 +24,7 @@ flowchart LR
   subgraph OUT["WHERE RESULTS GO - as events on the bus"]
     direction TB
     O1["rca.completed<br/>to Notification + dashboard"]
-    O2["recommendations.ready<br/>to Optimisation"]
+    O2["recommendations.ready - PLANNED<br/>to Optimisation"]
     O3["forecast.updated<br/>to Limit + Control"]
   end
 

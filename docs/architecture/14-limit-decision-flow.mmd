@@ -5,7 +5,7 @@ flowchart TB
   PXC -->|"80% to 99%"| WARN["Forward to model<br/>and notify user: limit is close"]
   PXC -->|"100%"| HOLD["Hold request in the proxy<br/>inside customer account"]
 
-  WARN --> SUG["Suggest a cheaper model<br/>with estimated saving"]
+  WARN --> SUG["A cost test found a cheaper model: suggest it, with dollars<br/>not tested yet: offer to try it, no figure"]
   SUG --> SW{"User switches model?"}
   SW -->|"yes"| NEWM["New rule sent to proxy<br/>applied within seconds"]
   SW -->|"no"| KEEP["Keep current model"]

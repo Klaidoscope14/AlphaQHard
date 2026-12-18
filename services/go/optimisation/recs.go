@@ -2,190 +2,138 @@ package main
 
 import (
 	"fmt"
-	"math"
 	"sort"
 )
 
-// Request is one AI request, as returned by the cost service's /v1/requests.
-type Request struct {
-	App          string  `json:"app"`
-	Version      string  `json:"version"`
-	Model        string  `json:"model"`
-	InputTokens  float64 `json:"input_tokens"`
-	OutputTokens float64 `json:"output_tokens"`
-	CachedTokens float64 `json:"cached_tokens"`
-	CostUSD      float64 `json:"cost_usd"`
-	Priced       bool    `json:"priced"`
-	Status       int     `json:"status"`
-	FinishReason *string `json:"finish_reason"`
-	TestID       *string `json:"test_id"`
-}
-
-// Price is USD per 1 million tokens.
-type Price struct {
-	Input       float64  `json:"input"`
-	Output      float64  `json:"output"`
-	CachedInput *float64 `json:"cached_input"`
-	// Percent off for requests that can wait (e.g. Bedrock Flex), if the model supports it.
-	FlexDiscountPct *float64 `json:"flex_discount_pct"`
-}
-
-// Prices: provider -> model -> price.
-type Prices map[string]map[string]Price
-
-// Rec is one savings idea. Every amount is arithmetic on real requests;
-// where an assumption is needed it is stated in Assumption.
-type Rec struct {
-	ID               string   `json:"id"`
-	App              string   `json:"app"`
-	Model            string   `json:"model"`
-	Kind             string   `json:"kind"`
-	Title            string   `json:"title"`
-	Detail           string   `json:"detail"`
+// Measured is what a cost test on the app's own calls found.
+type Measured struct {
+	Verdict          string   `json:"verdict"`
+	Calls            int      `json:"calls"`
+	SavingPct        float64  `json:"saving_pct"`
+	LowPct           float64  `json:"low_pct"`
+	HighPct          float64  `json:"high_pct"`
+	SavingUSD        float64  `json:"saving_usd"`
 	MonthlySavingUSD *float64 `json:"monthly_saving_usd"`
-	Basis            string   `json:"basis"`
-	Assumption       string   `json:"assumption,omitempty"`
-	To               string   `json:"to,omitempty"` // model to try, if that is the idea
 }
 
-func (p Prices) find(model string) (string, Price, bool) {
-	for prov, models := range p {
-		if pr, ok := models[model]; ok {
-			return prov, pr, true
-		}
-	}
-	return "", Price{}, false
+// Alternative is another model for an app's calls. Without Measured nothing is
+// known about a saving, because models write answers of different lengths.
+type Alternative struct {
+	Model                string    `json:"model"`
+	BreaksEvenAtLongerBy *float64  `json:"breaks_even_at_length"`
+	Measured             *Measured `json:"measured"`
 }
 
-func cost(p Price, in, out float64) float64 { return (in*p.Input + out*p.Output) / 1e6 }
-
-func ptr(v float64) *float64 { return &v }
-
-type group struct {
-	app, model                        string
-	n, truncated                      int
-	in, out, cached, spent, truncCost float64
-	priced                            bool
+// Group is one app's calls on one model over the last days (see /v1/savings).
+type Group struct {
+	App          string       `json:"app"`
+	Model        string       `json:"model"`
+	Calls        float64      `json:"calls"`
+	Unmeasured   float64      `json:"unmeasured"`
+	Unpriced     float64      `json:"unpriced"`
+	Hours        float64      `json:"hours"`
+	CostUSD      float64      `json:"cost_usd"`
+	InputTokens  float64      `json:"input_tokens"`
+	CachedTokens float64      `json:"cached_tokens"`
+	OutputTokens float64      `json:"output_tokens"`
+	OutputUSD    float64      `json:"output_usd"`
+	ReasoningUSD float64      `json:"reasoning_usd"`
+	CutOff       float64      `json:"cut_off"`
+	CutOffUSD    float64      `json:"cut_off_usd"`
+	Best         *Alternative `json:"best"`
 }
 
-// recommend applies the savings rules to requests covering `days` days.
-func recommend(reqs []Request, prices Prices, days float64) []Rec {
-	if days <= 0 {
-		days = 1
-	}
-	perMonth := 30.0 / days
-	groups := map[string]*group{}
-	var keys []string
-	for _, r := range reqs {
-		if r.Status >= 400 || r.TestID != nil { // copied calls are not the app's own
-			continue
-		}
-		k := r.App + "\x00" + r.Model
-		g, ok := groups[k]
-		if !ok {
-			g = &group{app: r.App, model: r.Model, priced: true}
-			groups[k] = g
-			keys = append(keys, k)
-		}
-		g.n++
-		g.in += r.InputTokens
-		g.out += r.OutputTokens
-		g.cached += r.CachedTokens
-		g.spent += r.CostUSD
-		g.priced = g.priced && r.Priced
-		if r.FinishReason != nil && *r.FinishReason == "length" {
-			g.truncated++
-			g.truncCost += r.CostUSD
-		}
-	}
-	sort.Strings(keys)
+// Rec is one idea. Only a cheaper model carries a saving, so the savings of
+// different ideas never overlap. All dollars come from the cost service.
+type Rec struct {
+	ID     string `json:"id"`
+	App    string `json:"app"`
+	Model  string `json:"model"`
+	Kind   string `json:"kind"`
+	Title  string `json:"title"`
+	Detail string `json:"detail"`
+	Basis  string `json:"basis"`
+	Limit  string `json:"limit,omitempty"` // when the saving would not hold
+	To     string `json:"to,omitempty"`    // model to try, if that is the idea
+	// Over the calls looked at, and per month if there is a day of them.
+	SavingUSD        *float64 `json:"saving_usd"`
+	SavingPct        *float64 `json:"saving_pct"`
+	MonthlySavingUSD *float64 `json:"monthly_saving_usd"`
+}
 
+// recommend turns the cost service's figures into ideas.
+func recommend(groups []Group) []Rec {
 	var recs []Rec
-	for _, k := range keys {
-		g := groups[k]
-		prov, pr, known := prices.find(g.model)
-		if !known || !g.priced {
-			recs = append(recs, Rec{
-				ID: "unpriced:" + k, App: g.app, Model: g.model, Kind: "unpriced",
-				Title:  "Add a price for " + g.model,
-				Detail: fmt.Sprintf("%d requests in this period used a model with no known price, so they are missing from spend, budgets and forecasts.", g.n),
+	for _, g := range groups {
+		add := func(r Rec) {
+			r.ID, r.App, r.Model = r.Kind+":"+g.App+"\x00"+g.Model, g.App, g.Model
+			recs = append(recs, r)
+		}
+		if g.Unpriced > 0 {
+			add(Rec{
+				Kind: "unpriced", Title: "Add a price for " + g.Model,
+				Detail: fmt.Sprintf("%.0f calls used a model with no known price, so they are missing from spend, budgets and forecasts.", g.Unpriced),
 				Basis:  "Add the model's price per million tokens to config/prices.json.",
 			})
+		}
+		if g.Unmeasured > 0 {
+			add(Rec{
+				Kind: "unmeasured", Title: "Some calls could not be measured",
+				Detail: fmt.Sprintf("%.0f of %.0f calls ended without the provider saying how many tokens they used, for example because the app stopped listening. Your bill may be higher than shown.", g.Unmeasured, g.Unmeasured+g.Calls),
+				Basis:  "Calls that reached the provider but returned no token usage.",
+			})
+		}
+		if g.Calls == 0 {
 			continue
 		}
+		if b := g.Best; b != nil && b.Measured != nil {
+			m := b.Measured
+			add(Rec{
+				Kind: "cheaper_model", Title: "Switch to " + b.Model, To: b.Model,
+				Detail:    fmt.Sprintf("That is $%.6f of the $%.6f the last %.0f calls cost. A switch moves all of this app's calls on this model.", m.SavingUSD, g.CostUSD, g.Calls),
+				SavingUSD: &m.SavingUSD, SavingPct: &m.SavingPct, MonthlySavingUSD: m.MonthlySavingUSD,
+				Basis: fmt.Sprintf("Measured by a cost test on %d of this app's calls; likely between %.0f%% and %.0f%% less.", m.Calls, m.LowPct, m.HighPct),
+				Limit: "The test did not check the answers. Do that before you switch.",
+			})
+		} else if b != nil && b.BreaksEvenAtLongerBy != nil {
+			add(Rec{
+				Kind: "worth_testing", Title: "Worth testing: " + b.Model, To: b.Model,
+				Detail: fmt.Sprintf("Its prices are lower, but a switch pays only if its answers, hidden reasoning included, stay under %.1f times as long as now. Models differ a lot in this, so we show no saving until you have tried it.", *b.BreaksEvenAtLongerBy),
+				Basis:  "Each of these calls priced again on the new model, with nothing cached.",
+			})
+		}
 
-		// 1. A cheaper model from the same provider.
-		var best string
-		var bestPrice Price
-		for m, p := range prices[prov] {
-			if m != g.model && p.Output < pr.Output && (best == "" || p.Output < bestPrice.Output) {
-				best, bestPrice = m, p
+		// Answers stopped at the length limit: paid for, but cut off.
+		if g.Calls >= 5 && g.CutOff/g.Calls >= 0.2 {
+			add(Rec{
+				Kind: "cut_off_answers", Title: "Answers are being cut off",
+				Detail: fmt.Sprintf("%.0f of %.0f answers (%.0f%%) stopped at the max_tokens limit; they cost $%.6f.", g.CutOff, g.Calls, 100*g.CutOff/g.Calls, g.CutOffUSD),
+				Basis:  "Count of answers whose finish_reason was \"length\". Raise max_tokens if users need full answers, or ask for shorter answers in the prompt.",
+			})
+		}
+
+		// The next two name the cost, not a saving: how much of it could go
+		// depends on prompts, which never leave the customer's account.
+		if g.CostUSD > 0 && g.OutputUSD/g.CostUSD >= 0.7 && g.OutputTokens/g.Calls >= 300 {
+			detail := fmt.Sprintf("Answers are %.0f%% of this cost: $%.6f, about %.0f tokens each.", 100*g.OutputUSD/g.CostUSD, g.OutputUSD, g.OutputTokens/g.Calls)
+			if g.ReasoningUSD > 0 {
+				detail += fmt.Sprintf(" Hidden reasoning alone cost $%.6f.", g.ReasoningUSD)
 			}
-		}
-		if best != "" {
-			saving := (cost(pr, g.in, g.out) - cost(bestPrice, g.in, g.out)) * perMonth
-			recs = append(recs, Rec{
-				ID: "cheaper:" + k, App: g.app, Model: g.model, Kind: "cheaper_model",
-				To:               best,
-				Title:            "Switch to " + best,
-				Detail:           fmt.Sprintf("Same %d requests on %s would have cost less.", g.n, best),
-				MonthlySavingUSD: ptr(saving),
-				Basis:            fmt.Sprintf("(this period's tokens priced at %s minus at %s) × %.1f", g.model, best, perMonth),
-				Assumption:       "The cheaper model gives answers that are good enough; check quality before switching.",
+			add(Rec{
+				Kind: "long_answers", Title: "Most of the cost is in the answers", Detail: detail,
+				Basis: "Output tokens at the output price. Asking for shorter answers, or less reasoning effort, lowers this part.",
 			})
 		}
-
-		// 2. Answers stopped at the length limit: paid for, but cut off.
-		if g.n >= 5 && float64(g.truncated)/float64(g.n) >= 0.2 {
-			recs = append(recs, Rec{
-				ID: "truncated:" + k, App: g.app, Model: g.model, Kind: "cut_off_answers",
-				Title: "Answers are being cut off",
-				Detail: fmt.Sprintf("%d of %d answers (%.0f%%) stopped at the max_tokens limit; they cost $%.6f in this period.",
-					g.truncated, g.n, 100*float64(g.truncated)/float64(g.n), g.truncCost),
-				Basis: "Count of answers whose finish_reason was \"length\". Raise max_tokens if users need full answers, or ask for shorter answers in the prompt.",
-			})
-		}
-
-		// 3. Output-heavy spend: shorter answers save the most.
-		outCost := g.out * pr.Output / 1e6
-		if total := cost(pr, g.in, g.out); total > 0 && outCost/total >= 0.7 && g.out/float64(g.n) >= 300 {
-			recs = append(recs, Rec{
-				ID: "shorter:" + k, App: g.app, Model: g.model, Kind: "shorter_answers",
-				Title:            "Ask for shorter answers",
-				Detail:           fmt.Sprintf("%.0f%% of this spend is output tokens (about %.0f per answer).", 100*outCost/total, g.out/float64(g.n)),
-				MonthlySavingUSD: ptr(0.25 * outCost * perMonth),
-				Basis:            fmt.Sprintf("25%% of output cost × %.1f", perMonth),
-				Assumption:       "Answers could be 25% shorter without losing what users need.",
-			})
-		}
-
-		// 4. Long prompts that are rarely cached.
-		if pr.CachedInput != nil && g.in/float64(g.n) >= 1000 && g.cached/math.Max(g.in, 1) < 0.1 {
-			saving := 0.5 * g.in * (pr.Input - *pr.CachedInput) / 1e6 * perMonth
-			recs = append(recs, Rec{
-				ID: "cache:" + k, App: g.app, Model: g.model, Kind: "prompt_caching",
-				Title:            "Reuse the start of long prompts (prompt caching)",
-				Detail:           fmt.Sprintf("Prompts average %.0f tokens and only %.0f%% were served from cache.", g.in/float64(g.n), 100*g.cached/math.Max(g.in, 1)),
-				MonthlySavingUSD: ptr(saving),
-				Basis:            fmt.Sprintf("half of input tokens × (input price − cached price) × %.1f", perMonth),
-				Assumption:       "Half of each prompt is the same every time (instructions, documents) and can be cached.",
-			})
-		}
-
-		// 5. Discounted tier for requests that can wait (e.g. Bedrock Flex).
-		if pr.FlexDiscountPct != nil && *pr.FlexDiscountPct > 0 {
-			recs = append(recs, Rec{
-				ID: "flex:" + k, App: g.app, Model: g.model, Kind: "flex_tier",
-				Title:            fmt.Sprintf("Use the %.0f%%-off tier for requests that can wait", *pr.FlexDiscountPct),
-				Detail:           "This model offers a cheaper tier for work that is not time-critical.",
-				MonthlySavingUSD: ptr(g.spent * *pr.FlexDiscountPct / 100 * perMonth),
-				Basis:            fmt.Sprintf("this period's spend × %.0f%% × %.1f", *pr.FlexDiscountPct, perMonth),
-				Assumption:       "All of these requests could wait; only part usually can.",
+		if perCall := g.InputTokens / g.Calls; perCall >= 1000 && g.CachedTokens/g.InputTokens < 0.1 {
+			add(Rec{
+				Kind: "prompt_caching", Title: "Long prompts are rarely cached",
+				Detail: fmt.Sprintf("Prompts average %.0f tokens and %.0f%% came from the cache. Input cost $%.6f.", perCall, 100*g.CachedTokens/g.InputTokens, g.CostUSD-g.OutputUSD),
+				Basis:  "Cached input is far cheaper. Put the parts that never change (instructions, documents) first in every prompt.",
 			})
 		}
 	}
 	sort.SliceStable(recs, func(i, j int) bool {
-		a, b := recs[i].MonthlySavingUSD, recs[j].MonthlySavingUSD
+		a, b := recs[i].SavingUSD, recs[j].SavingUSD
 		if a == nil || b == nil {
 			return a != nil && b == nil
 		}

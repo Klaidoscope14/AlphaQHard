@@ -195,6 +195,8 @@ struct Pending {
     version: String,
     end_user: Option<String>,
     model: String,
+    /// The model the app asked for, if the owner's switch changed it.
+    switched_from: Option<String>,
     streamed: bool,
     event_id: String,
     loop_info: Option<LoopInfo>,
@@ -203,12 +205,15 @@ struct Pending {
 }
 
 impl Pending {
-    async fn record(self, status: u16, usage: Option<Usage>) {
-        self.record_with(status, usage, None).await;
+    /// Records a call the provider never worked on, so it cost nothing.
+    async fn record_free(self, status: u16) {
+        self.record(status, Some(Usage::default()), None).await;
     }
 
-    async fn record_with(self, status: u16, usage: Option<Usage>, finish_reason: Option<String>) {
-        if usage.is_none() && status < 400 {
+    /// `usage` is `None` if the provider did (or may have done) the work but
+    /// did not say how much.
+    async fn record(self, status: u16, usage: Option<Usage>, finish_reason: Option<String>) {
+        if usage.is_none() {
             warn!(model = %self.model, "provider answer had no token usage");
         }
         self.state.events.send(UsageEvent {
@@ -219,7 +224,9 @@ impl Pending {
             end_user: self.end_user,
             provider: self.state.cfg.provider.clone(),
             model: self.model,
+            switched_from: self.switched_from,
             usage: usage.unwrap_or_default(),
+            usage_missing: usage.is_none(),
             latency_ms: self.started.elapsed().as_millis() as u64,
             status,
             streamed: self.streamed,
@@ -263,6 +270,7 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         started,
         ts_ms,
         model: model.clone(),
+        switched_from: None,
         streamed,
         event_id: uuid::Uuid::new_v4().to_string(),
         loop_info: parsed.as_ref().and_then(|v| loops::find(v, salt)),
@@ -275,14 +283,14 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         Err(message) => {
             // The budget stopped it, not the loop guard.
             pending.loop_info = None;
-            pending.record(429, None).await;
+            pending.record_free(429).await;
             return budget_refusal(&message);
         }
     };
     if let Some(l) = pending.loop_info.as_mut().filter(|l| rule.loops.as_ref().is_some_and(|r| r.refuses(l))) {
         l.cut = true;
         let answer = loop_refusal(l);
-        pending.record(400, None).await;
+        pending.record_free(400).await;
         return answer;
     }
 
@@ -291,7 +299,7 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
     if let (Some(to), Some(v)) = (rule.model_switch.get(&model), parsed.as_mut()) {
         v["model"] = json!(to);
         switched = Some(format!("{model} -> {to}"));
-        model = to.clone();
+        pending.switched_from = Some(std::mem::replace(&mut model, to.clone()));
     }
     pending.model = model;
     if let (Some(test), Some(v)) = (&rule.test, parsed.as_ref()) {
@@ -311,14 +319,32 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         _ => body,
     };
 
+    // In its own task: if the app gives up waiting, the provider still finishes
+    // and charges for the call, so we must still hear what it used.
+    match tokio::spawn(forward(pending, forward_headers(&headers), out_body, switched)).await {
+        Ok(answer) => answer,
+        Err(e) => {
+            warn!(error = %e, "forwarding failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// Sends the request to the provider, passes the answer back and records usage.
+async fn forward(pending: Pending, headers: HeaderMap, body: Bytes, switched: Option<String>) -> Response {
+    let (state, started) = (pending.state.clone(), pending.started);
     let url = format!("{}/chat/completions", state.cfg.upstream_base.trim_end_matches('/'));
     let overhead_us = started.elapsed().as_micros();
     debug!(overhead_us, "forwarding request");
-    let upstream = match state.http.post(&url).headers(forward_headers(&headers)).body(out_body).send().await {
+    let upstream = match state.http.post(&url).headers(headers).body(body).send().await {
         Ok(r) => r,
         Err(e) => {
             warn!(error = %e, "could not reach provider");
-            pending.record(502, None).await;
+            if e.is_connect() {
+                pending.record_free(502).await;
+            } else {
+                pending.record(502, None, None).await; // sent, but no answer came back
+            }
             return (
                 StatusCode::BAD_GATEWAY,
                 Json(json!({"error": {"message": "proxy could not reach the AI provider"}})),
@@ -351,19 +377,19 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
     } else {
         let bytes = upstream.bytes().await.unwrap_or_default();
         let parsed = serde_json::from_slice::<Value>(&bytes).ok();
-        let usage = parsed.as_ref().and_then(|v| v.get("usage").and_then(Usage::from_openai));
+        let usage = parsed.as_ref().and_then(|v| v.get("usage").and_then(Usage::from_openai)).or(free_if_refused(status));
         let reason = parsed.as_ref().and_then(sse::finish_reason);
         let body = if state.cfg.lambda && pending.copy.is_some() {
             // Hand over the answer first, then finish measuring the copy.
             let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(1);
             tokio::spawn(async move {
                 let _ = tx.send(Ok(bytes)).await;
-                pending.record_with(status.as_u16(), usage, reason).await;
+                pending.record(status.as_u16(), usage, reason).await;
                 drop(tx);
             });
             Body::from_stream(ReceiverStream::new(rx))
         } else {
-            pending.record_with(status.as_u16(), usage, reason).await;
+            pending.record(status.as_u16(), usage, reason).await;
             Body::from(bytes)
         };
         let mut resp = Response::new(body);
@@ -371,6 +397,11 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         *resp.headers_mut() = resp_headers;
         resp
     }
+}
+
+/// A provider that answers with an error and reports no usage charged nothing.
+fn free_if_refused(status: StatusCode) -> Option<Usage> {
+    (status.as_u16() >= 400).then(Usage::default)
 }
 
 fn now_ms() -> u64 {
@@ -470,7 +501,7 @@ fn stream_back(pending: Pending, status: StatusCode, headers: HeaderMap, upstrea
         let (usage, reason) = scanner.finish();
         // Recorded before `tx` is dropped, so in Lambda the response (and the
         // invocation) only ends once the usage has been sent.
-        pending.record_with(final_status, usage, reason).await;
+        pending.record(final_status, usage.or(free_if_refused(status)), reason).await;
         drop(tx);
     });
     let mut resp = Response::new(Body::from_stream(ReceiverStream::new(rx)));

@@ -45,6 +45,12 @@ pub enum Applied {
     AlreadyCounted,
 }
 
+/// What a call cost, or `None` if we cannot know: the provider never reported
+/// its tokens, or we have no price for the model.
+fn cost_of(prices: &Prices, ev: &UsageEvent) -> Option<u64> {
+    if ev.usage_missing { None } else { prices.cost_nusd(&ev.provider, &ev.model, &ev.usage) }
+}
+
 impl Consumer {
     /// Runs forever, polling the stream about once a second.
     pub async fn run(self) {
@@ -187,7 +193,7 @@ impl Consumer {
 
     /// Prices one event and adds it to the totals, once.
     pub async fn apply(&self, ev: &UsageEvent) -> anyhow::Result<Applied> {
-        let cost = self.prices.cost_nusd(&ev.provider, &ev.model, &ev.usage);
+        let cost = cost_of(&self.prices, ev);
         let n = |v: u64| AttributeValue::N(v.to_string());
         let s = |v: &str| AttributeValue::S(v.to_string());
         let minute = ev.ts_ms / 60_000;
@@ -211,7 +217,7 @@ impl Consumer {
             .key("pk", s(&ev.tenant_id))
             .key("sk", s(&format!("MIN#{minute:010}#{}#{}#{}", ev.app, ev.version, ev.model)))
             .update_expression(
-                "ADD #cost :c, #req :one, #in :in, #out :out, #unpriced :up \
+                "ADD #cost :c, #req :one, #in :in, #out :out, #unpriced :up, #unmeasured :um \
                  SET #app = :app, #ver = :ver, #model = :model, #minute = :min",
             )
             .expression_attribute_names("#cost", "cost_nusd")
@@ -219,6 +225,7 @@ impl Consumer {
             .expression_attribute_names("#in", "input_tokens")
             .expression_attribute_names("#out", "output_tokens")
             .expression_attribute_names("#unpriced", "unpriced")
+            .expression_attribute_names("#unmeasured", "unmeasured")
             .expression_attribute_names("#app", "app")
             .expression_attribute_names("#ver", "version")
             .expression_attribute_names("#model", "model")
@@ -227,7 +234,8 @@ impl Consumer {
             .expression_attribute_values(":one", n(1))
             .expression_attribute_values(":in", n(ev.usage.input_tokens))
             .expression_attribute_values(":out", n(ev.usage.output_tokens))
-            .expression_attribute_values(":up", n(u64::from(cost.is_none())))
+            .expression_attribute_values(":up", n(u64::from(cost.is_none() && !ev.usage_missing)))
+            .expression_attribute_values(":um", n(u64::from(ev.usage_missing)))
             .expression_attribute_values(":app", s(&ev.app))
             .expression_attribute_values(":ver", s(&ev.version))
             .expression_attribute_values(":model", s(&ev.model))
@@ -334,4 +342,17 @@ fn to_table_item(image: &HashMap<String, StreamValue>) -> HashMap<String, Attrib
             Some((k.clone(), v))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_usage_is_never_a_cost_of_zero() {
+        let prices = Prices::from_json(r#"{"hive": {"m": {"input": 1.0, "output": 1.0}}}"#).unwrap();
+        let free = UsageEvent { provider: "hive".into(), model: "m".into(), status: 429, ..Default::default() };
+        assert_eq!(cost_of(&prices, &free), Some(0), "a refused call really cost nothing");
+        assert_eq!(cost_of(&prices, &UsageEvent { status: 200, usage_missing: true, ..free }), None);
+    }
 }

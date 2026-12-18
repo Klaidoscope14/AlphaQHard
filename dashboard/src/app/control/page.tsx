@@ -6,6 +6,8 @@ import LoopGuard from "@/components/LoopGuard";
 import { useAdmin } from "@/components/Me";
 import Releases from "@/components/Releases";
 import SpikeSettings from "@/components/SpikeSettings";
+import Link from "next/link";
+import { useAction, usePoll } from "@/lib/poll";
 import { ErrorText, Meter, Notice, Page, Section, Tag, type Tone } from "@/components/ui";
 import {
   type AppView,
@@ -14,7 +16,9 @@ import {
   type Mode,
   NUSD,
   postJSON,
+  canSwitch,
   savingText,
+  switchQuestion,
   usd,
 } from "@/lib/types";
 
@@ -65,7 +69,7 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
   function switchModel() {
     const s = a.suggestion;
     if (!s) return;
-    if (!window.confirm(`Switch ${a.app} from ${s.from} to ${s.to}?\n\n${savingText(s)}.`)) return;
+    if (!window.confirm(switchQuestion(a.app, s))) return;
     manage({ action: "switch_model", from: s.from, to: s.to });
   }
 
@@ -112,12 +116,17 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
       {a.suggestion && a.mode !== "holding" && (
         <div className="mt-3">
           <Notice tone="lavender">
-            Cheaper option: {a.suggestion.to} ({savingText(a.suggestion)}).{" "}
-            {admin && (
-              <button disabled={busy} onClick={switchModel} className="underline">
-                Switch…
-              </button>
-            )}
+            Another model: {a.suggestion.to} ({savingText(a.suggestion)}).{" "}
+            {admin &&
+              (canSwitch(a.suggestion) ? (
+                <button disabled={busy} onClick={switchModel} className="underline">
+                  Switch…
+                </button>
+              ) : (
+                <Link href="/optimise" className="underline">
+                  Try it on a few calls
+                </Link>
+              ))}
           </Notice>
         </div>
       )}
@@ -292,6 +301,50 @@ function BudgetForm({ initial, onSaved }: { initial: Budget; onSaved: () => void
   );
 }
 
+type Suggested = { app: string; full_days: number; days_needed: number; busiest_day_usd: number; daily_usd: number | null };
+
+/** Budgets worked out from real spend, for apps that have none of their own. */
+function SuggestedBudgets({ budgets, onSaved }: { budgets: Budget[]; onSaved: () => void }) {
+  const [data] = usePoll<{ budgets: Suggested[] }>("/api/limits/suggested", 60_000);
+  const { busy, error, run } = useAction();
+  const open = (data?.budgets ?? []).filter((s) => !budgets.some((b) => b.app === s.app));
+  if (open.length === 0) return null;
+  return (
+    <div className="mb-6 grid gap-2 text-sm">
+      {open.map((s) => (
+        <div key={s.app} className="flex flex-wrap items-center justify-between gap-3">
+          {s.daily_usd === null ? (
+            <span className="text-muted">
+              {s.app}: we can suggest a budget after {s.days_needed} full days of spend ({s.full_days} so far).
+            </span>
+          ) : (
+            <>
+              <span>
+                {s.app}: suggested budget <b>{usd(s.daily_usd)}</b> a day, 1.5 times its busiest of the last {s.full_days} full days (
+                {usd(s.busiest_day_usd)}).
+              </span>
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    const budget = { ...emptyBudget, app: s.app, limit_nusd: Math.round((s.daily_usd ?? 0) * NUSD) };
+                    await postJSON("/api/limits/budgets", { budget }, "PUT");
+                    onSaved();
+                  })
+                }
+              >
+                Use this budget
+              </button>
+            </>
+          )}
+        </div>
+      ))}
+      {error && <ErrorText>{error}</ErrorText>}
+    </div>
+  );
+}
+
 export default function ControlPage() {
   const admin = useAdmin();
   const [apps, setApps] = useState<AppView[]>([]);
@@ -402,6 +455,7 @@ export default function ControlPage() {
           </div>
         )}
         {budgets.length === 0 && !admin && <p className="text-sm text-muted">No budgets yet.</p>}
+        {admin && <SuggestedBudgets budgets={budgets} onSaved={load} />}
         {admin && <BudgetForm key={`${editing.app}:${editing.limit_nusd}:${editing.period}`} initial={editing} onSaved={() => { setEditing(emptyBudget); load(); }} />}
         </div>
       </Section>

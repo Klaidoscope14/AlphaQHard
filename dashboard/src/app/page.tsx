@@ -12,6 +12,7 @@ type Totals = {
   input_tokens: number;
   output_tokens: number;
   unpriced_requests: number;
+  unmeasured_requests: number;
 };
 type Labelled = Totals & { label: string };
 type Point = { minute_ms: number; cost_usd: number; requests: number };
@@ -26,6 +27,7 @@ type Recent = {
   cost_usd: number | null;
   costed: boolean;
   priced: boolean;
+  usage_missing: boolean;
   latency_ms: number;
   status: number;
 };
@@ -108,8 +110,11 @@ function Breakdown({ title, rows }: { title: string; rows: Labelled[] }) {
                 </td>
                 <td className="!text-right">
                   {usd(r.cost_usd)}
-                  {r.unpriced_requests > 0 && (
-                    <span className="ml-1 text-amber-ink" title="Some requests used a model with no known price">
+                  {r.unpriced_requests + r.unmeasured_requests > 0 && (
+                    <span
+                      className="ml-1 text-amber-ink"
+                      title={`Not included: ${r.unpriced_requests} calls on a model with no known price, ${r.unmeasured_requests} the provider gave no token counts for`}
+                    >
                       *
                     </span>
                   )}
@@ -168,7 +173,11 @@ export default function ObservePage() {
       {data && (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <Stat label="Spend today" value={usd(data.today.cost_usd)} />
+            <Stat
+              label="Spend today"
+              value={usd(data.today.cost_usd)}
+              sub={data.today.unmeasured_requests > 0 ? `plus ${num(data.today.unmeasured_requests)} calls that could not be measured` : undefined}
+            />
             <Stat label="Requests today" value={num(data.today.requests)} />
             <Stat
               label="Spend last hour"
@@ -241,7 +250,11 @@ export default function ObservePage() {
                         </td>
                         <td className="!text-right">{(r.latency_ms / 1000).toFixed(2)} s</td>
                         <td className="!text-right">
-                          {r.status >= 400 ? (
+                          {r.usage_missing ? (
+                            <span className="text-amber-ink" title="The provider never said how many tokens this call used, so its cost is unknown">
+                              not measured
+                            </span>
+                          ) : r.status >= 400 && !r.cost_usd ? (
                             <span className="text-red-ink">error {r.status}</span>
                           ) : !r.costed ? (
                             <span className="text-muted">pricing…</span>

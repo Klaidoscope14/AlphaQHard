@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import CostTests, { type Idea } from "@/components/CostTests";
+import SwitchResults from "@/components/SwitchResults";
 import { useAdmin } from "@/components/Me";
 import { ErrorText, Page, Section, Tag } from "@/components/ui";
 import { usd } from "@/lib/types";
@@ -13,9 +14,13 @@ type Rec = {
   kind: string;
   title: string;
   detail: string;
+  // Set only on ideas that carry a saving: over the calls looked at, and per
+  // month once there is a day of them.
+  saving_usd: number | null;
+  saving_pct: number | null;
   monthly_saving_usd: number | null;
   basis: string;
-  assumption?: string;
+  limit?: string;
   to?: string; // model to try
 };
 
@@ -31,13 +36,24 @@ type Card = {
   fits_quota: boolean;
 };
 
+type SelfHost = {
+  model: string;
+  verdict: "api_cheaper" | "server_cheaper" | "below_break_even" | "";
+  reason: string;
+  benchmark?: { server: string; instance_type: string; engine: string; source: string; read: string };
+  usd_per_month?: number;
+  cost_per_call_usd?: number;
+  break_even_calls?: number;
+  most_calls?: number;
+  calls_per_month?: number;
+};
+
 type Gpus = {
   region: string;
   cards: Card[];
   quotas: { g_and_vt_vcpus: number; p_vcpus: number; known: boolean; error?: string };
   warning: string;
-  api_month_end_usd: number;
-  api_daily_rate_usd: number;
+  self_host: SelfHost;
   hours_per_month: number;
   quota_request_url: string;
 };
@@ -46,11 +62,40 @@ function money(v: number): string {
   return v >= 1000 ? `$${Math.round(v).toLocaleString("en-US")}` : usd(v);
 }
 
+const count = (v: number) => Math.round(v).toLocaleString("en-US");
+
+function SelfHostCheck({ s }: { s: SelfHost }) {
+  return (
+    <div className="mb-4 card text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-lg tracking-tight break-all">{s.model ? `${s.model} on your own server` : "Your own server"}</h3>
+        <Tag tone={s.verdict === "server_cheaper" ? "mint" : "plain"}>{s.verdict ? "Estimate" : "No verdict"}</Tag>
+      </div>
+      <p className="mt-2">{s.reason}</p>
+      {s.break_even_calls !== undefined && (
+        <p className="mt-2">
+          {s.benchmark?.instance_type} costs {money(s.usd_per_month ?? 0)} a month. Your calls cost {usd(s.cost_per_call_usd ?? 0)} each, so it pays
+          off above <b>{count(s.break_even_calls)}</b> calls a month. At the published speed it can answer at most {count(s.most_calls ?? 0)}.{" "}
+          {s.calls_per_month !== undefined && `You make about ${count(s.calls_per_month)}.`}
+        </p>
+      )}
+      {s.benchmark && (
+        <p className="mt-2 text-xs text-muted">
+          Speed from a{" "}
+          <a href={s.benchmark.source} target="_blank" rel="noreferrer" className="underline">
+            published test
+          </a>{" "}
+          on {s.benchmark.server} ({s.benchmark.engine}), read {s.benchmark.read}. It used short prompts; long ones are slower.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function OptimisePage() {
-  const [recs, setRecs] = useState<{ recommendations: Rec[]; requests_analysed: number } | null>(null);
+  const [recs, setRecs] = useState<{ recommendations: Rec[]; requests_analysed: number; days?: number } | null>(null);
   const [gpus, setGpus] = useState<Gpus | null>(null);
   const [gpuError, setGpuError] = useState<string | null>(null);
-  const [needed, setNeeded] = useState(1);
   const [idea, setIdea] = useState<Idea | null>(null);
   const admin = useAdmin();
 
@@ -68,10 +113,14 @@ export default function OptimisePage() {
       .catch((e) => setGpuError(e instanceof Error ? e.message : "could not load GPU prices"));
   }, []);
 
-  const cheapest = gpus?.cards[0];
   return (
-    <Page title="Spend less for the same answers" intro="Worked out from your real requests. Every estimate shows how it was calculated.">
-      <Section label="Savings ideas, last 24 hours">
+    <Page
+      title="Spend less on the same calls"
+      intro="Worked out from your real calls. We show a saving only after a cost test has measured it on your app. It does not check the answers, so do that yourself before you switch."
+    >
+      <SwitchResults />
+
+      <Section label={`Savings ideas, last ${recs?.days ?? 7} days`}>
         {!recs ? (
           <p className="text-sm text-muted">Loading…</p>
         ) : recs.recommendations.length === 0 ? (
@@ -82,8 +131,11 @@ export default function OptimisePage() {
               <div key={r.id} className="card text-sm">
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="text-lg leading-snug tracking-tight">{r.title}</h3>
-                  {r.monthly_saving_usd !== null && (
-                    <Tag tone="mint">~{money(r.monthly_saving_usd)}/month</Tag>
+                  {r.saving_usd !== null && (
+                    <Tag tone="mint">
+                      Measured: {r.saving_pct?.toFixed(0)}% less
+                      {r.monthly_saving_usd !== null && `, ${money(r.monthly_saving_usd)}/month`}
+                    </Tag>
                   )}
                 </div>
                 <p className="mt-1 text-xs text-muted break-all">
@@ -91,7 +143,7 @@ export default function OptimisePage() {
                 </p>
                 <p className="mt-2">{r.detail}</p>
                 <p className="mt-2 text-xs text-muted">How: {r.basis}</p>
-                {r.assumption && <p className="mt-1 text-xs text-amber-ink">Assumes: {r.assumption}</p>}
+                {r.limit && <p className="mt-1 text-xs text-amber-ink">{r.limit}</p>}
                 {admin && r.to && (
                   <a
                     href="#new-test"
@@ -131,34 +183,7 @@ export default function OptimisePage() {
               {gpus.warning && <span className="text-amber-ink"> {gpus.warning}</span>}
             </p>
 
-            <div className="mb-4 card text-sm">
-              <p>
-                Your API spend is on course for <b>{usd(gpus.api_month_end_usd)}</b> this month (estimate,{" "}
-                {usd(gpus.api_daily_rate_usd)}/day).
-              </p>
-              {cheapest && (
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <label className="flex items-center gap-1">
-                    GPUs your model would need:
-                    <input
-                      type="number"
-                      min={1}
-                      value={needed}
-                      onChange={(e) => setNeeded(Math.max(1, Number(e.target.value)))}
-                      className="w-16 field"
-                    />
-                  </label>
-                  <span>
-                    → cheapest option {needed} × {cheapest.instance_type} ≈ <b>{money(needed * cheapest.usd_per_month)}</b>/month running
-                    all the time.{" "}
-                    {needed * cheapest.usd_per_month > gpus.api_month_end_usd ? "Paying per request is cheaper." : "Self-hosting could be cheaper."}
-                  </span>
-                </div>
-              )}
-              <p className="mt-2 text-xs text-muted">
-                We can&apos;t know how many GPUs your model needs; it depends on the model size and your traffic. Enter your own estimate.
-              </p>
-            </div>
+            <SelfHostCheck s={gpus.self_host} />
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {gpus.cards.map((c) => (

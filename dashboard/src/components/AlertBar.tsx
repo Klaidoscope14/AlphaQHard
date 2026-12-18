@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useAdmin } from "@/components/Me";
-import { type Alert, postJSON, savingText } from "@/lib/types";
+import { type Alert, canSwitch, postJSON, switchQuestion } from "@/lib/types";
 
 const SHOW_FOR_MS = 30 * 60_000; // hide alerts older than 30 minutes
 
@@ -72,7 +72,7 @@ export default function AlertBar() {
     const s = a.extra?.suggestion;
     if (!s) return;
     // Ask before switching, as the owner requested.
-    if (!window.confirm(`Switch ${a.app} from ${s.from} to ${s.to}?\n\n${savingText(s)}.`)) return;
+    if (!window.confirm(switchQuestion(a.app, s))) return;
     setBusy(a.id);
     setError(null);
     try {
@@ -95,7 +95,12 @@ export default function AlertBar() {
           <span className="line-clamp-2 flex-1" title={a.message}>
             {a.message}
           </span>
-          {admin && a.kind === "budget_warning" && a.extra?.suggestion && (
+          {admin && a.kind === "budget_warning" && a.extra?.suggestion && !canSwitch(a.extra.suggestion) && (
+            <Link href="/optimise" className="btn">
+              Try {a.extra.suggestion.to.split("/").pop()} on a few calls
+            </Link>
+          )}
+          {admin && a.kind === "budget_warning" && a.extra?.suggestion && canSwitch(a.extra.suggestion) && (
             <button
               onClick={() => switchModel(a)}
               disabled={busy === a.id}

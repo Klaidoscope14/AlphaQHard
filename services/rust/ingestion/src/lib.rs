@@ -46,13 +46,16 @@ pub fn problem(ev: &UsageEvent) -> Option<&'static str> {
     {
         return Some("label too long or contains '#'");
     }
+    if ev.switched_from.as_ref().is_some_and(|m| m.is_empty() || m.len() > 200) {
+        return Some("bad switched_from");
+    }
     if ev.usage.input_tokens > MAX_TOKENS || ev.usage.output_tokens > MAX_TOKENS {
         return Some("token count out of range");
     }
     // These become parts of database keys, or are shown to the owner.
     let odd = |v: &str, max: usize| v.is_empty() || v.len() > max || v.contains('#');
     if ev.loop_info.as_ref().is_some_and(|l| odd(&l.id, 64) || l.tool.len() > 400)
-        || ev.test.as_ref().is_some_and(|t| odd(&t.id, 64) || odd(&t.copy_of, 64))
+        || ev.test.as_ref().is_some_and(|t| odd(&t.id, 64) || odd(&t.copy_of, 64) || t.from.as_ref().is_some_and(|m| odd(m, 200)))
     {
         return Some("bad loop or test details");
     }

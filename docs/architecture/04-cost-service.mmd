@@ -3,17 +3,21 @@ flowchart LR
 
   subgraph COST["COST SERVICE - Rust"]
     direction TB
-    CALC["Work out cost<br/>tokens x price x tier"]
+    CALC["Work out cost<br/>tokens x price<br/>no token counts: not measured"]
     AGG["Add up every minute<br/>per customer, version, end user, model"]
     API["Cost API<br/>cost now, per version, per user"]
-    RECON["Daily bill check<br/>our numbers vs AWS bill"]
+    SAVE["Savings API<br/>models worth testing, and what tests measured<br/>what a switch really saved<br/>suggested budgets"]
+    RECON["Bill check - script<br/>our numbers vs the provider's bill"]
     CALC --> AGG
   end
 
-  PRICES["Price list<br/>owned by Optimisation Service"] -.-> CALC
+  PRICES["Price list<br/>config/prices.json, checked daily<br/>against the provider's price page"] -.-> CALC
+  PRICES -.-> SAVE
   AGG --> DB[("Cost tables<br/>DynamoDB")]
   AGG -->|"spend updated"| BUS["Event bus"]
   GW["API Gateway<br/>/v1/costs"] --> API
   API --> DB
-  RECON -->|"Cost Explorer, via customer role"| CUST["Customer AWS account"]
-  RECON --> DB
+  DB --> SAVE
+  SAVE -->|"same figures"| USERS["Limit service: 80% warning<br/>Optimisation service: ideas"]
+  BILL["Provider's bill<br/>figures copied by a person"] --> RECON
+  DB --> RECON

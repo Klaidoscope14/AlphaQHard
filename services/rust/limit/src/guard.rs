@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use aq_store::{CHANGES, COST_TESTS, LOOPS};
+use aq_types::savings::Group;
 use aq_types::{LOOP_REPEATS, LoopRule, TestRule};
 use aws_sdk_dynamodb::types::AttributeValue;
 use serde::{Deserialize, Serialize};
@@ -125,6 +126,9 @@ pub struct CostTest {
     pub to: String,
     #[serde(default)]
     pub max_tokens: Option<u64>,
+    /// One call in this many is copied (0 or 1: every call until done).
+    #[serde(default)]
+    pub one_in: u64,
     pub calls: u64,
     pub cap_nusd: u64,
     pub created_ms: u64,
@@ -139,6 +143,15 @@ pub struct NewTest {
     pub max_tokens: Option<u64>,
     pub calls: u64,
     pub cap_usd: f64,
+    /// Spread the copies over about an hour instead of taking the next calls.
+    #[serde(default)]
+    pub spread: bool,
+}
+
+/// Copy one call in how many, to be done in about an hour at the app's usual pace.
+fn one_in(groups: &[Group], app: &str, model: &str, wanted: u64) -> u64 {
+    let an_hour = groups.iter().find(|g| g.app == app && g.model == model).map_or(0.0, |g| g.calls as f64 / g.hours.max(1.0));
+    ((an_hour / wanted as f64) as u64).max(1)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -215,6 +228,47 @@ pub struct Change {
     pub before: Option<Saved>,
     #[serde(default)]
     pub after: Option<Saved>,
+    /// For a model switch: what we said it would save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predicted: Option<Prediction>,
+}
+
+/// What a cost test told the owner a switch would save, in percent of the cost per call.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Prediction {
+    pub saving_pct: f64,
+    pub low_pct: f64,
+    pub high_pct: f64,
+}
+
+/// One model switch and how long it was on.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Switched {
+    pub id: String,
+    pub app: String,
+    pub from: String,
+    pub to: String,
+    pub user: String,
+    pub at_ms: u64,
+    /// 0 while it is still on.
+    pub until_ms: u64,
+    pub predicted: Option<Prediction>,
+}
+
+/// Reads the switches out of the change history (oldest first). A later change
+/// to the same switch, such as an undo, ends the one before it.
+fn switches(history: Vec<(String, Change)>) -> Vec<Switched> {
+    let mut out: Vec<Switched> = Vec::new();
+    for (id, c) in history {
+        let Some(Saved::Switch { from, to }) = c.after else { continue };
+        if let Some(last) = out.iter_mut().rev().find(|s| s.app == c.app && s.from == from && s.until_ms == 0) {
+            last.until_ms = c.ts_ms;
+        }
+        if let Some(to) = to {
+            out.push(Switched { id, app: c.app, from, to, user: c.user, at_ms: c.ts_ms, until_ms: 0, predicted: c.predicted });
+        }
+    }
+    out
 }
 
 #[derive(Serialize)]
@@ -259,7 +313,7 @@ impl Guard {
             .filter(|t| t.running() && t.claimed < t.test.calls && t.spent_nusd < t.test.cap_nusd)
             .map(|t| {
                 let c = &t.test;
-                (c.app.clone(), TestRule { id: c.id.clone(), from: c.from.clone(), model: c.to.clone(), max_tokens: c.max_tokens })
+                (c.app.clone(), TestRule { id: c.id.clone(), from: c.from.clone(), model: c.to.clone(), max_tokens: c.max_tokens, one_in: c.one_in })
             })
             .collect()
     }
@@ -489,9 +543,6 @@ impl Engine {
         if new.app.is_empty() || new.from.is_empty() || new.to.is_empty() {
             return no("app and both models are required");
         }
-        if new.from == new.to && new.max_tokens.is_none() {
-            return no("choose another model or an answer limit to try");
-        }
         if !(5..=100).contains(&new.calls) || !(new.cap_usd > 0.0 && new.cap_usd <= 5.0) {
             return no("a test is 5 to 100 calls and may spend up to $5");
         }
@@ -505,7 +556,9 @@ impl Engine {
         if self.tests(tenant).await.iter().any(|t| t.running() && t.test.app == new.app) {
             return Ok(Err(format!("a test is already running for {}", new.app)));
         }
+        let one_in = if new.spread { one_in(&self.savings(tenant, false).await, &new.app, &new.from, new.calls) } else { 1 };
         let test = CostTest {
+            one_in,
             id: uuid::Uuid::new_v4().to_string(),
             app: new.app,
             from: new.from,
@@ -615,8 +668,22 @@ impl Engine {
         before: Option<Saved>,
         after: Option<Saved>,
     ) {
+        self.note_with(tenant, user, app, summary, before, after, None).await;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn note_with(
+        &self,
+        tenant: &str,
+        user: &str,
+        app: &str,
+        summary: String,
+        before: Option<Saved>,
+        after: Option<Saved>,
+        predicted: Option<Prediction>,
+    ) {
         let now = now_ms();
-        let change = Change { ts_ms: now, user: user.into(), app: app.into(), summary, before, after };
+        let change = Change { ts_ms: now, user: user.into(), app: app.into(), summary, before, after, predicted };
         let put = self
             .db
             .put_item()
@@ -628,6 +695,20 @@ impl Engine {
         if let Err(e) = put.send().await {
             warn!(error = %db_err(e), summary = %change.summary, "could not write history");
         }
+    }
+
+    /// What a switch should save, if a cost test measured it. Without one we
+    /// predict nothing: prices alone have the wrong sign too often.
+    pub(crate) async fn predict(&self, tenant: &str, app: &str, from: &str, to: &str) -> Option<Prediction> {
+        let groups = self.savings(tenant, true).await;
+        let a = groups.iter().find(|g| g.app == app && g.model == from)?.alternatives.iter().find(|a| a.model == to)?;
+        a.measured.as_ref().map(|m| Prediction { saving_pct: m.saving_pct, low_pct: m.low_pct, high_pct: m.high_pct })
+    }
+
+    /// Every model switch, oldest first, with what we predicted for it.
+    pub async fn switches(&self, tenant: &str) -> anyhow::Result<Vec<Switched>> {
+        let rows = self.rows(CHANGES, tenant, None).await?;
+        Ok(switches(rows.iter().filter_map(|i| Some((text(i, "sk"), data(i)?))).collect()))
     }
 
     pub async fn history(&self, tenant: &str) -> anyhow::Result<Vec<ChangeView>> {
@@ -770,9 +851,34 @@ mod tests {
     }
 
     #[test]
+    fn a_later_change_ends_a_switch() {
+        let change = |ts_ms, app: &str, to: Option<&str>| {
+            let after = Some(Saved::Switch { from: "big".into(), to: to.map(str::to_string) });
+            let c = Change { ts_ms, user: "asha".into(), app: app.into(), summary: String::new(), before: None, after, predicted: None };
+            (ts_ms.to_string(), c)
+        };
+        let got = switches(vec![change(1, "a", Some("small")), change(2, "b", Some("small")), change(3, "a", Some("tiny")), change(4, "a", None)]);
+        let got: Vec<_> = got.iter().map(|s| (s.app.as_str(), s.to.as_str(), s.at_ms, s.until_ms)).collect();
+        assert_eq!(got, [("a", "small", 1, 3), ("b", "small", 2, 0), ("a", "tiny", 3, 4)]);
+    }
+
+    #[test]
+    fn a_spread_sample_takes_about_an_hour() {
+        let group = |calls: u64, hours: f64| -> Group {
+            serde_json::from_value(json!({"app": "a", "model": "m", "calls": calls, "unmeasured": 0, "unpriced": 0, "hours": hours, "cost_usd": 1.0,
+                "monthly_cost_usd": null, "input_tokens": 1, "cached_tokens": 0, "output_tokens": 1, "output_usd": 0.5, "reasoning_usd": 0.0,
+                "cut_off": 0, "cut_off_usd": 0.0, "alternatives": [], "best": null}))
+            .unwrap()
+        };
+        assert_eq!(one_in(&[group(60_000, 100.0)], "a", "m", 30), 20, "600 an hour, 30 wanted");
+        assert_eq!(one_in(&[group(40, 100.0)], "a", "m", 30), 1, "a quiet app: copy every call");
+        assert_eq!(one_in(&[], "a", "m", 30), 1);
+    }
+
+    #[test]
     fn a_test_ends_at_its_calls_its_cap_or_after_a_day() {
         let test = CostTest {
-            id: "t".into(), app: "bot".into(), from: "a".into(), to: "b".into(), max_tokens: None,
+            id: "t".into(), app: "bot".into(), from: "a".into(), to: "b".into(), max_tokens: None, one_in: 1,
             calls: 10, cap_nusd: 1000, created_ms: NOW, created_by: "asha".into(),
         };
         let view = |claimed, finished, spent_nusd| TestView {
