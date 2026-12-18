@@ -1,72 +1,78 @@
 "use client";
 
-// The centrepiece of the home page: an agent's spend climbs to its limit, then
+// The centrepiece of the home page: an agent's spend jumps to its limit, then
 // waits for the visitor, as the product does. It is an example, not live data.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Digits, at, usd } from "./Digits";
 
 const START = 18.4;
 const FIRST_LIMIT = 50;
 const RAISE = 20;
 const LAST_LIMIT = 90; // keeps the number at five digits
-const PER_SECOND = 2.6;
+
+// Spending comes in bursts: how far along the way to the limit each one ends.
+const BURSTS = [0.28, 0.55, 0.8, 1];
+const ROLL_MS = 640;
+const GAP_MS = 700;
 
 type State = "running" | "held" | "stopped";
-const usd = (n: number) => `$${n.toFixed(2)}`;
 
 export default function SpendCounter() {
   const [state, setState] = useState<State>("running");
   const [limit, setLimit] = useState(FIRST_LIMIT);
   const [waiting, setWaiting] = useState(1);
   const spend = useRef(START);
-  const root = useRef<HTMLDivElement>(null);
   const number = useRef<HTMLParagraphElement>(null);
 
-  const draw = useCallback((value: number, max: number) => {
-    if (!number.current) return;
-    // One box per character, so each can move. The count of characters never changes.
-    const text = usd(value);
-    [...number.current.children].forEach((c, i) => {
-      if (c.textContent !== text[i]) c.textContent = text[i];
-    });
-    number.current.style.setProperty("--level", String(value / max));
+  const show = useCallback((value: number, max: number, roll: boolean) => {
+    const el = number.current;
+    if (!el) return;
+    const from = usd(spend.current);
+    const to = usd(value);
+    spend.current = value;
+    el.style.setProperty("--level", String(value / max));
+    for (const copy of el.children) {
+      [...copy.children].forEach((digit, i) => {
+        const reel = digit.firstElementChild as HTMLElement | null;
+        if (!reel) return;
+        const a = Number(from[i]);
+        const b = Number(to[i]);
+        reel.style.transform = at(b);
+        if (!roll || (i === 1 && a === b)) return;
+        // The first digit takes one step; the others go round, the last one longest.
+        const end = i === 1 && b > a ? b : b + 10;
+        reel.animate([{ transform: at(a) }, { transform: at(end) }], {
+          duration: ROLL_MS + i * 45,
+          easing: "cubic-bezier(0.3, 0, 0.1, 1)",
+        });
+      });
+    }
   }, []);
 
-  // Climb while on screen. The number is written directly: 60 renders a second would be wasteful.
   useEffect(() => {
-    if (state !== "running" || !root.current) return;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let frame = 0;
-    let last = 0;
-    let shown = 0;
-    let visible = false;
-    const tick = (now: number) => {
-      const dt = last ? Math.min(now - last, 100) / 1000 : 0;
-      last = now;
-      // Calls arrive in uneven bursts.
-      const pace = 1 + 0.7 * Math.sin(now / 310) * Math.sin(now / 130);
-      spend.current = still ? limit : Math.min(limit, spend.current + PER_SECOND * pace * dt);
-      if (now - shown > 60 || spend.current === limit) {
-        shown = now;
-        draw(spend.current, limit);
-      }
-      if (spend.current >= limit) {
-        setWaiting(1);
-        setState("held");
-      } else if (visible) frame = requestAnimationFrame(tick);
+    if (state !== "running") return;
+    const hold = () => {
+      setWaiting(1);
+      setState("held");
     };
-    const seen = new IntersectionObserver(([e]) => {
-      visible = e.isIntersecting;
-      cancelAnimationFrame(frame);
-      last = 0;
-      if (visible) frame = requestAnimationFrame(tick);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const id = setTimeout(() => {
+        show(limit, limit, false);
+        hold();
+      }, 0);
+      return () => clearTimeout(id);
+    }
+    const from = spend.current;
+    const wait = limit === FIRST_LIMIT ? 900 : 250; // the first time, the digits climb in first
+    const timers = BURSTS.map((part, i) => {
+      // Odd cents, so it looks like a bill and not like a sum.
+      const value = part === 1 ? limit : from + (limit - from) * part + [0.37, 0.82, 0.16][i];
+      return setTimeout(() => show(value, limit, true), wait + i * GAP_MS);
     });
-    seen.observe(root.current);
-    return () => {
-      seen.disconnect();
-      cancelAnimationFrame(frame);
-    };
-  }, [state, limit, draw]);
+    timers.push(setTimeout(hold, wait + (BURSTS.length - 1) * GAP_MS + ROLL_MS + 120));
+    return () => timers.forEach(clearTimeout);
+  }, [state, limit, show]);
 
   // While held, more calls join the queue.
   useEffect(() => {
@@ -76,44 +82,38 @@ export default function SpendCounter() {
   }, [state]);
 
   const again = () => {
-    spend.current = START;
+    show(START, FIRST_LIMIT, false);
     setLimit(FIRST_LIMIT);
-    draw(START, FIRST_LIMIT);
     setState("running");
   };
   const proceed = () => {
     if (limit >= LAST_LIMIT) return again();
+    show(spend.current, limit + RAISE, false);
     setLimit(limit + RAISE);
-    draw(spend.current, limit + RAISE);
     setState("running");
   };
 
+  const digits = () => [...(number.current?.querySelectorAll<HTMLElement>(".digit") ?? [])];
   // The digits lean away from the pointer, like something under pressure.
   const lean = (e: React.PointerEvent) => {
     if (e.pointerType !== "mouse" || !document.documentElement.classList.contains("motion")) return;
-    for (const c of number.current?.children ?? []) {
+    for (const c of digits()) {
       const box = c.getBoundingClientRect();
       const d = (e.clientX - (box.left + box.width / 2)) / box.width;
       const pull = Math.max(0, 1 - Math.abs(d) / 1.8);
-      (c as HTMLElement).style.setProperty("--lift", pull.toFixed(3));
-      (c as HTMLElement).style.setProperty("--tilt", (-d * pull).toFixed(3));
+      c.style.setProperty("--lift", pull.toFixed(3));
+      c.style.setProperty("--tilt", (-d * pull).toFixed(3));
     }
   };
-  const rest = () => {
-    for (const c of number.current?.children ?? []) (c as HTMLElement).removeAttribute("style");
-  };
+  const rest = () => digits().forEach((c) => c.removeAttribute("style"));
 
   return (
-    <div className="counter" data-state={state} ref={root} onPointerMove={lean} onPointerLeave={rest}>
+    <div className="counter" data-state={state} onPointerMove={lean} onPointerLeave={rest}>
       <p className="counter-limit" data-line>
         <span>Limit {usd(limit)}</span>
       </p>
       <p className="counter-number" ref={number} aria-hidden style={{ "--level": START / FIRST_LIMIT } as React.CSSProperties}>
-        {[...usd(START)].map((c, i) => (
-          <span key={i} className="digit">
-            {c}
-          </span>
-        ))}
+        <Digits value={START} />
       </p>
       <div className="counter-foot">
         <p className="label">Example: what support-bot spent today</p>
