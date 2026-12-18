@@ -25,6 +25,14 @@ struct AppQuery {
     app: String,
 }
 
+/// A proxy instance's held calls per app (see the proxy's `held` module).
+#[derive(Deserialize)]
+struct HeldReport {
+    tenant: Option<String>,
+    instance: String,
+    apps: std::collections::BTreeMap<String, u32>,
+}
+
 #[derive(Deserialize)]
 struct PutBudget {
     tenant: Option<String>,
@@ -40,6 +48,7 @@ pub fn router(engine: Arc<Engine>) -> Router {
     Router::new()
         // For proxies.
         .route("/v1/rules", get(rules))
+        .route("/v1/held", post(held))
         // For the dashboard (through the control page's server routes).
         .route("/v1/state", get(state))
         .route("/v1/budgets", get(list_budgets).put(put_budget).delete(delete_budget))
@@ -58,6 +67,14 @@ pub fn router(engine: Arc<Engine>) -> Router {
 
 async fn rules(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {
     Json(e.rules(&tenant(q.tenant)).await).into_response()
+}
+
+async fn held(State(e): State<Arc<Engine>>, Json(r): Json<HeldReport>) -> Response {
+    if r.instance.is_empty() || r.instance.len() > 100 || r.apps.len() > 1_000 {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "bad report"}))).into_response();
+    }
+    e.report_held(&tenant(r.tenant), &r.instance, &r.apps).await;
+    Json(json!({"ok": true})).into_response()
 }
 
 async fn state(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {

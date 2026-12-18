@@ -1,7 +1,7 @@
 // Package platform holds our own platform's infrastructure (our AWS account, Mumbai).
 //
 //	API Gateway (HTTP API) ── VPC link ──► ECS Fargate services (ARM64), found through Cloud Map
-//	  POST /v1/events  → ingestion          GET /v1/rules, /v1/state → limit
+//	  POST /v1/events  → ingestion          GET /v1/rules, /v1/state, POST /v1/held → limit
 //	  GET  /v1/costs…  → cost               everything else          → dashboard
 //	DynamoDB tables (+ stream) · Secrets Manager · AgentCore Runtime (root-cause agent)
 //
@@ -305,6 +305,7 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	// For customer proxies.
 	route("/v1/events", awsapigatewayv2.HttpMethod_POST, "ingestion")
 	route("/v1/rules", awsapigatewayv2.HttpMethod_GET, "limit")
+	route("/v1/held", awsapigatewayv2.HttpMethod_POST, "limit")
 	// For the root-cause agent on AgentCore (all need the internal key).
 	for _, p := range []string{"/v1/costs", "/v1/series", "/v1/requests", "/v1/forecast"} {
 		route(p, awsapigatewayv2.HttpMethod_GET, "cost")
