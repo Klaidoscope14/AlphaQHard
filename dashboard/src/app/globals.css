@@ -1,26 +1,163 @@
 @import "tailwindcss";
 
+/* Design tokens: see docs/ui-ux/design-system.md. Components use the semantic
+   names (bg-surface, text-muted, bg-critical-subtle…), never raw palette
+   classes, so light and dark mode come from this file alone. */
+
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #fafafa;
+  --surface: #ffffff;
+  --surface-muted: #f4f4f5;
+  --border: #e4e4e7;
+  --border-input: #71717a;
+  --foreground: #18181b;
+  --muted: #52525b;
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-foreground: #ffffff;
+  --primary-subtle: #eef2ff;
+  --ring: #4f46e5;
+  --destructive: #dc2626;
+  --destructive-hover: #b91c1c;
+
+  --success: #047857;
+  --success-subtle: #ecfdf5;
+  --success-solid: #047857;
+  --info: #1d4ed8;
+  --info-subtle: #eff6ff;
+  --info-solid: #1d4ed8;
+  --warning: #b45309;
+  --warning-subtle: #fffbeb;
+  --warning-solid: #b45309;
+  --hold: #c2410c;
+  --hold-subtle: #fff7ed;
+  --hold-solid: #c2410c;
+  --critical: #b91c1c;
+  --critical-subtle: #fef2f2;
+  --critical-solid: #dc2626;
+  --discovery: #6d28d9;
+  --discovery-subtle: #f5f3ff;
+
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-other: #a1a1aa;
+  --chart-band: #04785726;
+
+  --shadow-overlay: 0 10px 30px rgb(0 0 0 / 0.12), 0 2px 6px rgb(0 0 0 / 0.06);
+  --scrim: rgb(9 9 11 / 0.5);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --background: #09090b;
+    --surface: #18181b;
+    --surface-muted: #27272a;
+    --border: #27272a;
+    --border-input: #71717a;
+    --foreground: #fafafa;
+    --muted: #a1a1aa;
+    --primary: #818cf8;
+    --primary-hover: #a5b4fc;
+    --primary-foreground: #1e1b4b;
+    --primary-subtle: #1e1b4b;
+    --ring: #818cf8;
+
+    --success: #6ee7b7;
+    --success-subtle: #022c22;
+    --success-solid: #10b981;
+    --info: #93c5fd;
+    --info-subtle: #172554;
+    --info-solid: #3b82f6;
+    --warning: #fcd34d;
+    --warning-subtle: #451a03;
+    --warning-solid: #f59e0b;
+    --hold: #fdba74;
+    --hold-subtle: #431407;
+    --hold-solid: #f97316;
+    --critical: #fca5a5;
+    --critical-subtle: #450a0a;
+    --critical-solid: #ef4444;
+    --discovery: #c4b5fd;
+    --discovery-subtle: #2e1065;
+
+    --chart-1: #338ced;
+    --chart-2: #e76624;
+    --chart-3: #00a888;
+    --chart-other: #71717a;
+    --chart-band: #10b98126;
+
+    --shadow-overlay: 0 10px 30px rgb(0 0 0 / 0.5);
+    --scrim: rgb(0 0 0 / 0.65);
+  }
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border: var(--border);
+  --color-border-input: var(--border-input);
   --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-subtle: var(--primary-subtle);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-destructive-hover: var(--destructive-hover);
+  --color-success: var(--success);
+  --color-success-subtle: var(--success-subtle);
+  --color-success-solid: var(--success-solid);
+  --color-info: var(--info);
+  --color-info-subtle: var(--info-subtle);
+  --color-info-solid: var(--info-solid);
+  --color-warning: var(--warning);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-warning-solid: var(--warning-solid);
+  --color-hold: var(--hold);
+  --color-hold-subtle: var(--hold-subtle);
+  --color-hold-solid: var(--hold-solid);
+  --color-critical: var(--critical);
+  --color-critical-subtle: var(--critical-subtle);
+  --color-critical-solid: var(--critical-solid);
+  --color-discovery: var(--discovery);
+  --color-discovery-subtle: var(--discovery-subtle);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-other: var(--chart-other);
+  --color-chart-band: var(--chart-band);
+  --color-scrim: var(--scrim);
+  --shadow-overlay: var(--shadow-overlay);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  color-scheme: light dark;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-feature-settings: "tnum" 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
