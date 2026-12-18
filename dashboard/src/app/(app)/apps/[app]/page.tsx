@@ -96,7 +96,7 @@ function AppDetail() {
   const pct = view ? view.spend_bp / 100 : 0;
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
-      <Link href="/" className="mb-3 inline-flex min-h-10 items-center gap-1 text-sm text-muted hover:text-foreground">
+      <Link href="/overview" className="mb-3 inline-flex min-h-10 items-center gap-1 text-sm text-muted hover:text-foreground">
         <ArrowLeft aria-hidden className="size-4" /> Overview
       </Link>
       <header className="mb-6 flex flex-wrap items-center gap-3">

@@ -7,7 +7,6 @@ members = [
     "services/rust/ingestion",
     "services/rust/cost",
     "services/rust/limit",
-    "services/rust/detection",
 ]
 
 [workspace.dependencies]

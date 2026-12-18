@@ -13,9 +13,9 @@ Our **proxy** (a Layer 7 AI gateway) runs in the customer's own AWS account. The
 | Folder | What | Language |
 |---|---|---|
 | `proxy/` | The AI gateway | Rust |
-| `services/rust/` | Ingestion, Cost, Limit, Detection | Rust |
+| `services/rust/` | Ingestion, Cost, Limit | Rust |
 | `services/go/` | Notification, Control, Optimisation, Account | Go |
-| `ai/` | Root cause agent, spike detection, forecast | Python (uv) |
+| `ai/` | Root-cause agent, spike and release detection | Python (uv) |
 | `dashboard/` | Web dashboard | Next.js + TypeScript |
 | `infra/` | AWS infrastructure (PlatformStack, CustomerStack) | AWS CDK in Go |
 | `samples/` | Test apps that call AI through the proxy | Python, Java |
@@ -28,7 +28,7 @@ cd samples/python-app && uv run agent.py   # one AI request through the proxy
 make traffic                               # 2 minutes of agent-like traffic, capped at $0.02
 ```
 
-Open http://127.0.0.1:3000 to watch the cost appear. An app only changes its base URL to `http://127.0.0.1:8080/v1`; it keeps its own provider key. Optional headers `x-aq-app`, `x-aq-version`, `x-aq-user` label requests on the dashboard.
+Open http://127.0.0.1:3000/overview to watch the cost appear (http://127.0.0.1:3000 is the public website). An app only changes its base URL to `http://127.0.0.1:8080/v1`; it keeps its own provider key. Optional headers `x-aq-app`, `x-aq-version`, `x-aq-user` label requests on the dashboard.
 
 ## Budgets and control (Phase 2)
 
@@ -36,7 +36,7 @@ Open http://127.0.0.1:3000 to watch the cost appear. An app only changes its bas
 
 - At the warning level (default 80%) an alert names a cheaper model with dollars if a cost test found one, or offers to test one. Switching always asks first, and moves all of the app's calls on that model.
 - At 100% the proxy **holds** new calls (or refuses them, if the budget says stop) and asks the owner to **Continue** (raise the limit) or **Stop**. If nobody answers in time, the owner's preset default applies.
-- Budget rules are Cedar policies in `config/policies/limits.cedar`. The decision workflow's Step Functions version is in `infra/stepfunctions/`.
+- Budget rules are Cedar policies in `config/policies/limits.cedar`. A Step Functions version of the decision workflow is in `infra/stepfunctions/`; it is not deployed, because the Control service does this job.
 
 Apps get an OpenAI-style `429` with code `aq_budget_reached` when a call is refused. When a model switch applies, responses carry `x-aq-model-switched: from -> to`.
 
@@ -54,7 +54,7 @@ Apps get an OpenAI-style `429` with code `aq_budget_reached` when a call is refu
 
 `make deploy` (not run automatically; it costs money) builds the Lambda packages and container images (with Finch), deploys **PlatformStack** and **DemoAppsStack**, and publishes the customer template. `make destroy` removes everything.
 
-- **PlatformStack:** 10 services on ECS Fargate (ARM64, two copies of the key ones), 11 DynamoDB tables, API Gateway reaching the services through a VPC link and an internal load balancer, Cognito sign-in, Secrets Manager, CloudWatch alarms emailed to `ALERT_EMAIL`, and the root-cause agent on **Bedrock AgentCore Runtime**.
+- **PlatformStack:** 10 services on ECS Fargate (ARM64, two copies of the key ones), 17 DynamoDB tables, API Gateway reaching the services through a VPC link and an internal load balancer, Cognito sign-in, Secrets Manager, CloudWatch alarms emailed to `ALERT_EMAIL`, and the root-cause agent on **Bedrock AgentCore Runtime**.
 - **Customer stack** (the one-click link from **Connect AWS** on the dashboard): our proxy as a Lambda function with a streaming function URL, a role our platform can borrow only with the customer's external ID, and a sample bucket. Apps are connected by changing one setting: `OPENAI_BASE_URL` → `https://<proxy>/s/<secret>/a/<app>/<version>/v1`. **Disconnect** puts their own value back.
 - **DemoAppsStack:** sample customer apps: `gift-shop-python` (Python), `gift-shop-java` (Java 21, Amazon Corretto) and `image-resizer` (no AI; should stay unticked).
 

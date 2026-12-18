@@ -1,17 +1,18 @@
 flowchart LR
-  GW["API Gateway<br/>/v1/events"] --> VAL
+  GW["API Gateway<br/>/v1/events"] --> KEY
 
-  subgraph ING["INGESTION SERVICE - Rust container on ECS Fargate<br/>always on, no cold starts, image built with Finch"]
+  subgraph ING["INGESTION SERVICE - Rust container on ECS Fargate"]
     direction TB
-    VAL["Validate each event<br/>right format, right customer"]
-    DEDUPE["Drop duplicates<br/>by event id"]
-    VAL --> DEDUPE
+    KEY["Check the API key<br/>a customer may only report its own calls"]
+    VAL["Validate each event<br/>labels, token counts, dates"]
+    KEY --> VAL
   end
 
-  DEDUPE --> KIN["Usage stream<br/>Kinesis, split by customer<br/>kept 7 days for replay"]
-  VAL -->|"bad events"| DLQ["Dead-letter queue<br/>SQS"]
+  VAL -->|"stored once per event id,<br/>so duplicates are ignored"| DB[("usage_events<br/>DynamoDB, kept 90 days")]
+  VAL -->|"bad events"| NO["Refused and counted in the answer"]
+  DB -->|"DynamoDB stream"| C["Cost Service"]
 
-  KIN --> C["Cost Service"]
-  KIN --> D["Detection Service"]
-  KIN --> ARCH["Firehose to S3<br/>long-term history"]
-  KIN --> OS["Firehose to OpenSearch<br/>search any event"]
+  KIN["Kinesis, S3 history, OpenSearch<br/>planned, for very large volumes"]:::planned
+  DB -.-> KIN
+
+  classDef planned stroke-dasharray: 5 5,opacity:0.6

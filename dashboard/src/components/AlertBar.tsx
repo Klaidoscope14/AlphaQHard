@@ -33,10 +33,8 @@ export default function AlertBar() {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const isPublic = path === "/welcome";
 
   const load = useCallback(async () => {
-    if (isPublic) return;
     try {
       const [a, d] = await Promise.all([
         fetch("/api/alerts", { cache: "no-store" }).then((r) => r.json()),
@@ -73,7 +71,7 @@ export default function AlertBar() {
     } catch {
       /* alerts are best-effort */
     }
-  }, [isPublic]);
+  }, []);
 
   useEffect(() => {
     const first = setTimeout(load, 0);
@@ -104,7 +102,7 @@ export default function AlertBar() {
   }
 
   // Connect is a setup page; a decision about running apps doesn't belong on it.
-  if (isPublic || path.startsWith("/connect")) return null;
+  if (path.startsWith("/connect")) return null;
   if (holds.length === 0 && loops.length === 0 && drifts.length === 0 && outcomes.length === 0 && !error) return null;
 
   const dismissButton = (a: Alert) =>

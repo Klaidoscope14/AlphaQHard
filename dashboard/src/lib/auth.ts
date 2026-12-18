@@ -70,5 +70,5 @@ export async function verify(token: string | undefined): Promise<Session | null>
 
 // Only our own pages may be returned to after sign-in.
 export function safePath(next: string | null | undefined): string {
-  return next && /^\/(?![/\\])/.test(next) ? next : "/";
+  return next && /^\/(?![/\\])/.test(next) ? next : "/overview";
 }

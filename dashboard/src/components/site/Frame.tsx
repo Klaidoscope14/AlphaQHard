@@ -1,0 +1,73 @@
+import { Archivo, IBM_Plex_Mono } from "next/font/google";
+import Nav from "./Nav";
+import Link from "next/link";
+import "./site.css";
+
+const archivo = Archivo({ variable: "--font-archivo", subsets: ["latin"], axes: ["wdth"] });
+const plex = IBM_Plex_Mono({ variable: "--font-plex", subsets: ["latin"], weight: ["400", "500"] });
+
+/** Fonts, navigation and footer around every public page. */
+export default function Frame({ children }: { children: React.ReactNode }) {
+  return (
+    <div className={`site ${archivo.variable} ${plex.variable}`}>
+      <a className="skip" href="#content">
+        Skip to content
+      </a>
+      <Nav />
+      <main id="content">{children}</main>
+      <footer className="foot">
+        <div className="foot-links">
+          <p>Cost control for AI agents, running in your own AWS account.</p>
+          <nav aria-label="Footer">
+            <Link href="/product">Product</Link>
+            <Link href="/how-it-works">How it works</Link>
+            <Link href="/security">Security</Link>
+          </nav>
+          <nav aria-label="Start">
+            <a href="/demo">Try the demo</a>
+            <a href="/auth/login">Sign in</a>
+            <a href="https://github.com/Klaidoscope14/AlphaQHard">Source on GitHub</a>
+          </nav>
+        </div>
+        <p className="foot-name" aria-hidden>
+          AlphaQHard
+        </p>
+        <p className="label">Built for Winter Hacks, December 2026</p>
+      </footer>
+    </div>
+  );
+}
+
+/** A row in a ruled list: a name on the left, what it means on the right. */
+export function Rows({ items }: { items: (readonly [string, React.ReactNode])[] }) {
+  return (
+    <dl className="rows">
+      {items.map(([name, text]) => (
+        <div key={name}>
+          <dt>{name}</dt>
+          <dd>{text}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function Closing({ title }: { title: string }) {
+  return (
+    <section className="closing">
+      <h2>{title}</h2>
+      <div>
+        <p>Look around a made-up shop with a day of AI calls. No account needed, and nothing you click can break.</p>
+        {/* Plain links: both are answered by the server, which sets cookies and redirects. */}
+        <p className="actions">
+          <a className="pill pill-dark" href="/demo">
+            Try the live demo
+          </a>
+          <a className="pill" href="/auth/login">
+            Sign in
+          </a>
+        </p>
+      </div>
+    </section>
+  );
+}

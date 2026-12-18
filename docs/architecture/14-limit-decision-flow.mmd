@@ -1,7 +1,7 @@
 flowchart TB
   REQ["Customer app makes an AI request"] --> PXC{"Proxy checks its copy of the rules"}
 
-  PXC -->|"under 80%"| SEND["Forward to model<br/>Bedrock or outside API"]
+  PXC -->|"under 80%"| SEND["Forward to model"]
   PXC -->|"80% to 99%"| WARN["Forward to model<br/>and notify user: limit is close"]
   PXC -->|"100%"| HOLD["Hold request in the proxy<br/>inside customer account"]
 

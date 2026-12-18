@@ -15,7 +15,7 @@ Who could attack the platform, what stops them, and what is still open. Written 
 | # | Threat | What stops it | Where |
 |---|---|---|---|
 | 1 | A customer (or someone with their key) reports or reads another customer's data | Each customer has their own key, stored only as a SHA-256 hash. It works only for usage and rules, and only for that customer. Tested end to end | `crates/aq-store/src/keys.rs`, `services/go/account/keys.go` |
-| 2 | Someone opens our public dashboard | Cognito sign-in, checked on every page and every API route. No self sign-up. If the sign-in settings are missing, the dashboard locks | `dashboard/src/proxy.ts`, `dashboard/src/lib/auth.ts` |
+| 2 | Someone opens our public dashboard | Cognito sign-in, checked on every page behind it and every API route. The public pages hold no customer data. No self sign-up. If the sign-in settings are missing, the dashboard locks | `dashboard/src/proxy.ts`, `dashboard/src/lib/auth.ts` |
 | 3 | A signed-in person acts for another customer, or beyond their role | Customer and roles come from Cognito's signed token, never from the browser; people cannot edit either. Viewers are refused by the dashboard and again by Cedar | `dashboard/src/lib/backend.ts`, `config/policies/limits.cedar` |
 | 4 | Forged or stolen sign-in | Signature, issuer, audience and expiry are checked; PKCE and state on sign-in; the cookie is HttpOnly, Secure, SameSite=Lax and lasts 8 hours | `dashboard/src/app/auth/` |
 | 5 | A stranger uses a customer's proxy address | 128-bit secret in the address; a wrong one gets "not found". The caller still needs their own provider key | `proxy/src/lib.rs` |

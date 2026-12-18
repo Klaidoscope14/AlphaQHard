@@ -1,24 +1,24 @@
 flowchart LR
-  BUSIN["Event bus<br/>spend updated"] --> EVAL
+  COST["Cost Service<br/>spend per app"] -->|"asked every 2 seconds"| EVAL
 
   subgraph LIM["LIMIT SERVICE - Rust container on ECS Fargate"]
     direction TB
-    EVAL{"Cedar policy check<br/>spend vs budget rules"}
-    POL["Budget rules written in Cedar<br/>e.g. team X may spend 5,000 a day,<br/>only admins may raise a limit"]
-    RULEAPI["Rules API<br/>proxy asks every few seconds"]
-    BAPI["Budget API<br/>user sets limits"]
+    EVAL{"Cedar policy check<br/>spend vs budget"}
+    POL["Rules written in Cedar<br/>who may call, who may change what"]
+    RULEAPI["Rules API<br/>proxies ask every 2 seconds"]
+    BAPI["Budgets, loops, cost tests,<br/>prices, change history with undo"]
     POL -.-> EVAL
+    POL -.-> BAPI
   end
 
-  EVAL -->|"under 80%"| OK["Nothing to do"]
-  EVAL -->|"80% or more"| CLOSE["limit close event"]
-  EVAL -->|"100%"| HIT["limit hit event<br/>proxy starts holding requests"]
-  COST["Cost service<br/>/v1/savings"] -.->|"cheaper model, with the measured saving, if any"| CLOSE
-  CLOSE --> BUSOUT["Event bus"]
-  HIT --> BUSOUT
-  EVAL --> DB[("Limit state + rules<br/>DynamoDB")]
+  EVAL -->|"under the warning level"| OK["Nothing to do"]
+  EVAL -->|"warning level, e.g. 80%"| WARN["Notification Service<br/>suggest a cheaper model"]
+  COST -.->|"cheaper model, with the measured saving, if any"| WARN
+  EVAL -->|"100%"| HOLD["Proxy holds new calls"]
+  HOLD --> DEC["Control Service<br/>opens a decision: continue or stop"]
+  EVAL --> DB[("DynamoDB")]
 
-  GW1["API Gateway<br/>/v1/rules"] --> RULEAPI
-  GW1 --> BAPI
+  PX["Customer's proxy"] --> RULEAPI
+  WEB["Dashboard"] --> BAPI
   RULEAPI --> DB
   BAPI --> DB

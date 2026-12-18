@@ -1,14 +1,22 @@
 // Starts sign-in with Cognito (authorization code with PKCE, no client secret).
 import { createHash, randomBytes } from "node:crypto";
-import { type NextRequest, NextResponse } from "next/server";
-import { LOGIN_COOKIE, cognito, safePath } from "@/lib/auth";
+import { type NextRequest, NextResponse, connection } from "next/server";
+import { DEMO_COOKIE, LOGIN_COOKIE, SESSION_COOKIE, cognito, safePath, verify } from "@/lib/auth";
 
 export async function GET(request: NextRequest) {
+  await connection(); // decided per visit, not once when the app is built
   const c = cognito();
-  if (!c) return NextResponse.redirect(new URL("/", request.url));
+  // A path, not a full address: the request may name another host than the browser used.
+  if (!c) return new NextResponse(null, { status: 307, headers: { location: "/overview" } });
+  const next = safePath(request.nextUrl.searchParams.get("next"));
+  // Already signed in: "Sign in" on the public pages opens the dashboard.
+  if (await verify(request.cookies.get(SESSION_COOKIE)?.value)) {
+    const res = NextResponse.redirect(new URL(next, c.appUrl));
+    res.cookies.delete(DEMO_COOKIE);
+    return res;
+  }
   const state = randomBytes(16).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
-  const next = safePath(request.nextUrl.searchParams.get("next"));
   const url = new URL("/oauth2/authorize", c.domain);
   url.search = new URLSearchParams({
     response_type: "code",

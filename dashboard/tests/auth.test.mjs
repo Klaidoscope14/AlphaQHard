@@ -136,15 +136,15 @@ test("viewers can look but not change anything", async () => {
   assert.equal(seen.length, 0);
 });
 
-test("visitors start at the welcome page and can enter the demo", async () => {
-  const home = await call("/");
-  assert.equal(new URL(home.headers.get("location"), app).pathname, "/welcome");
-  assert.equal((await call("/welcome")).status, 200);
+test("public pages need no sign-in, and visitors can enter the demo", async () => {
+  for (const path of ["/", "/product", "/how-it-works", "/security"]) assert.equal((await call(path)).status, 200, path);
+  assert.equal((await call("/overview")).status, 307);
+  assert.equal(new URL((await call("/welcome")).headers.get("location"), app).pathname, "/");
   const enter = await call("/demo");
-  assert.equal(enter.headers.get("location"), "/");
+  assert.equal(enter.headers.get("location"), "/overview");
   assert.match(enter.headers.get("set-cookie"), /aq_demo=1;.*HttpOnly/i);
   const leave = await call("/demo/exit", { cookie: "aq_demo=1" });
-  assert.equal(leave.headers.get("location"), "/welcome");
+  assert.equal(leave.headers.get("location"), "/");
   assert.match(leave.headers.get("set-cookie"), /aq_demo=;/);
 });
 
@@ -190,6 +190,10 @@ test("full sign-in with Cognito", async () => {
   assert.match(session, /HttpOnly/i);
   assert.match(session, /SameSite=lax/i);
   const me = await (await call("/api/me", { cookie: session.split(";")[0] })).json();
+  // Someone who tried the demo first must not stay in it after signing in.
+  assert.ok(done.headers.getSetCookie().some((c) => c.startsWith("aq_demo=;")));
+  const again = await call("/auth/login", { cookie: session.split(";")[0] });
+  assert.equal(new URL(again.headers.get("location")).pathname, "/overview");
   assert.deepEqual(me, { user: "asha@acme.test", admin: true, canSignOut: true, demo: false });
 });
 
@@ -199,14 +203,15 @@ test("sign-in never returns to another site", async () => {
     const cookie = start.headers.get("set-cookie").split(";")[0];
     const state = new URL(start.headers.get("location")).searchParams.get("state");
     const done = await call(`/auth/callback?code=c&state=${state}`, { cookie });
-    assert.equal(done.headers.get("location").replace(app, ""), "/", next);
+    assert.equal(done.headers.get("location").replace(app, ""), "/overview", next);
   }
 });
 
 test("without sign-in settings the production dashboard is locked", async () => {
   const bare = await startApp(() => ({}));
   try {
-    assert.equal((await fetch(bare.url + "/")).status, 503);
+    assert.equal((await fetch(bare.url + "/")).status, 200);
+    assert.equal((await fetch(bare.url + "/overview")).status, 503);
     assert.equal((await fetch(bare.url + "/api/costs")).status, 401);
   } finally {
     bare.proc.kill();

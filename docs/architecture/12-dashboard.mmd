@@ -1,15 +1,22 @@
 flowchart LR
   USER["User"] --> SIGN["Sign in<br/>Cognito"]
   SIGN --> APPUI
+  VISIT["Visitor"] -->|"Try the demo, no account"| DEMO["Made-up shop<br/>look only"]
+  DEMO --> APPUI
 
-  subgraph APPUI["DASHBOARD - Next.js + TypeScript, on Amplify Hosting"]
+  subgraph APPUI["DASHBOARD - Next.js + TypeScript container on ECS Fargate"]
     direction TB
-    OBS["Observe page<br/>cost now, forecast, per version, per user, root cause"]
-    CTL["Control page<br/>budgets, alerts, stop / continue, roll back, pre-launch check"]
-    OPT["Optimise page<br/>savings ideas, self-host vs API"]
-    LIVE["Live alerts bar"]
+    P1["Overview + one page per app<br/>cost, forecast, spikes, why, conversations"]
+    P2["Control<br/>budgets, loops, releases, history"]
+    P3["Requests + Alerts"]
+    P4["Optimise<br/>savings, cost tests, GPU prices"]
+    P5["Connect + Settings"]
+    SRV["Server side<br/>checks sign-in and role, adds our internal key"]
+    P1 & P2 & P3 & P4 & P5 --> SRV
   end
 
-  APPUI -->|"every request"| GW["API Gateway"]
-  NOTIF["Notification Service"] -.->|"push via AppSync Events"| LIVE
-  PUBLIC["Anyone"] --> STAT["Status page + docs<br/>Lightsail"]
+  SRV -->|"private network"| SVC["Our services"]
+  STAT["Status page<br/>planned"]:::planned
+  VISIT -.-> STAT
+
+  classDef planned stroke-dasharray: 5 5,opacity:0.6

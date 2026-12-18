@@ -1,43 +1,42 @@
 flowchart LR
-  subgraph OSS["OPEN SOURCE TOOLS FROM THE WINTER HACKS LIST"]
+  subgraph USED["USED - OPEN SOURCE, FROM THE WINTER HACKS LIST"]
     direction TB
-    O1["Strands Agents - root cause agent"]
-    O2["Cedar - budget and approval rules"]
-    O3["SAM CLI - local Lambda testing"]
-    O4["LocalStack - local AWS for development"]
-    O5["Finch - building container images"]
-    O6["Corretto - sample Java app proving any-language support"]
-    O7["OpenSearch - searching usage events"]
-    O8["PartyRock - public AI bill estimator"]
-    O9["Firecracker - underneath Lambda and Fargate"]
-    O10["EKS Anywhere - on-premise edition, later"]
+    O1["Strands Agents - root-cause agent"]
+    O2["Cedar - budget and permission rules"]
+    O3["Finch - building container images, Docker also works"]
+    O4["Corretto - sample Java apps"]
+    O5["Firecracker - underneath Lambda and Fargate"]
   end
 
-  subgraph CLOUD["AWS SERVICES FROM THE WINTER HACKS LIST"]
+  subgraph CLOUD["USED - AWS, FROM THE WINTER HACKS LIST"]
     direction TB
-    C1["Lambda - most services"]
+    C1["Lambda - the proxy, sample apps"]
     C2["API Gateway - the front door"]
-    C3["ECS Fargate - always-on Rust services"]
-    C4["EC2 - benchmark runner"]
-    C5["Lightsail - status page"]
-    C6["Amplify - dashboard hosting"]
-    C7["S3 - history"]
-    C8["DynamoDB - live data"]
-    C9["RDS - accounts"]
-    C10["Cognito - sign-in"]
-    C11["SageMaker AI - forecast model"]
+    C3["ECS Fargate - all ten services"]
+    C4["S3 - files customers connect with"]
+    C5["DynamoDB - all data"]
+    C6["Cognito - sign-in"]
   end
 
-  subgraph EXTRA["EXTRA AWS SERVICES"]
+  subgraph EXTRA["USED - OTHER AWS SERVICES"]
     direction TB
-    X1["Bedrock + AgentCore"]
-    X2["Kinesis + Firehose"]
-    X3["EventBridge + Step Functions"]
-    X4["SQS + SNS + AppSync"]
-    X5["Athena + Glue"]
-    X6["CloudFront + WAF"]
-    X7["ECR + CDK + CloudFormation"]
-    X8["IAM + KMS + Secrets Manager"]
-    X9["CloudWatch + X-Ray + CloudTrail + GuardDuty"]
-    X10["Price List API"]
+    X1["Bedrock AgentCore - runs the agent"]
+    X2["CloudFormation + CDK + ECR"]
+    X3["SNS - email alerts"]
+    X4["IAM + Secrets Manager"]
+    X5["CloudWatch"]
+    X6["Elastic Load Balancing"]
+    X7["Price List + Service Quotas"]
   end
+
+  subgraph LATER["PLANNED - not used today"]
+    direction TB
+    L1["EC2 - GPU server launch"]:::planned
+    L2["Amplify - public website"]:::planned
+    L3["SageMaker AI - forecast"]:::planned
+    L4["OpenSearch, Kinesis, Athena - large volumes"]:::planned
+    L5["Lightsail - status page"]:::planned
+    L6["EKS Anywhere - on-premise edition"]:::planned
+  end
+
+  classDef planned stroke-dasharray: 5 5,opacity:0.6

@@ -1,15 +1,15 @@
 flowchart LR
-  PX["Proxy in customer's AWS<br/>signs in with an API key"] --> GW
-  WEB["Dashboard<br/>signs in with Cognito"] --> GW
+  PX["Proxy in customer's AWS<br/>its own API key"] --> GW
+  WEB["Browser<br/>Cognito sign-in, checked by the dashboard"] --> GW
+  AG["Root-cause agent<br/>internal key"] --> GW
 
-  GW["API GATEWAY<br/>check key or sign-in token<br/>rate limit per customer<br/>WAF blocks bad traffic"]
+  GW["API GATEWAY - HTTP API<br/>limits requests per second"] --> LB["Private link to an<br/>internal load balancer"]
 
-  GW -->|"/v1/events"| R1["Ingestion Service"]
-  GW -->|"/v1/rules"| R2["Limit Service"]
-  GW -->|"/v1/costs"| R3["Cost Service"]
-  GW -->|"/v1/decisions + /v1/versions"| R4["Control Service"]
-  GW -->|"/v1/optimise"| R5["Optimisation Service"]
-  GW -->|"/v1/ai"| R6["AI Service"]
-  GW -->|"/v1/account"| R7["Account Service"]
+  LB -->|"/v1/events"| R1["Ingestion"]
+  LB -->|"/v1/rules, /v1/tests/claim,<br/>/v1/held, /v1/state"| R2["Limit"]
+  LB -->|"/v1/costs, /v1/series,<br/>/v1/requests, /v1/forecast"| R3["Cost"]
+  LB -->|"everything else"| R4["Dashboard<br/>calls the other services privately"]
 
-  NOTE["Detection and Notification services have no public route<br/>they only listen to the event bus"]
+  WAF["WAF<br/>planned"]:::planned -.-> GW
+
+  classDef planned stroke-dasharray: 5 5,opacity:0.6

@@ -1,34 +1,31 @@
 flowchart LR
-  subgraph IN["HOW WORK REACHES THE AI LAYER"]
+  subgraph IN["HOW WORK REACHES THE AGENT"]
     direction TB
-    A1["User asks why cost changed<br/>Dashboard to API Gateway"]
-    A2["spike.detected event<br/>automatic root cause for the alert"]
-    A3["Daily schedule<br/>EventBridge Scheduler"]
+    A1["User asks why cost changed<br/>from the dashboard"]
+    A2["Detection finds a spike<br/>explanation added to the alert"]
   end
 
-  subgraph AI["AGENTIC AI / ML LAYER"]
+  AG["Root-cause agent<br/>Strands on Bedrock AgentCore Runtime"]
+
+  subgraph TOOLS["WHAT THE AGENT MAY READ - read-only, one customer"]
     direction TB
-    AG["Strands agents<br/>on Bedrock AgentCore Runtime"]
-    FC["Forecast model<br/>SageMaker AI endpoint"]
+    T1["Costs and requests<br/>Cost Service"]
+    T2["Budgets and switches<br/>Limit Service"]
+    T3["Comparisons by version,<br/>model, user or app"]
   end
 
-  subgraph TOOLS["WHAT AGENTS MAY READ - via AgentCore Gateway as MCP tools<br/>read-only, enforced by Cedar policy"]
+  subgraph OUT["WHERE THE ANSWER GOES"]
     direction TB
-    T1["get_costs - Cost service"]
-    T2["get_versions - Control service"]
-    T3["get_prices - Optimisation service"]
-    T4["query_history - Athena"]
-    T5["search_events - OpenSearch"]
+    O1["Dashboard"]
+    O2["Alert, Slack, email"]
   end
 
-  subgraph OUT["WHERE RESULTS GO - as events on the bus"]
-    direction TB
-    O1["rca.completed<br/>to Notification + dashboard"]
-    O2["recommendations.ready - PLANNED<br/>to Optimisation"]
-    O3["forecast.updated<br/>to Limit + Control"]
-  end
-
-  IN --> AI
+  IN --> AG
   AG --> TOOLS
-  AG --> FC
-  AI --> OUT
+  AG --> GUARD{"Numbers checked<br/>against the data"}
+  GUARD --> OUT
+
+  LATER["Agent tools over MCP, history in Athena,<br/>search in OpenSearch, forecast in SageMaker<br/>planned"]:::planned
+  TOOLS -.-> LATER
+
+  classDef planned stroke-dasharray: 5 5,opacity:0.6

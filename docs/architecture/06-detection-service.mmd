@@ -1,18 +1,19 @@
 flowchart LR
-  subgraph DET["DETECTION SERVICE - Rust"]
+  COST["Cost Service<br/>spend per minute, recent calls"] -->|"every 30 seconds"| SPIKE
+
+  subgraph DET["DETECTION SERVICE - Python container on ECS Fargate"]
     direction TB
-    SPIKE{"Spending faster than normal?"}
-    WAIT{"Still high after X minutes?<br/>user sets X"}
-    LOOP{"Same tool called with same arguments<br/>again and again in one conversation?"}
-    SPIKE -->|"yes"| WAIT
+    SPIKE{"How likely is it that spending changed?<br/>Bayesian change-point detection"}
+    WAIT{"Still above the expected range<br/>after X minutes? owner sets X"}
+    REL{"Is the new version dearer,<br/>per request or per conversation?<br/>bootstrapped range"}
+    SPIKE -->|"very likely"| WAIT
   end
 
-  BUSIN["Event bus<br/>spend updated"] --> SPIKE
-  KIN["Usage stream"] --> LOOP
-
+  COST -->|"every 2 minutes"| REL
   SPIKE -->|"no"| IGN["Ignore"]
   WAIT -->|"no, short burst"| IGN
-  WAIT -->|"yes"| SPK["spike event"]
-  LOOP -->|"yes"| LP["runaway loop event<br/>user can stop that conversation"]
-  SPK --> BUSOUT["Event bus"]
-  LP --> BUSOUT
+  WAIT -->|"yes"| WHY["Root-cause agent<br/>explains it"]
+  WHY --> NOT["Notification Service"]
+  REL -->|"clearly dearer"| NOT
+
+  LOOP["Stuck agents are found by the proxy<br/>and announced by the Limit Service"]

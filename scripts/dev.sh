@@ -60,7 +60,7 @@ Running:
   cost API   http://127.0.0.1:8082/v1/costs
   limit      http://127.0.0.1:8083   control http://127.0.0.1:8084   notification http://127.0.0.1:8085
   AI         http://127.0.0.1:8086   optimisation http://127.0.0.1:8087   account http://127.0.0.1:8088
-  dashboard  http://127.0.0.1:3000
+  dashboard  http://127.0.0.1:3000/overview
 Logs: .dev/logs/   Ctrl+C to stop.
 MSG
 wait

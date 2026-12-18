@@ -1,7 +1,7 @@
 // Cognito sends people back here with a one-time code, which we swap for a
 // signed ID token and keep in a cookie scripts cannot read.
 import { type NextRequest, NextResponse } from "next/server";
-import { LOGIN_COOKIE, SESSION_COOKIE, cognito, safePath, verify } from "@/lib/auth";
+import { DEMO_COOKIE, LOGIN_COOKIE, SESSION_COOKIE, cognito, safePath, verify } from "@/lib/auth";
 
 const SESSION_SECONDS = 8 * 3600; // same as the ID token (infra/platform)
 
@@ -52,5 +52,7 @@ export async function GET(request: NextRequest) {
     maxAge: SESSION_SECONDS,
   });
   res.cookies.delete({ name: LOGIN_COOKIE, path: "/auth" });
+  // The demo cookie wins over a sign-in, so someone who tried the demo first would stay in it.
+  res.cookies.delete(DEMO_COOKIE);
   return res;
 }

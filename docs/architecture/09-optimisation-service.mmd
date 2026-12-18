@@ -1,24 +1,24 @@
 flowchart LR
-  subgraph OPT["OPTIMISATION SERVICE - Go"]
+  WEB["Dashboard"] --> RECS
+  WEB --> CARDS
+
+  subgraph OPT["OPTIMISATION SERVICE - Go container on ECS Fargate"]
     direction TB
-    RECS["Savings ideas<br/>words the Cost service's figures<br/>works out no prices itself"]
+    RECS["Savings ideas<br/>words the Cost Service's figures<br/>works out no prices itself"]
     CALC["Self-host vs API<br/>calls a month to break even"]
     CARDS["GPU cards<br/>price and account limit"]
   end
 
-  COST["Cost service<br/>/v1/savings"] --> RECS
+  COST["Cost Service<br/>/v1/savings"] --> RECS
   COST -->|"real cost per call"| CALC
   BENCH["Published speed tests<br/>config/gpu-benchmarks.json, with sources"] --> CALC
-  AWS["AWS Price List API<br/>Service Quotas"] --> CARDS
+  AWSP["AWS Price List + Service Quotas"] --> CARDS
   CARDS -->|"price of the tested server"| CALC
   CALC -->|"speed test and price"| VERDICT["Verdict and break-even"]
   CALC -->|"either is missing"| NONE["No verdict, and why"]
-  GW["API Gateway<br/>/v1/recommendations, /v1/gpus"] --> RECS
-  GW --> CARDS
+  RECS -->|"try it on a few calls"| TEST["Cost test<br/>Limit Service + proxy"]
 
-  subgraph LATER["PLANNED"]
-    direction TB
-    P1["Flex and Batch prices"]
-    P2["GPU Spot prices"]
-    P3["Our own speed tests"]
-  end
+  LATER["Flex, Batch and Spot prices,<br/>our own speed tests<br/>planned"]:::planned
+  LATER -.-> CARDS
+
+  classDef planned stroke-dasharray: 5 5,opacity:0.6

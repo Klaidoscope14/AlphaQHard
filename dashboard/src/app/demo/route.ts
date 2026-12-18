@@ -6,7 +6,7 @@ export async function GET(request: NextRequest) {
   await connection(); // decided per visit, not once when the app is built
   const on = demoTenant() !== null;
   // A path, not a full address: behind a proxy the request does not say where we are.
-  const res = new NextResponse(null, { status: 307, headers: { location: on ? "/" : "/welcome" } });
+  const res = new NextResponse(null, { status: 307, headers: { location: on ? "/overview" : "/" } });
   if (on) {
     res.cookies.set(DEMO_COOKIE, "1", {
       httpOnly: true,

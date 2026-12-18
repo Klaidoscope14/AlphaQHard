@@ -1,23 +1,26 @@
 flowchart LR
-  KIN["Usage stream"] --> CALC
+  ST["usage_events stream<br/>DynamoDB Streams"] --> CALC
 
-  subgraph COST["COST SERVICE - Rust"]
+  subgraph COST["COST SERVICE - Rust container on ECS Fargate"]
     direction TB
     CALC["Work out cost<br/>tokens x price<br/>no token counts: not measured"]
-    AGG["Add up every minute<br/>per customer, version, end user, model"]
-    API["Cost API<br/>cost now, per version, per user"]
-    SAVE["Savings API<br/>models worth testing, and what tests measured<br/>what a switch really saved<br/>suggested budgets"]
-    RECON["Bill check - script<br/>our numbers vs the provider's bill"]
+    AGG["Add up per minute<br/>customer, app, version, model<br/>up to about 96 calls in one transaction,<br/>each counted exactly once"]
+    API["Cost API<br/>totals, forecast, cost test results"]
+    SAVE["Savings API<br/>models worth testing, what tests measured,<br/>what a switch really saved, suggested budgets"]
     CALC --> AGG
   end
 
-  PRICES["Price list<br/>config/prices.json, checked daily<br/>against the provider's price page"] -.-> CALC
+  PRICES["Price list, checked daily against<br/>the provider's price page<br/>+ each customer's own prices"] -.-> CALC
   PRICES -.-> SAVE
-  AGG --> DB[("Cost tables<br/>DynamoDB")]
-  AGG -->|"spend updated"| BUS["Event bus"]
-  GW["API Gateway<br/>/v1/costs"] --> API
+  AGG --> DB[("cost_by_minute, loops, cost_tests<br/>DynamoDB")]
   API --> DB
   DB --> SAVE
-  SAVE -->|"same figures"| USERS["Limit service: 80% warning<br/>Optimisation service: ideas"]
-  BILL["Provider's bill<br/>figures copied by a person"] --> RECON
+  SAVE -->|"same figures"| USERS["Limit: warning at 80%<br/>Optimisation: ideas"]
+  LIM["Limit Service"] -->|"asks for spend every 2 seconds"| API
+  WEB["Dashboard, AI"] --> API
+  BILL["Provider's bill<br/>figures copied by a person"] --> RECON["Bill check - script"]
   DB --> RECON
+
+  AUTO["Automatic daily bill check<br/>planned"]:::planned -.-> RECON
+
+  classDef planned stroke-dasharray: 5 5,opacity:0.6

@@ -484,7 +484,7 @@ export default function ConnectPage() {
         {firstCall ? (
           <p className="text-sm">
             Saw the first AI call from <b>{firstCall}</b>.{" "}
-            <Link href="/" className="font-medium text-primary underline">
+            <Link href="/overview" className="font-medium text-primary underline">
               See your costs
             </Link>
           </p>
@@ -492,7 +492,7 @@ export default function ConnectPage() {
           <div className="space-y-2 text-sm">
             <p className="text-muted">Waiting for the first AI call. Use a connected app as usual; costs show up within seconds.</p>
             {waitedLong && <p className="text-muted">Nothing yet. An app that isn&apos;t used right now won&apos;t send a call until someone uses it.</p>}
-            <Link href="/" className="inline-block font-medium text-primary underline">
+            <Link href="/overview" className="inline-block font-medium text-primary underline">
               Go to Overview now
             </Link>
           </div>

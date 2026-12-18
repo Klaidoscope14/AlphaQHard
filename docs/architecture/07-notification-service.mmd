@@ -1,13 +1,18 @@
 flowchart LR
-  BUS["Event bus<br/>limit close, limit hit, spike,<br/>runaway loop, decision needed"] --> RULES
+  SRC["Limit, Control, Detection, Account<br/>call it directly"] --> SAVE
 
-  subgraph NOT["NOTIFICATION SERVICE - Go"]
+  subgraph NOT["NOTIFICATION SERVICE - Go container on ECS Fargate"]
     direction TB
-    RULES["Read user's alert settings<br/>which channels, which level"]
-    SEND["Send"]
-    RULES --> SEND
+    SAVE["Store the alert<br/>kept 30 days"]
+    RULES["Read the customer's channels<br/>and which level they want"]
+    SEND["Send, with retries"]
+    SAVE --> RULES --> SEND
   end
 
+  SAVE --> DB[("DynamoDB")]
+  DASH["Dashboard<br/>asks every few seconds"] --> DB
   SEND --> MAIL["Email<br/>Amazon SNS"]
   SEND --> CHAT["Slack<br/>webhook"]
-  SEND --> LIVE["Live alert on dashboard<br/>AppSync Events"]
+  SEND -.-> TEAMS["Microsoft Teams<br/>planned"]:::planned
+
+  classDef planned stroke-dasharray: 5 5,opacity:0.6

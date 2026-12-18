@@ -1,61 +1,44 @@
 flowchart TB
   subgraph IAC["ALL INFRASTRUCTURE WRITTEN AS CODE - AWS CDK in Go - region Mumbai"]
     direction TB
-
     subgraph EDGE["Front door"]
       direction LR
-      A1["CloudFront + WAF"]
-      A2["API Gateway<br/>+ internal load balancer"]
+      A1["API Gateway<br/>HTTP API"]
+      A2["VPC link +<br/>internal load balancer"]
       A3["Cognito"]
-      A4["Amplify Hosting"]
-      A5["Lightsail<br/>status page"]
     end
-
     subgraph RUN["Where services run"]
       direction LR
-      B1["ECS Fargate<br/>always-on Rust services"]
-      B2["Lambda arm64<br/>Rust and Go services"]
-      B3["Bedrock AgentCore<br/>Strands agents"]
-      B4["SageMaker AI<br/>forecast model"]
-      B5["EC2 Graviton<br/>benchmark runner"]
-      B6["Step Functions<br/>decision workflows"]
+      B1["ECS Fargate arm64<br/>ten services"]
+      B2["Bedrock AgentCore<br/>root-cause agent"]
     end
-
-    subgraph MOVE["How data moves"]
-      direction LR
-      C1["Kinesis"]
-      C2["EventBridge"]
-      C3["SQS"]
-      C4["Firehose"]
-      C5["SNS"]
-      C6["AppSync Events"]
-    end
-
     subgraph KEEP["Where data lives"]
       direction LR
-      D1["DynamoDB<br/>live data"]
-      D2["RDS PostgreSQL<br/>accounts"]
-      D3["S3 + Athena + Glue<br/>history"]
-      D4["OpenSearch<br/>event search"]
-      D5["ECR<br/>container images"]
+      D1["DynamoDB<br/>17 tables, one with a stream"]
+      D2["S3<br/>template + proxy code for customers"]
+      D3["ECR<br/>container images"]
     end
-
     subgraph SAFE["Security and monitoring"]
       direction LR
-      E1["IAM + KMS + Secrets Manager"]
-      E2["CloudTrail + GuardDuty"]
-      E3["CloudWatch + X-Ray"]
+      E1["IAM + Secrets Manager"]
+      E2["CloudWatch<br/>logs, alarms, dashboard"]
+      E3["SNS<br/>emails"]
     end
-
     subgraph CUSTSIDE["Inside each customer's AWS - one CloudFormation stack"]
       direction LR
-      F1["ECS Fargate<br/>our proxy, 2 copies"]
+      F1["Lambda + function URL<br/>our proxy"]
       F2["IAM role<br/>we borrow it"]
-      F3["Lambda aliases + ECS services<br/>connect and roll back"]
     end
-
-    EDGE --> RUN
-    RUN --> MOVE
-    MOVE --> KEEP
-    KEEP --> SAFE
+    EDGE --> RUN --> KEEP --> SAFE
   end
+
+  subgraph LATER["PLANNED - not built"]
+    direction LR
+    L1["WAF + status page"]:::planned
+    L2["Kinesis, Athena, OpenSearch"]:::planned
+    L3["SageMaker AI forecast"]:::planned
+    L4["GPU server launch on EC2"]:::planned
+  end
+  IAC ~~~ LATER
+
+  classDef planned stroke-dasharray: 5 5,opacity:0.6

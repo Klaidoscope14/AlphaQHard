@@ -1,18 +1,17 @@
 flowchart LR
-  GW["API Gateway<br/>/v1/decisions, /v1/versions"] --> DEC
+  LIM["Limit Service<br/>an app reached its budget"] --> DEC
+  WEB["Dashboard<br/>owner's choice"] --> DEC
 
-  subgraph CTL["CONTROL SERVICE - Go"]
+  subgraph CTL["CONTROL SERVICE - Go container on ECS Fargate"]
     direction TB
-    DEC["Decision API<br/>user's choice"]
-    WF{"Decision workflow<br/>Step Functions<br/>waits for user, default on timeout"}
-    PRE["Pre-launch cost check<br/>proxy copies about 30 live calls to the new settings<br/>a sample over an hour; copies are thrown away"]
-    DEC --> WF
+    DEC["Open decision<br/>answered once, safe if a copy crashes"]
+    TIME["No answer before the deadline:<br/>the owner's preset choice"]
+    DEC --> TIME
   end
 
-  WF -->|"switch to cheaper model"| R1["New rule for the proxy<br/>applied within seconds<br/>our prediction is kept with it"]
-  WF -->|"continue or stop"| R2["Proxy releases or drops<br/>held requests"]
-  WF -->|"roll back AI settings"| R3["Proxy goes back to old<br/>model, prompt, limits"]
-  WF -->|"roll back product code"| R4["Previous release<br/>via our role in customer AWS"]
-  DEC --> VDB[("Versions + decisions<br/>DynamoDB")]
-  GW -->|"test new settings"| PRE
-  PRE --> REP["Report: new vs current cost<br/>with a likely range"]
+  DEC -->|"continue"| R1["Limit raised<br/>held calls go through"]
+  DEC -->|"stop"| R2["Held and new calls<br/>get a clear error"]
+  DEC -->|"switch to cheaper model"| R3["New rule for the proxy<br/>applied within seconds<br/>our prediction is kept with it"]
+  DEC --> DB[("Decisions<br/>DynamoDB")]
+
+  NOTE["Cost tests, prices and undo: Limit Service<br/>Rolling back code: Account Service"]

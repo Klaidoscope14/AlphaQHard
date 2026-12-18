@@ -1,31 +1,34 @@
 flowchart LR
   subgraph LOCAL["ON A LAPTOP - no AWS bill"]
     direction TB
-    LS["LocalStack<br/>fake Kinesis, DynamoDB, SQS, EventBridge, S3"]
-    SAM["SAM CLI<br/>run and test Lambda functions locally"]
-    FIN["Finch<br/>build and run containers"]
-    COR["Corretto<br/>run a sample Java app through the proxy"]
+    LS["DynamoDB Local<br/>in Docker"]
+    DEV["make dev<br/>every service + dashboard"]
+    COR["Corretto<br/>sample Java app through the proxy"]
+    E2E["make e2e<br/>whole platform, fake AI provider,<br/>kills the active copies"]
+    LOAD["Load tests<br/>made-up customers and spikes"]
   end
 
-  subgraph SHIP["DEPLOY"]
+  subgraph CI["GITHUB ACTIONS - every push"]
     direction TB
-    GH["GitHub Actions<br/>tests on every push"]
-    ECR["ECR<br/>container images"]
-    CDK["AWS CDK in Go<br/>creates everything in AWS"]
-    GH --> ECR
-    GH --> CDK
+    GH["All tests, end to end,<br/>AWS templates, dependency audits"]
+  end
+
+  subgraph SHIP["DEPLOY - make deploy, run by hand"]
+    direction TB
+    IMG["Container images<br/>Finch or Docker"]
+    CDK["AWS CDK in Go"]
+    IMG --> ECR["ECR"]
   end
 
   subgraph AWS["AWS - Mumbai"]
-    direction TB
-    FG["ECS Fargate + Lambda<br/>run on Firecracker microVMs underneath"]
+    FG["ECS Fargate + Lambda<br/>on Firecracker microVMs underneath"]
   end
 
-  subgraph ONPREM["ENTERPRISE ON-PREMISE EDITION - later"]
-    EKSA["EKS Anywhere<br/>same containers on the customer's own servers"]
-  end
+  ONPREM["On-premise edition on EKS Anywhere<br/>planned"]:::planned
 
   LOCAL -->|"git push"| GH
   ECR --> FG
   CDK --> FG
-  ECR -.-> EKSA
+  ECR -.-> ONPREM
+
+  classDef planned stroke-dasharray: 5 5,opacity:0.6

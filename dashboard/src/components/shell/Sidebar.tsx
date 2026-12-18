@@ -7,7 +7,7 @@ import { Bell, CircleCheck, LayoutDashboard, List, LogOut, Settings, ShieldCheck
 import { useMe } from "@/components/Me";
 
 const NAV: { href: string; label: string; icon: LucideIcon }[] = [
-  { href: "/", label: "Overview", icon: LayoutDashboard },
+  { href: "/overview", label: "Overview", icon: LayoutDashboard },
   { href: "/control", label: "Control", icon: ShieldCheck },
   { href: "/requests", label: "Requests", icon: List },
   { href: "/alerts", label: "Alerts", icon: Bell },
@@ -131,15 +131,7 @@ export default function Sidebar({ sample = false }: { sample?: boolean }) {
         <span className="sr-only"> new in the last 24 hours</span>
       </span>
     ) : null;
-  const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
-  // The public welcome page shows the name only.
-  if (path === "/welcome") {
-    return (
-      <header className="border-b border-border bg-surface px-4 py-3 lg:hidden">
-        <Logo />
-      </header>
-    );
-  }
+  const active = (href: string) => path.startsWith(href);
   const item = (on: boolean) =>
     `relative flex min-h-10 items-center gap-3 rounded-md px-3 text-sm transition-colors duration-150 ${
       on ? "bg-primary-subtle font-medium text-primary" : "text-muted hover:bg-surface-muted hover:text-foreground"

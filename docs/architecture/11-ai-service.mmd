@@ -1,22 +1,24 @@
 flowchart TB
-  GW["API Gateway<br/>/v1/ai: why did cost change?"] --> RCA
-  SCHED["Daily schedule"] --> RECA
-  SCHED --> FC
+  ASK["Dashboard: why did cost change?"] --> RCA
+  SPK["Detection Service: a spike started"] --> RCA
 
   subgraph AI["AI SERVICE - Python"]
     direction LR
-    RCA["Root cause agent<br/>Strands Agents on Bedrock AgentCore"]
-    RECA["Recommendation agent - PLANNED<br/>wording only: rules produce every number"]
-    FC["Forecast + anomaly model<br/>trained and hosted on SageMaker AI"]
+    CALC["Calculated breakdown<br/>which version, model, user or app,<br/>with bootstrapped ranges"]
+    RCA["Root-cause agent - Strands Agents<br/>on Bedrock AgentCore Runtime"]
+    CHECK{"Every number in the answer<br/>found in the data?"}
+    RCA --> CHECK
   end
 
-  RCA --> TOOLS["Agent tools<br/>cost history in Athena<br/>event search in OpenSearch<br/>versions, prices"]
-  RECA --> TOOLS
-  RCA --> LLM["Bedrock model<br/>Nova 2 Lite or Claude Haiku"]
-  RECA --> LLM
+  RCA --> TOOLS["Read-only tools<br/>costs, requests, comparisons,<br/>budgets - one customer only"]
+  RCA --> LLM["AI model<br/>through an OpenAI-compatible provider"]
+  CHECK -->|"yes"| ANS["Plain-English answer"]
+  CHECK -->|"no"| CALC
+  CALC --> ANS
 
-  RCA -->|"plain-English answer"| ANS["Dashboard"]
-  RECA -->|"savings ideas"| BUS["Event bus"]
-  FC -->|"expected bill, unusual spend"| BUS
+  FC["Forecast model on SageMaker AI<br/>planned; today it is arithmetic"]:::planned
+  RECA["Recommendation agent<br/>planned, wording only: rules produce every number"]:::planned
+  CALC ~~~ FC
+  CALC ~~~ RECA
 
-  PR["PartyRock<br/>public mini-app: estimate your AI bill<br/>also used to try prompts first"] -.-> RCA
+  classDef planned stroke-dasharray: 5 5,opacity:0.6

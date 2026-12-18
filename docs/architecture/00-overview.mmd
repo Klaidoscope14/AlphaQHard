@@ -1,59 +1,63 @@
 flowchart TB
-
   subgraph CUST["1 - CUSTOMER'S AWS ACCOUNT - set up by one CloudFormation stack"]
     direction LR
-    CAPP["Customer's AI app<br/>any language, one setting changed"]
-    PROXY["Our proxy - AI gateway, Layer 7<br/>Rust, 2 copies on ECS Fargate, private network<br/>counts cost, applies rules:<br/>switch model, hold, stop, cut loops"]
-    ROLE["Our permission role<br/>find apps, GPU check, code rollback, bill check"]
+    CAPP["Customer's AI app<br/>Lambda or ECS, any language<br/>one setting changed"]
+    PROXY["Our proxy - AI gateway, Layer 7<br/>Rust on Lambda, answers stream back<br/>counts tokens, applies rules:<br/>switch model, hold, stop, stop loops"]
+    ROLE["Our permission role<br/>find apps, connect them, roll back, GPU limits"]
     CAPP -->|"AI request"| PROXY
   end
 
-  MODELS["AI models<br/>Amazon Bedrock, OpenAI, Anthropic, Google"]
+  MODELS["AI models<br/>Hive, OpenAI or any<br/>OpenAI-compatible provider"]
   PROXY -->|"forwarded request"| MODELS
 
   subgraph OURS["OUR PLATFORM - our AWS account, Mumbai"]
     direction TB
-
     subgraph FRONT["2 - FRONT DOOR"]
       direction LR
-      DASH["Dashboard<br/>Next.js on Amplify"]
-      GW["API Gateway<br/>Cognito sign-in, API keys, WAF"]
-      STATUS["Status page + docs<br/>Lightsail"]
+      GW["API Gateway<br/>request limits"]
+      COG["Cognito<br/>sign-in, admin and viewer"]
+      ALB["Internal load balancer"]
+      GW --> ALB
     end
-
-    subgraph SVC["3 - MICROSERVICES"]
+    subgraph SVC["3 - SERVICES - ten containers on ECS Fargate, arm64"]
       direction LR
-      S1["Ingestion<br/>Rust, Fargate"]
-      S3["Limit<br/>Rust, Fargate, Cedar rules"]
-      S2["Cost<br/>Rust, Lambda"]
-      S4["Detection<br/>Rust, Lambda"]
-      S5["Notification<br/>Go, Lambda"]
-      S6["Control<br/>Go, Lambda + Step Functions"]
-      S7["Optimisation<br/>Go, Lambda + EC2 benchmark"]
-      S8["Account<br/>Go, Lambda + RDS"]
+      S0["Dashboard<br/>Next.js"]
+      S1["Ingestion<br/>Rust"]
+      S2["Cost<br/>Rust"]
+      S3["Limit<br/>Rust, Cedar rules"]
+      S4["Control<br/>Go"]
+      S5["Notification<br/>Go"]
+      S6["Optimisation<br/>Go"]
+      S7["Account<br/>Go"]
+      S8["AI<br/>Python"]
+      S9["Detection<br/>Python"]
     end
-
-    subgraph AIL["4 - AGENTIC AI / ML"]
-      S9["AI Service - Python<br/>Strands Agents on Bedrock AgentCore<br/>SageMaker AI forecast"]
-    end
-
-    BUS["5 - EVENT BUS + USAGE STREAM<br/>EventBridge + Kinesis<br/>services never call each other directly"]
-
-    subgraph INFRA["6 - DATA + OPERATIONS"]
+    AGENT["4 - ROOT-CAUSE AGENT<br/>Strands Agents on Bedrock AgentCore"]
+    subgraph DATA["5 - DATA + OPERATIONS"]
       direction LR
-      I1["DynamoDB"]
-      I2["RDS PostgreSQL"]
-      I3["S3 + Athena"]
-      I4["OpenSearch"]
-      I5["CloudWatch + X-Ray"]
+      I1["DynamoDB<br/>all data + usage stream"]
+      I2["SNS<br/>email alerts"]
+      I3["Secrets Manager"]
+      I4["CloudWatch<br/>logs, alarms, dashboard"]
+      I5["S3<br/>files for connecting"]
     end
   end
 
+  subgraph LATER["PLANNED - not built"]
+    direction LR
+    L1["Kinesis, Athena, OpenSearch<br/>very large volumes, old history"]:::planned
+    L2["SageMaker AI forecast"]:::planned
+    L3["EKS apps, on-premise edition"]:::planned
+    L4["WAF, status page"]:::planned
+  end
+
   PROXY -->|"usage numbers + fetch rules<br/>never prompts"| GW
-  DASH --> GW
-  GW --> SVC
-  GW --> AIL
-  SVC <--> BUS
-  AIL <--> BUS
-  SVC -->|"each service owns its data"| INFRA
-  SVC -.->|"borrows role: GPU, rollback, bill"| ROLE
+  COG -.-> S0
+  ALB --> SVC
+  S0 -->|"why did cost change?"| AGENT
+  AGENT -->|"reads cost data"| GW
+  SVC --> DATA
+  S7 -.->|"borrows role"| ROLE
+  OURS ~~~ LATER
+
+  classDef planned stroke-dasharray: 5 5,opacity:0.6
