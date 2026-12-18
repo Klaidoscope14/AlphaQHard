@@ -1,36 +1,51 @@
 "use client";
 
-// Live alerts shown on every page. Model switches always ask first.
+// The one banner on every page: something needs a decision now, or a decision
+// was just made for you because nobody answered. Warnings and spikes live on
+// the app cards and in Alerts, so they don't compete with it.
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { type Alert, postJSON, savingText } from "@/lib/types";
+import { CircleStop, PauseCircle, Play, X } from "lucide-react";
+import { type Alert, type Decision, postJSON } from "@/lib/types";
+import { OPEN_HOLD_EVENT } from "@/components/HoldDialog";
 
-const SHOW_FOR_MS = 30 * 60_000; // hide alerts older than 30 minutes
-
-const style: Record<Alert["level"], string> = {
-  critical: "border-red-300 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100",
-  warning: "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100",
-  info: "border-zinc-200 bg-zinc-50 text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200",
-};
+const HOLD_FOR_MS = 30 * 60_000;
+const OUTCOME_FOR_MS = 15 * 60_000;
 
 export default function AlertBar() {
-  const [alerts, setAlerts] = useState<Alert[]>([]);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const path = usePathname();
+  const [holds, setHolds] = useState<Alert[]>([]);
+  const [outcomes, setOutcomes] = useState<{ alert: Alert; decision: Decision | undefined }[]>([]);
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch("/api/alerts?tenant=dev", { cache: "no-store" });
-      if (!res.ok) return;
-      const body = await res.json();
+      const [a, d] = await Promise.all([
+        fetch("/api/alerts?tenant=dev", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/control/decisions?tenant=dev", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+      ]);
       const now = Date.now();
-      const all = body.alerts as Alert[]; // newest first
-      // A hold alert is out of date once a later decision or release exists for that app.
-      const settled = (a: Alert) =>
-        a.kind === "limit_hold" &&
-        all.some((b) => b.app === a.app && b.ts_ms > a.ts_ms && (b.kind === "decision" || b.kind === "released"));
-      setAlerts(all.filter((a) => !a.dismissed && now - a.ts_ms < SHOW_FOR_MS && !settled(a)).slice(0, 4));
+      const all = (a.alerts ?? []) as Alert[]; // newest first
+      const decisions = (d.decisions ?? []) as Decision[];
+      const waiting = new Set(decisions.filter((x) => x.status === "waiting").map((x) => x.decision_id));
+      const known = decisions.length > 0;
+      // A hold is live only while its decision is still waiting. Without
+      // decision data, fall back to "no later decision or release alert".
+      const live = (h: Alert) =>
+        known && h.extra?.decision_id
+          ? waiting.has(h.extra.decision_id)
+          : !all.some((b) => b.app === h.app && b.ts_ms > h.ts_ms && (b.kind === "decision" || b.kind === "released"));
+      setHolds(all.filter((x) => x.kind === "limit_hold" && !x.dismissed && now - x.ts_ms < HOLD_FOR_MS && live(x)));
+      // Decisions the timer made: the person needs to know their default ran.
+      setOutcomes(
+        all
+          .filter((x) => x.kind === "decision" && !x.dismissed && now - x.ts_ms < OUTCOME_FOR_MS && x.message.includes("(timeout)"))
+          .map((x) => ({
+            alert: x,
+            decision: decisions.find((dd) => dd.app === x.app && dd.resolved_by === "timeout"),
+          })),
+      );
     } catch {
       /* alerts are best-effort */
     }
@@ -50,52 +65,63 @@ export default function AlertBar() {
     load();
   }
 
-  async function switchModel(a: Alert) {
-    const s = a.extra?.suggestion;
-    if (!s) return;
-    // Ask before switching, as the owner requested.
-    if (!window.confirm(`Switch ${a.app} from ${s.from} to ${s.to}?\n\n${savingText(s)}.`)) return;
-    setBusy(a.id);
-    setError(null);
-    try {
-      await postJSON("/api/control/manage", { tenant: "dev", app: a.app, action: "switch_model", from: s.from, to: s.to });
-      await dismiss(a);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "switch failed");
-    } finally {
-      setBusy(null);
-    }
-  }
+  // Connect is a setup page; a decision about running apps doesn't belong on it.
+  if (path.startsWith("/connect")) return null;
+  if (holds.length === 0 && outcomes.length === 0) return null;
 
-  if (alerts.length === 0 && !error) return null;
   return (
-    <div className="mx-auto mt-4 w-full max-w-6xl space-y-2 px-6" aria-live="polite">
-      {error && <div className="rounded-md border border-red-300 p-2 text-sm text-red-700">Could not switch: {error}</div>}
-      {alerts.map((a) => (
-        <div key={a.id} className={`flex flex-wrap items-center gap-3 rounded-md border px-3 py-2 text-sm ${style[a.level]}`}>
-          {/* Long alerts (spike explanations) are clamped; the full text is on hover. */}
-          <span className="line-clamp-2 flex-1" title={a.message}>
-            {a.message}
+    <div className="flex flex-col gap-2" aria-live="polite">
+      {holds.map((a) => (
+        <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-hold/40 bg-hold-subtle px-3 py-2 text-sm">
+          <PauseCircle aria-hidden className="size-4 shrink-0 text-hold" />
+          <span className="min-w-48 flex-1">
+            <b>{a.app}</b> reached its budget. New AI calls are waiting for your answer.
           </span>
-          {a.kind === "budget_warning" && a.extra?.suggestion && (
-            <button
-              onClick={() => switchModel(a)}
-              disabled={busy === a.id}
-              className="rounded bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-700 disabled:opacity-50"
-            >
-              Switch to {a.extra.suggestion.to.split("/").pop()}…
-            </button>
-          )}
-          {a.kind === "limit_hold" && (
-            <Link href="/control" className="rounded bg-red-600 px-2.5 py-1 font-medium text-white hover:bg-red-700">
-              Decide
-            </Link>
-          )}
-          <button onClick={() => dismiss(a)} className="text-xs underline opacity-70 hover:opacity-100">
-            Dismiss
+          <button
+            onClick={() => window.dispatchEvent(new CustomEvent(OPEN_HOLD_EVENT, { detail: a.extra?.decision_id }))}
+            className="min-h-10 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
+          >
+            Decide now
           </button>
         </div>
       ))}
+      {outcomes.map(({ alert: a, decision }) => {
+        const stopped = decision ? decision.status === "stopped" : a.message.includes("stopped");
+        return (
+          <div
+            key={a.id}
+            role="status"
+            className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border px-3 py-2 text-sm ${
+              stopped ? "border-critical/40 bg-critical-subtle" : "border-border bg-surface"
+            }`}
+          >
+            {stopped ? (
+              <CircleStop aria-hidden className="size-4 shrink-0 text-critical" />
+            ) : (
+              <Play aria-hidden className="size-4 shrink-0 text-success" />
+            )}
+            <span className="min-w-48 flex-1">
+              Nobody answered in time, so your default ran: <b>{a.app}</b>{" "}
+              {stopped ? "is stopped. Its AI calls now get a budget error." : "continues with a 50% higher limit."}
+            </span>
+            {stopped && (
+              <Link
+                href={`/apps/${encodeURIComponent(a.app)}`}
+                className="inline-flex min-h-10 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
+              >
+                Resume…
+              </Link>
+            )}
+            <button
+              onClick={() => dismiss(a)}
+              aria-label="Dismiss"
+              className="flex size-10 items-center justify-center rounded-md text-muted hover:bg-surface-muted hover:text-foreground"
+            >
+              <X aria-hidden className="size-4" />
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }
