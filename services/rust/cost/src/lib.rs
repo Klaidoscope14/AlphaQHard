@@ -1,4 +1,5 @@
 pub mod analytics;
+pub mod batch;
 pub mod api;
 pub mod consumer;
 pub mod trials;

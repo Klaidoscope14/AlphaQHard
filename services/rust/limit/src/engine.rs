@@ -545,9 +545,9 @@ impl Engine {
     }
 
     pub async fn put_budget(&self, tenant: &str, user: &str, b: Budget) -> anyhow::Result<()> {
-        anyhow::ensure!(!b.app.is_empty() && b.app.len() <= 200, "bad app name");
-        anyhow::ensure!((1..=100).contains(&b.warn_pct), "warn_pct must be 1-100");
-        anyhow::ensure!((10..=86_400).contains(&b.hold_timeout_s), "hold_timeout_s must be 10-86400");
+        if let Some(why) = budget_problem(&b) {
+            anyhow::bail!(why);
+        }
         let before = self.own_budget(tenant, &b.app).await?;
         let put = Self::budget_put(tenant, &b)?;
         self.db.put_item().table_name(BUDGETS).set_item(Some(put.item)).send().await?;
@@ -586,6 +586,9 @@ impl Engine {
         if !self.policies.may_manage(&req.user, &roles, what, &req.app)? {
             return Ok(Err(format!("{} may not {what:?} for {}", req.user, req.app)));
         }
+        if let Some(why) = switch_problem(&*self.prices.of(&req.tenant).await, &req.action) {
+            return Ok(Err(why));
+        }
 
         let mut history = None;
         for _ in 0..5 {
@@ -619,6 +622,34 @@ impl Engine {
             warn!(error = %e, "re-check after change failed; next check will retry");
         }
         Ok(Ok(true))
+    }
+}
+
+/// Why a budget cannot be saved, if it cannot. Undo restores old budgets
+/// directly, so a budget saved before a rule was added can still come back.
+fn budget_problem(b: &Budget) -> Option<&'static str> {
+    if b.app.is_empty() || b.app.len() > 200 {
+        Some("bad app name")
+    } else if b.limit_nusd == 0 {
+        // Same rule as the dashboard. A $0 budget for "*" would hold every app at once.
+        Some("the limit must be more than $0; to block an app, use Stop")
+    } else if !(1..=100).contains(&b.warn_pct) {
+        Some("warn_pct must be 1-100")
+    } else if !(10..=86_400).contains(&b.hold_timeout_s) {
+        Some("hold_timeout_s must be 10-86400")
+    } else {
+        None
+    }
+}
+
+/// A switch to a model we have no price for would make the app's spending
+/// look like nothing at all, so it is refused (found by the seeded edge cases).
+fn switch_problem(prices: &Prices, action: &ManageAction) -> Option<String> {
+    match action {
+        ManageAction::SwitchModel { to: Some(to), .. } if prices.find(to).is_none() => {
+            Some(format!("there is no price for {to}; add it on the Settings page first"))
+        }
+        _ => None,
     }
 }
 
@@ -718,6 +749,39 @@ mod tests {
     use super::*;
     use crate::policy::CallDecision;
     use crate::state::{AtLimit, OnTimeout};
+
+    fn budget(app: &str, limit_nusd: u64) -> Budget {
+        Budget {
+            app: app.into(),
+            period: Period::Month,
+            limit_nusd,
+            warn_pct: 80,
+            at_limit: AtLimit::Hold,
+            hold_timeout_s: 3600,
+            on_timeout: OnTimeout::Stop,
+            suggest_model: None,
+        }
+    }
+
+    #[test]
+    fn budgets_are_checked() {
+        assert_eq!(budget_problem(&budget("*", 1)), None, "the smallest limit is fine");
+        assert!(budget_problem(&budget("*", 0)).unwrap().contains("more than $0"));
+        assert!(budget_problem(&budget("", 5)).is_some());
+        assert!(budget_problem(&budget(&"a".repeat(201), 5)).is_some());
+        assert!(budget_problem(&Budget { warn_pct: 0, ..budget("a", 5) }).is_some());
+        assert!(budget_problem(&Budget { hold_timeout_s: 9, ..budget("a", 5) }).is_some());
+    }
+
+    #[test]
+    fn a_switch_needs_a_price() {
+        let p = Prices::from_json(r#"{"_note": "x", "hive": {"big": {"input": 1.0, "output": 2.0}, "small": {"input": 0.5, "output": 1.0}}}"#).unwrap();
+        let to = |m: Option<&str>| ManageAction::SwitchModel { from: "big".into(), to: m.map(str::to_string) };
+        assert_eq!(switch_problem(&p, &to(Some("small"))), None);
+        assert!(switch_problem(&p, &to(Some("acme/unknown"))).unwrap().contains("no price for acme/unknown"));
+        assert_eq!(switch_problem(&p, &to(None)), None, "switching back is always allowed");
+        assert_eq!(switch_problem(&p, &ManageAction::Stop), None);
+    }
 
     #[test]
     fn a_raise_that_is_too_small_asks_again() {
