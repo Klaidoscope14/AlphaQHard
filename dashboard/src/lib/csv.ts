@@ -4,8 +4,10 @@ type Cell = string | number | boolean | null | undefined;
 
 function cell(v: Cell): string {
   if (v === null || v === undefined) return "";
-  const s = String(v);
-  return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  // Names come from customers' apps. Spreadsheets run text that starts like a
+  // formula, so a quote mark in front keeps it plain text. Numbers stay numbers.
+  const s = typeof v === "string" && /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v);
+  return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
 /**

@@ -519,7 +519,9 @@ impl Engine {
                 state: s.clone(),
                 budget: budget_for(&t.budgets, &s.app).cloned(),
                 suggestion: t.suggestions.get(&s.app).cloned(),
-                waiting_calls: held.waiting(tenant, &s.app, now),
+                // Only while holding: each copy of this service hears some of the
+                // reports, so a count can outlive the hold by a few seconds.
+                waiting_calls: if s.mode == AppMode::Holding { held.waiting(tenant, &s.app, now) } else { 0 },
             })
             .collect();
         (views, t.budgets.values().cloned().collect())

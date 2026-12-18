@@ -313,7 +313,7 @@ Guards: the agent's tools are read-only; every number in its answer is checked a
 | **6. Production-safe** (built 18 Dec, not yet deployed) | Reliability and security | Per-customer keys, Cognito sign-in with roles, two copies with leases, health checks and clean shutdown, drift detection with Reconnect, alarms, backups, CI with audits, end-to-end and load tests, redesigned dashboard, threat model (`docs/threat-model.md`) |
 | **7. Complete the features** (built 18 Dec, not yet deployed) | Catch waste, prove savings, undo mistakes | Loop guard (the owner chooses who stops a loop), pre-launch check on live copies of calls instead of saved prompts, release cost check, code rollback (Lambda alias, ECS), ECS discovery, change history. Postponed: SageMaker forecast (too little data), Kinesis + Athena + OpenSearch (not needed at this load), EKS discovery and GPU "Launch for me" (cannot be tested yet) |
 | **8. Ready for more than one company** (built 18 Dec, not yet deployed) | Multi-customer MVP | Live demo with sample data, cost per conversation, savings report, Slack and email alerts, customer list and team invites, other AWS accounts, other providers with own prices. Left out for the hackathon: trial companies, pricing tests, onboarding feedback |
-| **9. Scale** | Enterprise | More regions, Slack/Teams apps, on-premise edition (EKS Anywhere) |
+| **9. Scale** | Enterprise | Teams alerts, on-premise edition (EKS Anywhere) |
 
 ---
 
