@@ -3,8 +3,19 @@
 // "Why did cost change?": the AI's checked summary on top, the calculated
 // breakdown (with likely ranges) underneath. Works even if the AI is down.
 
-import { useState } from "react";
-import { postJSON, usd } from "@/lib/types";
+import { useCallback, useEffect, useState, useRef } from "react";
+import { CircleCheck } from "lucide-react";
+import { postJSON } from "@/lib/types";
+
+export const EXPLAIN_EVENT = "aq:explain";
+const AUTO_KEY = "aq-auto-explained";
+
+// Plain names for the agent's data lookups.
+const TOOL_NAMES: Record<string, string> = {
+  get_cost_breakdown: "cost by app and version",
+  get_version_history: "release history",
+  get_token_stats: "tokens per request",
+};
 
 type Segment = {
   label: string;
@@ -48,28 +59,81 @@ export default function WhyPanel() {
   const [data, setData] = useState<Explanation | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // When the explanation was asked for: its windows end here.
+  const [askedAt, setAskedAt] = useState(0);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const focusNext = useRef(false);
 
-  async function ask() {
+  const ask = useCallback(async (wi?: number, focus = false) => {
     setBusy(true);
     setError(null);
+    focusNext.current = focus;
     try {
-      const win = WINDOWS[w];
-      setData(await postJSON("/api/ai/explain", { tenant: "dev", current_minutes: win.current, baseline_minutes: win.baseline }));
+      const win = WINDOWS[wi ?? w];
+      const at = Date.now();
+      const res = (await postJSON("/api/ai/explain", { tenant: "dev", current_minutes: win.current, baseline_minutes: win.baseline })) as Explanation;
+      setAskedAt(at);
+      setData(res);
     } catch (e) {
       setError(e instanceof Error ? e.message : "could not explain");
     } finally {
       setBusy(false);
     }
+  }, [w]);
+
+  // A spike should come with its explanation: answer once per browser session
+  // while a spike is active, and whenever an alert's "See why" asks.
+  useEffect(() => {
+    const onAsk = () => ask(1, true);
+    window.addEventListener(EXPLAIN_EVENT, onAsk);
+    const t = setTimeout(async () => {
+      try {
+        const a = await fetch("/api/ai/anomaly?tenant=dev", { cache: "no-store" }).then((r) => r.json());
+        const spiking = Object.values((a.apps ?? {}) as Record<string, { assessment?: { status?: string } }>).some(
+          (x) => x.assessment?.status === "spike",
+        );
+        if (spiking && !sessionStorage.getItem(AUTO_KEY)) {
+          sessionStorage.setItem(AUTO_KEY, "1");
+          ask(1);
+        }
+      } catch {
+        /* best-effort */
+      }
+      if (window.location.hash === "#why") ask(1, true);
+    }, 0);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener(EXPLAIN_EVENT, onAsk);
+    };
+  }, [ask]);
+
+  useEffect(() => {
+    if (!data || !focusNext.current) return;
+    focusNext.current = false;
+    resultRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+    resultRef.current?.focus({ preventScroll: true });
+  }, [data]);
+
+  // Requests for one row of the table, in exactly the window it was measured in.
+  function evidence(label: string, which: "now" | "before") {
+    const [app, ...rest] = label.split(" ");
+    const cur = (data?.current_minutes ?? 60) * 60_000;
+    const base = (data?.baseline_minutes ?? 60) * 60_000;
+    const to = which === "now" ? askedAt : askedAt - cur;
+    const from = which === "now" ? askedAt - cur : askedAt - cur - base;
+    const q = new URLSearchParams({ app, from: String(from), to: String(to) });
+    if (rest.length) q.set("version", rest.join(" "));
+    return `/requests?${q}`;
   }
 
   return (
-    <section className="mt-6 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+    <section id="why" aria-labelledby="why-h" className="mt-6 scroll-mt-24 rounded-xl border border-border bg-surface p-5">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="font-medium">Why did cost change?</h2>
+        <h2 id="why-h" className="font-medium">Why did cost change?</h2>
         <select
           value={w}
           onChange={(e) => setW(Number(e.target.value))}
-          className="rounded border border-zinc-300 bg-transparent px-2 py-1 text-sm dark:border-zinc-700"
+          aria-label="Compare" className="h-10 rounded-md border border-border-input bg-transparent px-2 text-sm"
         >
           {WINDOWS.map((x, i) => (
             <option key={x.label} value={i}>
@@ -78,37 +142,39 @@ export default function WhyPanel() {
           ))}
         </select>
         <button
-          onClick={ask}
+          onClick={() => ask()}
           disabled={busy}
-          className="rounded bg-blue-600 px-3 py-1 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          className="min-h-10 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
         >
           {busy ? "Investigating…" : "Explain"}
         </button>
-        {error && <span className="text-sm text-red-600">{error}</span>}
+        {error && <span className="text-sm text-critical">{error}</span>}
       </div>
 
       {data && (
-        <div className="mt-4 space-y-4 text-sm">
+        <div ref={resultRef} tabIndex={-1} aria-label="Explanation" className="mt-4 space-y-4 text-sm outline-none">
           {data.ai_summary ? (
-            <div className="rounded-md bg-blue-50 p-3 dark:bg-blue-950">
-              <div className="mb-1 text-xs font-medium uppercase tracking-wide text-blue-700 dark:text-blue-300">
-                AI summary · every number checked against the data
-              </div>
-              <p className="whitespace-pre-line">{data.ai_summary}</p>
-              <p className="mt-2 text-xs text-zinc-500">Looked at: {data.tool_calls.join(", ") || "—"}</p>
+            <div className="rounded-lg bg-info-subtle p-4">
+              <p className="whitespace-pre-line text-base leading-relaxed">{data.ai_summary}</p>
+              <p className="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted">
+                {data.ai_checked && <CircleCheck aria-hidden className="size-3.5 text-success" />}
+                {data.ai_checked ? "Every number above was checked against your data." : "Numbers not yet checked; use the table below."} Based on:{" "}
+                {data.tool_calls.map((t) => TOOL_NAMES[t] ?? t.replaceAll("_", " ")).join(", ") || "—"}. Each row below opens its calls in the exact
+                window compared.
+              </p>
             </div>
           ) : (
-            <p className="text-xs text-zinc-500">{data.ai_note}</p>
+            <p className="text-xs text-muted">{data.ai_note}</p>
           )}
 
           <div>
-            <div className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Calculated</div>
+            <h3 className="mb-1 text-sm font-medium">Calculated from your data</h3>
             <p>{data.calculated_summary}</p>
           </div>
 
           {data.breakdown.segments.length > 0 && (
-            <table className="w-full tabular-nums">
-              <thead className="text-left text-zinc-500">
+            <div className="relative overflow-x-auto"><table className="w-full min-w-[560px] tabular-nums">
+              <thead className="text-left text-muted">
                 <tr>
                   <th className="pb-2 font-normal">App / version</th>
                   <th className="pb-2 text-right font-normal">Before $/min</th>
@@ -119,10 +185,21 @@ export default function WhyPanel() {
               </thead>
               <tbody>
                 {data.breakdown.segments.map((s) => (
-                  <tr key={s.label} className="border-t border-zinc-100 dark:border-zinc-900">
-                    <td className="py-1.5">{s.label}</td>
-                    <td className="py-1.5 text-right">{usd(s.baseline_usd_per_min)}</td>
-                    <td className="py-1.5 text-right">{usd(s.current_usd_per_min)}</td>
+                  <tr key={s.label} className="border-t border-border">
+                    <td className="py-1.5">
+                      <a href={evidence(s.label, "now")} className="text-primary hover:underline">
+                        {s.label}
+                      </a>
+                      <a
+                        href={evidence(s.label, "before")}
+                        className="ml-2 text-xs text-muted underline underline-offset-2 hover:text-foreground"
+                        aria-label={`${s.label}: calls in the earlier window`}
+                      >
+                        before
+                      </a>
+                    </td>
+                    <td className="py-1.5 text-right">${s.baseline_usd_per_min.toFixed(4)}</td>
+                    <td className="py-1.5 text-right">${s.current_usd_per_min.toFixed(4)}</td>
                     <td className="py-1.5 text-right">
                       {s.share_of_change_pct.toFixed(1)}% ({s.share_low_pct.toFixed(1)}–{s.share_high_pct.toFixed(1)}%)
                     </td>
@@ -132,7 +209,7 @@ export default function WhyPanel() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           )}
         </div>
       )}

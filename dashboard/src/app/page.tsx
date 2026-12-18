@@ -3,6 +3,11 @@
 import { useEffect, useState } from "react";
 import SpikePanel from "@/components/SpikePanel";
 import WhyPanel from "@/components/WhyPanel";
+import AppsStrip from "@/components/AppsStrip";
+import { clock, count, money } from "@/lib/format";
+import Link from "next/link";
+import { ChevronDown, Download } from "lucide-react";
+import { downloadCsv } from "@/lib/csv";
 
 type Totals = {
   cost_usd: number;
@@ -25,6 +30,7 @@ type Recent = {
   costed: boolean;
   priced: boolean;
   latency_ms: number;
+  finish_reason?: string | null;
   status: number;
 };
 type Summary = {
@@ -49,33 +55,66 @@ type Forecast = {
 
 const REFRESH_MS = 3000;
 
-// AI costs per request are tiny, so show more decimals for small amounts.
-function usd(v: number): string {
-  if (v === 0) return "$0.00";
-  if (v < 0.01) return `$${v.toFixed(6)}`;
-  return `$${v.toFixed(2)}`;
-}
-const num = (v: number) => v.toLocaleString("en-IN");
-const time = (ms: number) =>
-  new Date(ms).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const usd = money;
+const num = count;
+const time = (ms: number) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+type SpikeMark = { app: string; startMs: number; ratio: number };
+
+function Stat({ label, value, sub, onClick, open }: { label: string; value: string; sub?: string; onClick?: () => void; open?: boolean }) {
+  if (onClick) {
+    return (
+      <button
+        onClick={onClick}
+        aria-expanded={open}
+        className="rounded-xl border border-border bg-surface p-5 text-left transition-colors hover:border-border-input"
+      >
+        <div className="flex items-center justify-between text-sm text-muted">
+          {label}
+          <ChevronDown aria-hidden className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} />
+        </div>
+        <div className="mt-2 truncate text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">{value}</div>
+        {sub && <div className="mt-1 text-xs leading-relaxed text-muted">{sub}</div>}
+      </button>
+    );
+  }
   return (
-    <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-      <div className="text-sm text-zinc-500">{label}</div>
-      <div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div>
-      {sub && <div className="mt-1 text-xs text-zinc-500">{sub}</div>}
+    <div className="rounded-xl border border-border bg-surface p-5">
+      <div className="text-sm text-muted">{label}</div>
+      <div className="mt-2 truncate text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">{value}</div>
+      {sub && <div className="mt-1 text-xs leading-relaxed text-muted">{sub}</div>}
     </div>
   );
 }
 
-function MinuteChart({ points }: { points: Point[] }) {
+function MinuteChart({ points, spike }: { points: Point[]; spike: SpikeMark | null }) {
   const max = Math.max(...points.map((p) => p.cost_usd), 0);
   const w = 600;
-  const h = 140;
+  const h = 180;
   const bar = w / Math.max(points.length, 1);
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="h-36 w-full" role="img" aria-label="Cost per minute, last hour">
+    <div className="relative">
+    <div className="pointer-events-none absolute top-0 left-0 flex h-48 w-11 flex-col justify-between text-right text-xs text-muted tabular-nums">
+      <span>{usd(max)}</span>
+      <span>{usd(max / 2)}</span>
+      <span>$0</span>
+    </div>
+    <svg
+      viewBox={`0 0 ${w} ${h}`}
+      preserveAspectRatio="none"
+      className="ml-12 h-48 w-[calc(100%-3rem)]"
+      role="img"
+      aria-label={`Cost per minute, last hour. Highest ${usd(max)} per minute.${spike ? ` Spike in ${spike.app} from ${clock(spike.startMs)}.` : ""}`}
+    >
+      {[0, 0.5].map((f) => (
+        <line key={f} x1={0} x2={w} y1={f * (h - 4) + 4} y2={f * (h - 4) + 4} className="stroke-border" strokeDasharray="3 4" vectorEffect="non-scaling-stroke" />
+      ))}
+      {spike &&
+        (() => {
+          const i = points.findIndex((p) => p.minute_ms >= spike.startMs);
+          if (i < 0) return null;
+          return <rect x={i * bar} y={0} width={w - i * bar} height={h} className="fill-critical-subtle" />;
+        })()}
       {points.map((p, i) => {
         const bh = max > 0 ? (p.cost_usd / max) * (h - 4) : 0;
         return (
@@ -85,26 +124,43 @@ function MinuteChart({ points }: { points: Point[] }) {
             y={h - bh}
             width={Math.max(bar - 2, 1)}
             height={bh}
-            className="fill-blue-600"
+            rx={2}
+            className="fill-chart-1 transition-opacity hover:opacity-70"
           >
             <title>{`${time(p.minute_ms)}: ${usd(p.cost_usd)}, ${p.requests} requests`}</title>
           </rect>
         );
       })}
-      <line x1={0} y1={h - 0.5} x2={w} y2={h - 0.5} className="stroke-zinc-300 dark:stroke-zinc-700" />
+      <line x1={0} y1={h - 0.5} x2={w} y2={h - 0.5} className="stroke-border" vectorEffect="non-scaling-stroke" />
     </svg>
+    <div className="mt-1 ml-12 flex justify-between text-xs text-muted tabular-nums">
+      {points.length > 0 &&
+        [0, 15, 30, 45].map((m) => <span key={m}>{clock(points[Math.min(m, points.length - 1)].minute_ms)}</span>)}
+      <span>now</span>
+    </div>
+    {spike && (
+      <p className="mt-2 ml-12 flex items-center gap-2 text-sm">
+        <span aria-hidden className="inline-block size-3 rounded-sm bg-critical-subtle ring-1 ring-critical/40" />
+        Shaded: spike in <b>{spike.app}</b> since {clock(spike.startMs)}, {spike.ratio.toFixed(1)}× its usual rate.{" "}
+        <a href="#why" className="font-medium text-primary underline">
+          Why?
+        </a>
+      </p>
+    )}
+    </div>
   );
 }
 
 function Breakdown({ title, rows }: { title: string; rows: Labelled[] }) {
   return (
-    <section className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+    <section className="min-w-0 rounded-xl border border-border bg-surface p-5">
       <h2 className="mb-3 font-medium">{title}</h2>
       {rows.length === 0 ? (
-        <p className="text-sm text-zinc-500">No requests yet today.</p>
+        <p className="text-sm text-muted">No requests yet today.</p>
       ) : (
-        <table className="w-full text-sm">
-          <thead className="text-left text-zinc-500">
+        <div className="relative overflow-x-auto">
+        <table className="w-full min-w-[340px] text-sm">
+          <thead className="text-left text-muted">
             <tr>
               <th className="pb-2 font-normal">Name</th>
               <th className="pb-2 text-right font-normal">Requests</th>
@@ -114,7 +170,7 @@ function Breakdown({ title, rows }: { title: string; rows: Labelled[] }) {
           </thead>
           <tbody className="tabular-nums">
             {rows.map((r) => (
-              <tr key={r.label} className="border-t border-zinc-100 dark:border-zinc-900">
+              <tr key={r.label} className="border-t border-border">
                 <td className="py-1.5 pr-2 break-all">{r.label}</td>
                 <td className="py-1.5 text-right">{num(r.requests)}</td>
                 <td className="py-1.5 text-right">
@@ -123,7 +179,7 @@ function Breakdown({ title, rows }: { title: string; rows: Labelled[] }) {
                 <td className="py-1.5 text-right">
                   {usd(r.cost_usd)}
                   {r.unpriced_requests > 0 && (
-                    <span className="ml-1 text-amber-600" title="Some requests used a model with no known price">
+                    <span className="ml-1 text-warning" title="Some requests used a model with no known price">
                       *
                     </span>
                   )}
@@ -132,6 +188,7 @@ function Breakdown({ title, rows }: { title: string; rows: Labelled[] }) {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </section>
   );
@@ -141,6 +198,9 @@ export default function ObservePage() {
   const [data, setData] = useState<Summary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [forecast, setForecast] = useState<Forecast | null>(null);
+  const [spike, setSpike] = useState<SpikeMark | null>(null);
+  const [appForecasts, setAppForecasts] = useState<Record<string, Forecast>>({});
+  const [showForecast, setShowForecast] = useState(false);
 
   useEffect(() => {
     let stop = false;
@@ -154,6 +214,12 @@ export default function ObservePage() {
         setError(null);
         const f = await fetch("/api/costs/forecast?tenant=dev", { cache: "no-store" }).then((r) => r.json());
         if (!stop && f.total) setForecast(f.total);
+        if (!stop && f.apps) setAppForecasts(f.apps);
+        const an = await fetch("/api/ai/anomaly?tenant=dev", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+        type Det = { checked_ms: number; assessment: { status: string; run_length: number; ratio: number } };
+        const hit = Object.entries((an?.apps ?? {}) as Record<string, Det>).find(([, d]) => d.assessment.status === "spike");
+        if (!stop)
+          setSpike(hit ? { app: hit[0], startMs: hit[1].checked_ms - hit[1].assessment.run_length * 60_000, ratio: hit[1].assessment.ratio } : null);
       } catch (e) {
         if (!stop) setError(e instanceof Error ? e.message : "could not load costs");
       }
@@ -167,72 +233,160 @@ export default function ObservePage() {
   }, []);
 
   return (
-    <main className="mx-auto w-full max-w-6xl px-6 py-8">
-      <header className="mb-6 flex items-baseline justify-between">
+    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
+      <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Observe</h1>
-          <p className="text-sm text-zinc-500">AI spend, live. Refreshes every {REFRESH_MS / 1000} s.</p>
+          <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
+          <p className="text-sm text-muted">AI spend across your apps, live.</p>
         </div>
-        <div className="text-right text-xs text-zinc-500">
+        <div className="flex items-center gap-2 text-xs text-muted" aria-live="polite">
           {error ? (
-            <span className="text-red-600">Not updating: {error}</span>
+            <span className="text-critical">Not updating: {error}</span>
           ) : data ? (
-            <>Updated {time(data.generated_ms)}</>
+            <>
+              <span aria-hidden className="relative flex size-2">
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-success-solid opacity-60" />
+                <span className="relative inline-flex size-2 rounded-full bg-success-solid" />
+              </span>
+              Live · updated {time(data.generated_ms)}
+            </>
           ) : (
-            "Loading..."
+            "Loading…"
           )}
         </div>
       </header>
 
+      {!data && !error && (
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4" aria-hidden>
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="h-28 animate-pulse rounded-xl bg-surface-muted" />
+          ))}
+        </div>
+      )}
+
       {data && (
         <>
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
-            <Stat label="Spend today" value={usd(data.today.cost_usd)} />
-            <Stat label="Requests today" value={num(data.today.requests)} />
+          <AppsStrip />
+
+          <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <Stat label="Spend today" value={usd(data.today.cost_usd)} sub={`${num(data.today.requests)} requests`} />
+            <Stat label="Spend last hour" value={usd(data.last_hour.cost_usd)} sub={`${num(data.last_hour.requests)} requests`} />
             <Stat
-              label="Spend last hour"
-              value={usd(data.last_hour.cost_usd)}
-              sub={`${num(data.last_hour.requests)} requests`}
-            />
-            <Stat
-              label="Tokens today"
-              value={num(data.today.input_tokens + data.today.output_tokens)}
-              sub={`${num(data.today.input_tokens)} in / ${num(data.today.output_tokens)} out`}
-            />
-            <Stat
+              onClick={() => setShowForecast((v) => !v)}
+              open={showForecast}
               label="Month-end forecast"
               value={forecast ? usd(forecast.month_end_usd) : "…"}
               sub={
                 forecast
-                  ? `estimate: ${usd(forecast.month_spent_usd)} so far + ${usd(forecast.daily_rate_usd)}/day × ${forecast.days_left.toFixed(1)} days`
+                  ? `${usd(forecast.month_spent_usd)} so far, plus ${usd(forecast.daily_rate_usd)} a day for ${forecast.days_left.toFixed(0)} days, if the last ${Math.round(forecast.lookback_hours / 24) || 1} days\u2019 rate holds. Tap for detail.`
                   : undefined
               }
             />
+            <Stat
+              label="Tokens today"
+              value={num(data.today.input_tokens + data.today.output_tokens)}
+              sub={`${num(data.today.input_tokens)} in · ${num(data.today.output_tokens)} out`}
+            />
           </div>
 
-          <section className="mt-6 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-            <h2 className="mb-2 font-medium">Cost per minute, last hour</h2>
-            <MinuteChart points={data.per_minute} />
+          {showForecast && forecast && (
+            <section aria-label="Forecast breakdown" className="mt-4 rounded-xl border border-border bg-surface p-5 text-sm">
+              <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+                <h2 className="font-medium">Month-end forecast, by app</h2>
+                <button
+                  onClick={() =>
+                    downloadCsv(
+                      "forecast.csv",
+                      ["app", "spent_so_far_usd", "per_day_usd", "days_left", "month_end_usd", "lookback_hours", "method", "exported_at_utc"],
+                      (() => {
+                        const at = new Date().toISOString();
+                        const tail = [Math.round(forecast.lookback_hours), forecast.method, at];
+                        return [
+                          ...Object.entries(appForecasts).map(([a, f]) => [a, f.month_spent_usd.toFixed(2), f.daily_rate_usd.toFixed(2), f.days_left.toFixed(1), f.month_end_usd.toFixed(2), ...tail]),
+                          ["All apps", forecast.month_spent_usd.toFixed(2), forecast.daily_rate_usd.toFixed(2), forecast.days_left.toFixed(1), forecast.month_end_usd.toFixed(2), ...tail],
+                        ];
+                      })(),
+                    )
+                  }
+                  className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border-input px-3 font-medium hover:bg-surface-muted"
+                >
+                  <Download aria-hidden className="size-4" /> Download CSV
+                </button>
+              </div>
+              <p>
+                <b>How it is worked out:</b> spent this month, plus the average spend per day over the last{" "}
+                {Math.round(forecast.lookback_hours)} hours, times the {forecast.days_left.toFixed(0)} days left. It assumes that rate holds.
+              </p>
+              {Object.keys(appForecasts).length > 0 && (
+                <div className="relative mt-3 overflow-x-auto">
+                  <table className="w-full min-w-[480px] tabular-nums">
+                    <thead className="text-left text-muted">
+                      <tr>
+                        <th className="pb-2 font-normal">App</th>
+                        <th className="pb-2 text-right font-normal">Spent so far</th>
+                        <th className="pb-2 text-right font-normal">Per day</th>
+                        <th className="pb-2 text-right font-normal">Month-end</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.entries(appForecasts)
+                        .sort((a, b) => b[1].month_end_usd - a[1].month_end_usd)
+                        .map(([app, f]) => (
+                          <tr key={app} className="border-t border-border">
+                            <td className="py-2">
+                              <Link href={`/apps/${encodeURIComponent(app)}`} className="text-primary hover:underline">
+                                {app}
+                              </Link>
+                            </td>
+                            <td className="py-2 text-right">{usd(f.month_spent_usd)}</td>
+                            <td className="py-2 text-right">{usd(f.daily_rate_usd)}</td>
+                            <td className="py-2 text-right">{usd(f.month_end_usd)}</td>
+                          </tr>
+                        ))}
+                      <tr className="border-t border-border font-medium">
+                        <td className="py-2">All apps</td>
+                        <td className="py-2 text-right">{usd(forecast.month_spent_usd)}</td>
+                        <td className="py-2 text-right">{usd(forecast.daily_rate_usd)}</td>
+                        <td className="py-2 text-right">{usd(forecast.month_end_usd)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          <section className="mt-6 rounded-xl border border-border bg-surface p-5">
+            <div className="mb-3 flex items-baseline justify-between gap-2">
+              <h2 className="font-medium">Cost per minute, last hour</h2>
+              <span className="text-xs text-muted tabular-nums">{usd(data.last_hour.cost_usd)} this hour</span>
+            </div>
+            <MinuteChart points={data.per_minute} spike={spike} />
           </section>
 
-          <SpikePanel />
           <WhyPanel />
+          <SpikePanel />
 
           <div className="mt-6 grid gap-4 md:grid-cols-2">
             <Breakdown title="By model (today)" rows={data.by_model} />
             <Breakdown title="By app and version (today)" rows={data.by_version} />
           </div>
 
-          <section className="mt-6 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-            <h2 className="mb-3 font-medium">Latest requests</h2>
+          <section className="mt-6 rounded-xl border border-border bg-surface p-5">
+            <div className="mb-3 flex items-baseline justify-between">
+              <h2 className="font-medium">Latest requests</h2>
+              <Link href="/requests" className="text-sm text-primary hover:underline">
+                All requests
+              </Link>
+            </div>
             {data.recent.length === 0 ? (
-              <p className="text-sm text-zinc-500">
-                No requests yet. Point an AI app at the proxy (http://127.0.0.1:8080/v1).
+              <p className="text-sm text-muted">
+                No AI calls yet today. Connect an app on the Connect page and its calls show up here within seconds.
               </p>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="relative max-h-[28rem] overflow-auto">
                 <table className="w-full text-sm">
-                  <thead className="text-left text-zinc-500">
+                  <thead className="text-left text-muted">
                     <tr>
                       <th className="pb-2 font-normal">Time</th>
                       <th className="pb-2 font-normal">App / version</th>
@@ -245,10 +399,13 @@ export default function ObservePage() {
                   </thead>
                   <tbody className="tabular-nums">
                     {data.recent.map((r) => (
-                      <tr key={`${r.ts_ms}-${r.app}-${r.input_tokens}-${r.output_tokens}`} className="border-t border-zinc-100 dark:border-zinc-900">
+                      <tr key={`${r.ts_ms}-${r.app}-${r.input_tokens}-${r.output_tokens}`} className="border-t border-border">
                         <td className="py-1.5 pr-2">{time(r.ts_ms)}</td>
                         <td className="py-1.5 pr-2">
-                          {r.app} <span className="text-zinc-500">{r.version}</span>
+                          <Link href={`/apps/${encodeURIComponent(r.app)}`} className="text-primary hover:underline">
+                            {r.app}
+                          </Link>{" "}
+                          <span className="text-muted">{r.version}</span>
                         </td>
                         <td className="py-1.5 pr-2">{r.end_user ?? "—"}</td>
                         <td className="py-1.5 pr-2 break-all">{r.model}</td>
@@ -258,11 +415,15 @@ export default function ObservePage() {
                         <td className="py-1.5 text-right">{(r.latency_ms / 1000).toFixed(2)} s</td>
                         <td className="py-1.5 text-right">
                           {r.status >= 400 ? (
-                            <span className="text-red-600">error {r.status}</span>
+                            r.status === 429 && r.finish_reason === "aq_budget_reached" ? (
+                              <span className="text-hold" title="Refused by a budget rule (HTTP 429)">Refused: budget</span>
+                            ) : (
+                              <span className="text-critical">Error {r.status}</span>
+                            )
                           ) : !r.costed ? (
-                            <span className="text-zinc-500">pricing…</span>
+                            <span className="text-muted">pricing…</span>
                           ) : !r.priced || r.cost_usd === null ? (
-                            <span className="text-amber-600" title="No price known for this model">no price</span>
+                            <span className="text-warning" title="No price known for this model">no price</span>
                           ) : (
                             usd(r.cost_usd)
                           )}

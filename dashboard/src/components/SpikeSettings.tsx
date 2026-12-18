@@ -1,9 +1,10 @@
 "use client";
 
-// How long a rise must last before the spike detector alerts, per app.
+// When the spike detector alerts, per app, in the same plain words as budgets.
 
 import { useCallback, useEffect, useState } from "react";
-import { postJSON } from "@/lib/types";
+import { type AppView, postJSON } from "@/lib/types";
+import { money } from "@/lib/format";
 
 type Setting = { wait_minutes: number; min_usd_per_min: number };
 
@@ -12,6 +13,7 @@ export default function SpikeSettings() {
   const [apps, setApps] = useState<Record<string, Setting>>({});
   const [form, setForm] = useState({ app: "*", wait_minutes: 5, min_usd_per_min: 0.00005 });
   const [msg, setMsg] = useState<string | null>(null);
+  const [known, setKnown] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     const r = await fetch("/api/ai/settings?tenant=dev", { cache: "no-store" });
@@ -19,6 +21,10 @@ export default function SpikeSettings() {
     const b = await r.json();
     setDefaults(b.defaults);
     setApps(b.apps ?? {});
+    const st = await fetch("/api/limits/state?tenant=dev", { cache: "no-store" })
+      .then((x) => x.json())
+      .catch(() => ({}));
+    setKnown(((st.apps ?? []) as AppView[]).map((a) => a.app));
   }, []);
   useEffect(() => {
     const t = setTimeout(load, 0); // first load after mount
@@ -30,49 +36,86 @@ export default function SpikeSettings() {
     setMsg(null);
     try {
       await postJSON("/api/ai/settings", { tenant: "dev", ...form }, "PUT");
-      setMsg("Saved");
+      setMsg(`Saved for ${form.app === "*" ? "every app" : form.app}.`);
       load();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : "save failed");
     }
   }
 
-  const field = "rounded border border-zinc-300 bg-transparent px-2 py-1 dark:border-zinc-700";
+  const field = "min-h-10 rounded-md border border-border-input bg-transparent px-3";
+  const name = (app: string) => (app === "*" ? "Every app" : app);
   return (
-    <section className="mt-8 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-      <h2 className="mb-1 font-medium">Spike alerts</h2>
-      <p className="mb-3 text-sm text-zinc-500">
-        Alert when spending very probably changed (Bayesian change-point detection) and has stayed above its expected range for
-        this many minutes.
-        {defaults && ` Default: ${defaults.wait_minutes} minutes.`}
+    <details className="mt-8 rounded-xl border border-border bg-surface p-5">
+      <summary className="cursor-pointer font-medium">Spike alerts</summary>
+      <p className="mt-2 mb-3 text-sm text-muted">
+        We learn each app&apos;s usual spending rate and tell you when it is clearly higher and stays higher. Waiting a few minutes avoids alerts
+        for a short burst.
       </p>
       {Object.keys(apps).length > 0 && (
-        <ul className="mb-3 text-sm">
+        <ul className="mb-4 space-y-1 text-sm">
           {Object.entries(apps).map(([app, s]) => (
             <li key={app}>
-              {app === "*" ? "Every app" : app}: alert after {s.wait_minutes} min, ignore below ${s.min_usd_per_min}/min
+              <b>{name(app)}</b>: alert when spending stays above usual for {s.wait_minutes} min, unless it is under {money(s.min_usd_per_min * 60)}
+              /hour.
             </li>
           ))}
         </ul>
       )}
-      <form onSubmit={save} className="flex flex-wrap items-end gap-3 text-sm">
-        <label className="flex flex-col gap-1">
-          App (* = every app)
-          <input className={field} value={form.app} onChange={(e) => setForm({ ...form, app: e.target.value })} required />
-        </label>
-        <label className="flex flex-col gap-1">
-          Wait (minutes)
-          <input className={field} type="number" min={1} max={60} value={form.wait_minutes} onChange={(e) => setForm({ ...form, wait_minutes: Number(e.target.value) })} />
-        </label>
-        <label className="flex flex-col gap-1">
-          Ignore below ($/min)
-          <input className={field} type="number" min={0} step="any" value={form.min_usd_per_min} onChange={(e) => setForm({ ...form, min_usd_per_min: Number(e.target.value) })} />
-        </label>
-        <button type="submit" className="rounded bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700">
-          Save
-        </button>
-        {msg && <span className="text-zinc-500">{msg}</span>}
+      <form onSubmit={save} className="flex flex-col gap-3 text-sm">
+        <p className="leading-loose">
+          For{" "}
+          <label className="sr-only" htmlFor="sp-app">
+            App
+          </label>
+          <select id="sp-app" className={field} value={form.app} onChange={(e) => setForm({ ...form, app: e.target.value })}>
+            <option value="*">every app</option>
+            {known.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+          , alert me when spending stays above usual for{" "}
+          <label className="sr-only" htmlFor="sp-wait">
+            Minutes
+          </label>
+          <input
+            id="sp-wait"
+            className={`${field} w-20`}
+            type="number"
+            min={1}
+            max={60}
+            value={form.wait_minutes}
+            onChange={(e) => setForm({ ...form, wait_minutes: Number(e.target.value) })}
+          />{" "}
+          minutes, but not when it costs less than ${" "}
+          <label className="sr-only" htmlFor="sp-min">
+            Dollars per hour
+          </label>
+          <input
+            id="sp-min"
+            className={`${field} w-24`}
+            type="number"
+            min={0}
+            step="any"
+            value={+(form.min_usd_per_min * 60).toFixed(4)}
+            onChange={(e) => setForm({ ...form, min_usd_per_min: Number(e.target.value) / 60 })}
+          />{" "}
+          an hour.
+        </p>
+        <div className="flex items-center gap-3">
+          <button type="submit" className="min-h-10 rounded-md bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover">
+            Save
+          </button>
+          {msg && (
+            <span role="status" className="text-muted">
+              {msg}
+            </span>
+          )}
+          {defaults && <span className="text-muted">Default: {defaults.wait_minutes} minutes.</span>}
+        </div>
       </form>
-    </section>
+    </details>
   );
 }

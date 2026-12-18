@@ -3,6 +3,7 @@
 // Connect wizard: AWS account ID -> one-click stack -> tick AI apps -> first cost.
 
 import Link from "next/link";
+import { Check, ExternalLink, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { postJSON } from "@/lib/types";
 
@@ -25,18 +26,24 @@ type Candidate = {
 };
 type Result = { function: string; ok: boolean; base_url?: string; error?: string };
 
-function Step({ n, title, done, children }: { n: number; title: string; done: boolean; children: React.ReactNode }) {
+function Step({ n, title, done, current, children }: { n: number; title: string; done: boolean; current: boolean; children: React.ReactNode }) {
   return (
-    <section className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-      <h2 className="mb-3 flex items-center gap-2 font-medium">
+    <section
+      aria-current={current ? "step" : undefined}
+      className={`rounded-xl border bg-surface p-5 ${current ? "border-primary" : "border-border"}`}
+    >
+      <h2 className="mb-3 flex items-center gap-3 font-medium">
         <span
-          className={`flex h-6 w-6 items-center justify-center rounded-full text-xs ${
-            done ? "bg-emerald-600 text-white" : "bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+          className={`flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+            done ? "bg-success-subtle text-success" : current ? "bg-primary text-primary-foreground" : "bg-surface-muted text-muted"
           }`}
         >
-          {done ? "✓" : n}
+          {done ? <Check aria-hidden className="size-4" /> : n}
         </span>
-        {title}
+        <span className="flex-1">{title}</span>
+        <span className={`text-xs font-normal ${done ? "text-success" : current ? "text-primary" : "text-muted"}`}>
+          {done ? "Done" : current ? "Now" : "Later"}
+        </span>
       </h2>
       {children}
     </section>
@@ -56,15 +63,24 @@ export default function ConnectPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const connectedAt = useRef<number | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [waitedLong, setWaitedLong] = useState(false);
 
   const checkStatus = useCallback(async () => {
     try {
       const r = await fetch(`/api/connect/status?tenant=${TENANT}`, { cache: "no-store" });
       const b = await r.json();
-      if (b.connection) setConn(b.connection);
+      if (b.connection) {
+        setConn(b.connection);
+        setAccount((a) => a || b.connection.account_id);
+        setRegion(b.connection.region);
+      }
       setDetail(b.detail ?? (b.stack_status ? `Stack: ${b.stack_status}` : null));
     } catch {
       /* keep polling */
+    } finally {
+      setLoaded(true);
     }
   }, []);
 
@@ -84,6 +100,7 @@ export default function ConnectPage() {
   useEffect(() => {
     if (!results?.some((r) => r.ok)) return;
     const names = new Set(results.filter((r) => r.ok).map((r) => r.function));
+    const long = setTimeout(() => setWaitedLong(true), 45_000);
     const id = setInterval(async () => {
       const c = await fetch(`/api/costs?tenant=${TENANT}`, { cache: "no-store" }).then((r) => r.json()).catch(() => null);
       const hit = c?.recent?.find((x: { app: string; ts_ms: number }) => names.has(x.app) && x.ts_ms >= (connectedAt.current ?? 0));
@@ -92,11 +109,16 @@ export default function ConnectPage() {
         clearInterval(id);
       }
     }, 3000);
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(id);
+      clearTimeout(long);
+    };
   }, [results]);
 
   async function start(e: React.FormEvent) {
     e.preventDefault();
+    setTouched(true);
+    if (!/^\d{12}$/.test(account.trim())) return;
     setBusy(true);
     setError(null);
     try {
@@ -143,89 +165,198 @@ export default function ConnectPage() {
     }
   }
 
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [undoError, setUndoError] = useState<string | null>(null);
+
   async function disconnect(name: string) {
-    if (!window.confirm(`Point ${name} back at its own AI address?`)) return;
-    await postJSON("/api/connect/disconnect", { tenant: TENANT, functions: [name] }).catch(() => {});
+    setConfirming(null);
+    setUndoError(null);
+    try {
+      await postJSON("/api/connect/disconnect", { tenant: TENANT, functions: [name] });
+    } catch (err) {
+      setUndoError(`${name} was not disconnected: ${err instanceof Error ? err.message : "request failed"}. It still points at the proxy.`);
+    }
     discover();
   }
+  const stillProxied = (apps ?? []).filter((a) => a.connected).map((a) => a.name);
 
   const connected = conn?.status === "connected";
-  const field = "rounded border border-zinc-300 bg-transparent px-2 py-1 dark:border-zinc-700";
+  const appsDone = !!results?.some((r) => r.ok) || !!apps?.some((a) => a.connected);
+  const current = !conn ? 1 : !connected ? 2 : !appsDone ? 3 : firstCall ? 0 : 4;
+  const validId = /^\d{12}$/.test(account.trim());
+  const idError = touched && !validId ? "Enter all 12 digits of the AWS account ID." : null;
+  const field = "h-11 rounded-md border border-border-input bg-transparent px-3";
+  const primary =
+    "inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50";
+
+  if (!loaded) {
+    return (
+      <main className="mx-auto w-full max-w-3xl space-y-4 px-4 py-6 sm:px-6" aria-busy="true">
+        <div className="h-16 animate-pulse rounded-xl bg-surface-muted" />
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="h-24 animate-pulse rounded-xl bg-surface-muted" />
+        ))}
+      </main>
+    );
+  }
+
   return (
-    <main className="mx-auto w-full max-w-3xl space-y-4 px-6 py-8">
-      <header>
-        <h1 className="text-2xl font-semibold">Connect your AWS account</h1>
-        <p className="text-sm text-zinc-500">About two minutes. No code changes, any language.</p>
-        {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
+    <main className="mx-auto w-full max-w-3xl space-y-4 px-4 py-6 sm:px-6">
+      <header className="space-y-3">
+        <h1 className="text-2xl font-semibold tracking-tight">Connect your AWS account</h1>
+        <p className="text-base">See and control what your AI apps spend, in about 2 minutes, without changing their code.</p>
+        <div className="rounded-xl border border-border bg-surface p-4 text-sm">
+          <p className="mb-2 flex items-center gap-2 font-medium">
+            <ShieldCheck aria-hidden className="size-4 text-success" /> What this changes in production
+          </p>
+          <ul className="list-disc space-y-1 pl-5 text-muted">
+            <li>Each app you tick gets one setting changed: its AI address points at a proxy in <b>your</b> account.</li>
+            <li>If our budget service can&apos;t be reached, the proxy keeps the last rules it had (or lets every call through). Your app keeps working.</li>
+            <li>When a budget runs out, new calls wait up to 5 minutes for your answer. Calls you stop get an HTTP 429 error with code <code className="font-mono text-foreground">aq_budget_reached</code>.</li>
+            <li>
+              The proxy is in the path of each connected app&apos;s AI calls: if the proxy itself fails, those calls fail. Disconnect points an
+              app straight back at its provider.
+            </li>
+            <li>
+              <b>To undo, in this order:</b> disconnect each app here (its original AI address is restored), check that its AI calls work
+              directly, then delete the stack in AWS. Deleting the stack first leaves apps pointing at a proxy that no longer exists.
+            </li>
+          </ul>
+          <details className="mt-2 text-muted">
+            <summary className="cursor-pointer text-foreground">Exactly what the stack creates and may do</summary>
+            <ul className="mt-2 list-disc space-y-1 pl-5">
+              <li>
+                <b>A proxy</b>: one Lambda function (<code className="font-mono">aq-proxy-&lt;tenant&gt;</code>, 256 MB, arm64) with its own log group.
+              </li>
+              <li>
+                <b>A role our platform can borrow</b> (<code className="font-mono">aq-connector-&lt;tenant&gt;</code>), only with your external ID, for at
+                most 1 hour. It may:
+                <ul className="mt-1 list-[circle] space-y-1 pl-5">
+                  <li>
+                    find AI apps: <code className="font-mono">lambda:ListFunctions</code>, <code className="font-mono">lambda:GetFunctionConfiguration</code>,{" "}
+                    <code className="font-mono">iam:ListAttachedRolePolicies</code>, <code className="font-mono">iam:ListRolePolicies</code>,{" "}
+                    <code className="font-mono">iam:GetRolePolicy</code>
+                  </li>
+                  <li>
+                    point an app you tick at the proxy: <code className="font-mono">lambda:UpdateFunctionConfiguration</code>
+                  </li>
+                  <li>
+                    read this stack only: <code className="font-mono">cloudformation:DescribeStacks</code>
+                  </li>
+                  <li>
+                    price GPU advice: <code className="font-mono">servicequotas:GetServiceQuota</code>, <code className="font-mono">pricing:GetProducts</code>
+                  </li>
+                </ul>
+              </li>
+              <li>
+                <b>A private S3 bucket</b> for sample requests: encrypted, public access blocked, HTTPS only, objects deleted after 30 days.
+              </li>
+            </ul>
+          </details>
+        </div>
+        {error && (
+          <p role="alert" className="text-sm text-critical">
+            {error}
+          </p>
+        )}
       </header>
 
-      <Step n={1} title="Your AWS account" done={!!conn}>
-        <form onSubmit={start} className="flex flex-wrap items-end gap-3 text-sm">
-          <label className="flex flex-col gap-1">
-            Account ID (12 digits)
-            <input className={field} value={account} onChange={(e) => setAccount(e.target.value)} placeholder="123456789012" inputMode="numeric" />
-          </label>
-          <label className="flex flex-col gap-1">
-            Region
-            <select className={field} value={region} onChange={(e) => setRegion(e.target.value)}>
-              <option value="ap-south-1">Asia Pacific (Mumbai)</option>
-              <option value="us-east-1">US East (N. Virginia)</option>
-              <option value="eu-west-1">Europe (Ireland)</option>
-            </select>
-          </label>
-          <button disabled={busy || !/^\d{12}$/.test(account.trim())} className="rounded bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700 disabled:opacity-50">
-            Continue
-          </button>
-        </form>
-        {conn && (
-          <p className="mt-2 text-sm text-zinc-500">
-            Account {conn.account_id} in {conn.region}.
+      <Step n={1} title="Your AWS account" done={!!conn} current={current === 1}>
+        {conn ? (
+          <p className="text-sm">
+            Account <span className="font-mono">{conn.account_id}</span> in {conn.region}.
           </p>
+        ) : (
+          <form onSubmit={start} noValidate className="flex flex-wrap items-start gap-3 text-sm">
+            <label className="flex flex-col gap-1">
+              Account ID (12 digits)
+              <input
+                className={`${field} ${idError ? "border-critical" : ""}`}
+                value={account}
+                onChange={(e) => setAccount(e.target.value)}
+                onBlur={() => setTouched(true)}
+                placeholder="123456789012"
+                inputMode="numeric"
+                autoComplete="off"
+                aria-invalid={!!idError}
+                aria-describedby="acct-help"
+              />
+              <span id="acct-help" className={`text-xs ${idError ? "text-critical" : "text-muted"}`}>
+                {idError ?? "Top right of the AWS console, under your name."}
+              </span>
+            </label>
+            <label className="flex flex-col gap-1">
+              Region
+              <select className={field} value={region} onChange={(e) => setRegion(e.target.value)}>
+                <option value="ap-south-1">Asia Pacific (Mumbai)</option>
+                <option value="us-east-1">US East (N. Virginia)</option>
+                <option value="eu-west-1">Europe (Ireland)</option>
+              </select>
+            </label>
+            <button
+              disabled={busy}
+              onClick={() => setTouched(true)}
+              className={`${primary} mt-5`}
+              aria-disabled={!validId}
+            >
+              {busy ? "Starting…" : "Continue"}
+            </button>
+          </form>
         )}
       </Step>
 
-      <Step n={2} title="Create our stack in your account (one click)" done={connected}>
-        {link ? (
-          <div className="space-y-2 text-sm">
-            <a href={link} target="_blank" rel="noreferrer" className="inline-block rounded bg-amber-500 px-3 py-1.5 font-medium text-black hover:bg-amber-400">
-              Open in AWS Console →
+      <Step n={2} title="Create our stack in your account" done={connected} current={current === 2}>
+        {connected ? (
+          <p className="text-sm">
+            Stack ready. Proxy running in {conn?.region}
+            {conn?.proxy_base_url && (
+              <>
+                {" "}
+                at <span className="break-all font-mono text-xs">{conn.proxy_base_url}</span>
+              </>
+            )}
+            .
+          </p>
+        ) : link ? (
+          <div className="space-y-3 text-sm">
+            <p className="text-muted">The stack creates three things, all removable by deleting the stack:</p>
+            <ul className="list-disc space-y-1 pl-5">
+              <li>the proxy (an AWS Lambda function with a function URL)</li>
+              <li>a role our platform can assume, only with your stack&apos;s secret ID, to read Lambda settings and change the AI address of apps you tick</li>
+              <li>a small S3 bucket for the proxy&apos;s files</li>
+            </ul>
+            <a href={link} target="_blank" rel="noreferrer" className={primary}>
+              Open in AWS Console <ExternalLink aria-hidden className="size-4" />
             </a>
-            <p className="text-zinc-500">
-              Press <b>Create stack</b> there. It adds our proxy, a permission role only our platform can use (with your secret ID), and a
-              small bucket. You can remove it all by deleting the stack.
+            <p className="text-muted">
+              Press <b>Create stack</b> there. It usually takes 1–2 minutes. {detail && <span>({detail})</span>} This page updates by itself.
             </p>
           </div>
         ) : (
-          !connected && <p className="text-sm text-zinc-500">Enter your account ID first.</p>
+          <p className="text-sm text-muted">After step 1.</p>
         )}
-        <p className="mt-2 text-sm">
-          {connected ? (
-            <span className="text-emerald-600">Connected. Proxy ready.</span>
-          ) : conn ? (
-            <span className="text-zinc-500">Waiting for the stack… {detail}</span>
-          ) : null}
-        </p>
       </Step>
 
-      <Step n={3} title="Choose your AI apps" done={!!results?.some((r) => r.ok)}>
+      <Step n={3} title="Choose your AI apps" done={appsDone} current={current === 3}>
         {!connected ? (
-          <p className="text-sm text-zinc-500">Available once the stack is ready.</p>
+          <p className="text-sm text-muted">After the stack is ready.</p>
         ) : !apps ? (
-          <button onClick={discover} disabled={busy} className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
+          <button onClick={discover} disabled={busy} className={primary}>
             {busy ? "Looking…" : "Find AI apps"}
           </button>
         ) : (
           <div className="space-y-3 text-sm">
-            <p className="text-zinc-500">
-              Found {apps.filter((a) => a.recommended).length} likely AI apps among {apps.length} Lambda functions. Ticked ones get one setting
-              changed: their AI address now goes through our proxy.
+            <p className="text-muted">
+              Found {apps.filter((a) => a.recommended).length} likely AI apps among {apps.length} Lambda functions. Ticked ones get their AI address
+              pointed at the proxy.
             </p>
-            <ul className="divide-y divide-zinc-100 dark:divide-zinc-900">
+            <ul className="divide-y divide-border">
               {apps.map((a) => (
-                <li key={a.name} className="flex items-start gap-3 py-2">
+                <li key={a.name} className="flex flex-wrap items-start gap-3 py-3">
                   <input
+                    id={`fn-${a.name}`}
                     type="checkbox"
-                    className="mt-1"
+                    className="mt-0.5 size-5 accent-[var(--primary)]"
                     disabled={a.connected}
                     checked={a.connected || ticked.has(a.name)}
                     onChange={(e) => {
@@ -235,34 +366,60 @@ export default function ConnectPage() {
                       setTicked(next);
                     }}
                   />
-                  <div className="flex-1">
-                    <div className="font-medium">
-                      {a.name} <span className="font-normal text-zinc-500">· Lambda · {a.language}</span>
-                    </div>
-                    <div className="text-xs text-zinc-500">{a.clues.join(" · ")}</div>
-                  </div>
+                  <label htmlFor={`fn-${a.name}`} className="min-w-0 flex-1 cursor-pointer">
+                    <span className="block font-medium">
+                      {a.name} <span className="font-normal text-muted">· Lambda · {a.language}</span>
+                    </span>
+                    <span className="block text-xs text-muted">
+                      {a.clues.length ? a.clues.join(" · ") : "Not ticked: no AI library or AI key found in its settings."}
+                    </span>
+                  </label>
                   {a.connected && (
                     <span className="flex items-center gap-2">
-                      <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">Connected</span>
-                      <button onClick={() => disconnect(a.name)} className="text-xs underline">
-                        Disconnect
-                      </button>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-success-subtle px-2 py-0.5 text-xs font-medium text-success">
+                        <Check aria-hidden className="size-3.5" /> Connected
+                      </span>
+                      {confirming === a.name ? (
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span>Point it back at its own AI address?</span>
+                          <button
+                            onClick={() => disconnect(a.name)}
+                            className="min-h-10 rounded-md bg-destructive px-3 font-medium text-primary-foreground hover:bg-destructive-hover"
+                          >
+                            Disconnect
+                          </button>
+                          <button onClick={() => setConfirming(null)} className="min-h-10 rounded-md px-3 hover:bg-surface-muted">
+                            Cancel
+                          </button>
+                        </span>
+                      ) : (
+                        <button onClick={() => setConfirming(a.name)} className="min-h-10 px-2 text-xs underline">
+                          Disconnect
+                        </button>
+                      )}
                     </span>
                   )}
                 </li>
               ))}
             </ul>
-            <button
-              onClick={connectApps}
-              disabled={busy || ticked.size === 0}
-              className="rounded bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-            >
+            {undoError && (
+              <p role="alert" className="text-sm text-critical">
+                {undoError}
+              </p>
+            )}
+            {stillProxied.length > 0 && (
+              <p className="text-sm text-muted">
+                Before deleting the stack, disconnect {stillProxied.length === 1 ? "this app" : `these ${stillProxied.length} apps`}: they still
+                point at the proxy ({stillProxied.join(", ")}).
+              </p>
+            )}
+            <button onClick={connectApps} disabled={busy || ticked.size === 0} className={primary}>
               Connect {ticked.size} app{ticked.size === 1 ? "" : "s"}
             </button>
             {results && (
               <ul className="text-xs">
                 {results.map((r) => (
-                  <li key={r.function} className={r.ok ? "text-emerald-600" : "text-red-600"}>
+                  <li key={r.function} className={r.ok ? "text-success" : "text-critical"}>
                     {r.function}: {r.ok ? "connected" : r.error}
                   </li>
                 ))}
@@ -272,18 +429,24 @@ export default function ConnectPage() {
         )}
       </Step>
 
-      <Step n={4} title="First AI call" done={!!firstCall}>
+      <Step n={4} title="First AI call" done={!!firstCall} current={current === 4}>
         {firstCall ? (
           <p className="text-sm">
-            ✅ Saw the first AI call from <b>{firstCall}</b>.{" "}
-            <Link href="/" className="underline">
-              See your costs →
+            Saw the first AI call from <b>{firstCall}</b>.{" "}
+            <Link href="/" className="font-medium text-primary underline">
+              See your costs
             </Link>
           </p>
-        ) : results?.some((r) => r.ok) ? (
-          <p className="text-sm text-zinc-500">Waiting for the first AI call… use your app as usual.</p>
+        ) : appsDone ? (
+          <div className="space-y-2 text-sm">
+            <p className="text-muted">Waiting for the first AI call. Use a connected app as usual; costs show up within seconds.</p>
+            {waitedLong && <p className="text-muted">Nothing yet. An app that isn&apos;t used right now won&apos;t send a call until someone uses it.</p>}
+            <Link href="/" className="inline-block font-medium text-primary underline">
+              Go to Overview now
+            </Link>
+          </div>
         ) : (
-          <p className="text-sm text-zinc-500">After connecting, costs appear here within seconds of the first AI call.</p>
+          <p className="text-sm text-muted">After step 3.</p>
         )}
       </Step>
     </main>
