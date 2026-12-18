@@ -2,8 +2,8 @@
 // account. It creates:
 //   - our proxy, as a Lambda function with a URL (answers stream back);
 //   - a permission role our platform may borrow, only with this customer's
-//     external ID, to find AI apps and change their AI address setting;
-//   - a small bucket for sample requests (pre-launch cost checks, later).
+//     external ID, to find AI apps, change their AI address setting, and (when
+//     an admin asks) go back to an earlier version;
 //
 // Apps point their OPENAI_BASE_URL at the ProxyBaseUrl output (the Connect
 // wizard does this for them).
@@ -16,7 +16,6 @@ import (
 	"github.com/aws/aws-cdk-go/awscdk/v2/awsiam"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awslambda"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awslogs"
-	"github.com/aws/aws-cdk-go/awscdk/v2/awss3"
 	"github.com/aws/constructs-go/constructs/v10"
 	"github.com/aws/jsii-runtime-go"
 )
@@ -97,15 +96,30 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	role.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 		Sid: jsii.String("FindAiApps"),
 		Actions: jsii.Strings(
-			"lambda:ListFunctions", "lambda:GetFunctionConfiguration",
+			"lambda:ListFunctions", "lambda:GetFunctionConfiguration", "lambda:ListAliases", "lambda:ListVersionsByFunction",
+			"ecs:ListClusters", "ecs:ListServices", "ecs:DescribeServices", "ecs:DescribeTaskDefinition", "ecs:ListTaskDefinitions",
 			"iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:GetRolePolicy",
 		),
 		Resources: jsii.Strings("*"),
 	}))
 	role.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
-		Sid:       jsii.String("PointAppsAtProxy"),
-		Actions:   jsii.Strings("lambda:UpdateFunctionConfiguration"),
+		// Change an app's AI address, or go back to an earlier version of it. A
+		// Lambda alias and an ECS service need a new version for a new setting.
+		// We cannot upload code: there is no permission for that here.
+		Sid: jsii.String("PointAppsAtProxyAndRollBack"),
+		Actions: jsii.Strings(
+			"lambda:UpdateFunctionConfiguration", "lambda:PublishVersion", "lambda:UpdateAlias",
+			"ecs:RegisterTaskDefinition", "ecs:TagResource", "ecs:UpdateService",
+		),
 		Resources: jsii.Strings("*"),
+	}))
+	role.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+		// A new ECS revision keeps the roles the service already has; AWS asks
+		// for this permission to hand them over, and only to ECS containers.
+		Sid:        jsii.String("KeepContainerRoles"),
+		Actions:    jsii.Strings("iam:PassRole"),
+		Resources:  jsii.Strings("*"),
+		Conditions: &map[string]interface{}{"StringEquals": map[string]interface{}{"iam:PassedToService": "ecs-tasks.amazonaws.com"}},
 	}))
 	role.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 		Sid:       jsii.String("ReadThisStack"),
@@ -117,15 +131,6 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 		Actions:   jsii.Strings("servicequotas:GetServiceQuota", "pricing:GetProducts"),
 		Resources: jsii.Strings("*"),
 	}))
-
-	// --- sample requests bucket ---
-	awss3.NewBucket(stack, jsii.String("Samples"), &awss3.BucketProps{
-		Encryption:        awss3.BucketEncryption_S3_MANAGED,
-		BlockPublicAccess: awss3.BlockPublicAccess_BLOCK_ALL(),
-		EnforceSSL:        jsii.Bool(true),
-		RemovalPolicy:     awscdk.RemovalPolicy_DESTROY,
-		LifecycleRules:    &[]*awss3.LifecycleRule{{Expiration: awscdk.Duration_Days(jsii.Number(30))}},
-	})
 
 	// The function URL ends with "/"; apps use <url>s/<secret> as their base.
 	awscdk.NewCfnOutput(stack, jsii.String("ProxyBaseUrl"), &awscdk.CfnOutputProps{

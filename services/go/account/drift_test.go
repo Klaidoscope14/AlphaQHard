@@ -22,12 +22,9 @@ func TestCheckDrift(t *testing.T) {
 		{"customer added our line to their own code", sha2, AppOK, map[string]string{BaseURLVar: ProxyURLFor(px, "shop", "release-7")}},
 		{"no settings at all", sha1, AppDisconnected, nil},
 	} {
-		if got, _ := CheckDrift(c.env, px, "shop", c.sha); got != c.want {
+		if got := CheckDrift(c.env, px, "shop", CodeVersion(c.sha)); got != c.want {
 			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
 		}
-	}
-	if _, v := CheckDrift(connected, px, "shop", sha2); v != "v-fffffff" {
-		t.Fatalf("version %s", v)
 	}
 }
 

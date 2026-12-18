@@ -48,13 +48,14 @@ const (
 var tableNames = []string{
 	"usage_events", "cost_by_minute", "budgets", "limit_state", "decisions",
 	"alerts", "detection_state", "detection_settings", "connections", "api_keys", "leases",
+	"loops", "cost_tests", "changes",
 }
 
 var (
 	// DynamoDB deletes rows here once their `ttl` passes.
-	expiring = map[string]bool{"usage_events": true, "alerts": true, "decisions": true, "leases": true}
+	expiring = map[string]bool{"usage_events": true, "alerts": true, "decisions": true, "leases": true, "loops": true, "changes": true}
 	// Restorable to any second of the last 35 days: people's choices, not recomputable.
-	backedUp = map[string]bool{"budgets": true, "decisions": true, "connections": true, "api_keys": true}
+	backedUp = map[string]bool{"budgets": true, "decisions": true, "connections": true, "api_keys": true, "changes": true}
 )
 
 type service struct {
@@ -295,9 +296,9 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	services := []service{
 		{name: "ingestion", port: 8081, copies: n, health: binary, cpu: 256, memMiB: 512, image: rustImg("ingestion"), tables: []string{"usage_events"}, reads: []string{"api_keys"},
 			env: map[string]string{"INGEST_LISTEN": "0.0.0.0:8081"}},
-		{name: "cost", port: 8082, copies: n, health: binary, cpu: 256, memMiB: 512, image: rustImg("cost"), tables: []string{"usage_events", "cost_by_minute", "leases"}, stream: true,
+		{name: "cost", port: 8082, copies: n, health: binary, cpu: 256, memMiB: 512, image: rustImg("cost"), tables: []string{"usage_events", "cost_by_minute", "leases", "loops", "cost_tests"}, stream: true,
 			env: map[string]string{"COST_LISTEN": "0.0.0.0:8082", "AQ_METRICS": "1"}},
-		{name: "limit", port: 8083, copies: n, health: binary, cpu: 256, memMiB: 512, image: rustImg("limit"), tables: []string{"budgets", "limit_state", "leases"}, reads: []string{"api_keys"},
+		{name: "limit", port: 8083, copies: n, health: binary, cpu: 256, memMiB: 512, image: rustImg("limit"), tables: []string{"budgets", "limit_state", "leases", "loops", "cost_tests", "changes"}, reads: []string{"api_keys"},
 			env: map[string]string{"LIMIT_LISTEN": "0.0.0.0:8083", "COST_URL": url("cost", 8082), "CONTROL_URL": url("control", 8084), "NOTIFY_URL": url("notification", 8085)}},
 		{name: "control", port: 8084, copies: n, health: binary, cpu: 256, memMiB: 512, image: goImg("control"), tables: []string{"decisions"},
 			env: map[string]string{"CONTROL_LISTEN": "0.0.0.0:8084", "LIMIT_URL": url("limit", 8083), "NOTIFY_URL": url("notification", 8085)}},
@@ -308,9 +309,9 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 			extra: []awsiam.PolicyStatement{awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 				Actions: jsii.Strings("pricing:GetProducts", "servicequotas:GetServiceQuota"), Resources: jsii.Strings("*"),
 			})}},
-		{name: "account", port: 8088, copies: 1, health: binary, cpu: 256, memMiB: 512, image: goImg("account"), tables: []string{"connections", "api_keys"},
+		{name: "account", port: 8088, copies: 1, health: binary, cpu: 256, memMiB: 512, image: goImg("account"), tables: []string{"connections", "api_keys", "changes"},
 			env: map[string]string{"ACCOUNT_LISTEN": "0.0.0.0:8088", "PLATFORM_ACCOUNT_ID": *stack.Account(), "PLATFORM_API_URL": apiURL,
-				"CUSTOMER_TEMPLATE_URL": templateURL, "UPSTREAM_BASE_URL": hiveBase, "NOTIFY_URL": url("notification", 8085)},
+				"CUSTOMER_TEMPLATE_URL": templateURL, "UPSTREAM_BASE_URL": hiveBase, "NOTIFY_URL": url("notification", 8085), "LIMIT_URL": url("limit", 8083)},
 			extra: []awsiam.PolicyStatement{awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 				// Only roles made by our customer stack, and only with the customer's external ID.
 				Actions: jsii.Strings("sts:AssumeRole"), Resources: jsii.Strings("arn:aws:iam::*:role/aq-connector-*"),
@@ -431,6 +432,7 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	// For customer proxies.
 	events := route("/v1/events", awsapigatewayv2.HttpMethod_POST, "ingestion")
 	rules := route("/v1/rules", awsapigatewayv2.HttpMethod_GET, "limit")
+	route("/v1/tests/claim", awsapigatewayv2.HttpMethod_POST, "limit")
 	// Proxies call these two for every customer request, so they get more room.
 	busy := map[string]interface{}{"ThrottlingRateLimit": 300, "ThrottlingBurstLimit": 600, "DetailedMetricsEnabled": true}
 	stage.SetRouteSettings(map[string]interface{}{"POST /v1/events": busy, "GET /v1/rules": busy})

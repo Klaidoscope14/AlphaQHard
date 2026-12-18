@@ -18,8 +18,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
-	"github.com/aws/aws-sdk-go-v2/service/lambda"
-	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	"github.com/aws/smithy-go"
 )
 
@@ -42,18 +40,16 @@ type App struct {
 	StatusSinceMs int64  `json:"status_since_ms"`
 }
 
-// CheckDrift compares an app's settings and code with what we set up.
-func CheckDrift(env map[string]string, proxyBase, app, codeSha256 string) (status, version string) {
-	version = CodeVersion(codeSha256)
-	base := strings.TrimRight(proxyBase, "/") + "/"
-	if !strings.HasPrefix(env[BaseURLVar], base) {
-		return AppDisconnected, version
+// CheckDrift compares an app's settings and version with what we set up.
+func CheckDrift(env map[string]string, proxyBase, app, version string) string {
+	if !goesThroughProxy(env, proxyBase) {
+		return AppDisconnected
 	}
 	// Without our marker the customer sets the address, and so the version, themselves.
 	if _, ours := env[ConnectedVar]; ours && env[BaseURLVar] != ProxyURLFor(proxyBase, app, version) {
-		return AppNewVersion, version
+		return AppNewVersion
 	}
-	return AppOK, version
+	return AppOK
 }
 
 // driftMessage is the alert for a change of state ("" = nothing worth an alert).
@@ -134,29 +130,25 @@ func (s *server) forgetApp(ctx context.Context, tenant, fn string) error {
 
 // checkApp looks at one app in the customer's account. ok is false when there
 // is no clear answer yet (an update in progress, or AWS could not be asked).
-func (s *server) checkApp(ctx context.Context, lc *lambda.Client, c Connection, a App) (next App, ok bool) {
+func (s *server) checkApp(ctx context.Context, t target, c Connection, a App) (next App, ok bool) {
 	next = a
-	got, err := lc.GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(a.Function)})
-	var gone *lambdatypes.ResourceNotFoundException
+	now, err := t.Read(ctx)
 	var api smithy.APIError
 	switch {
-	case errors.As(err, &gone):
+	case errors.Is(err, errGone):
 		next.Status = AppMissing
 	case errors.As(err, &api) && strings.Contains(api.ErrorCode(), "AccessDenied"):
 		next.Status = AppNoAccess
 	case err != nil:
 		slog.Warn("could not check app", "tenant", c.Tenant, "function", a.Function, "err", err)
 		return a, false
-	case got.LastUpdateStatus == lambdatypes.LastUpdateStatusInProgress:
+	case now.Busy:
 		return a, false
 	default:
-		vars := map[string]string{}
-		if got.Environment != nil && got.Environment.Variables != nil {
-			vars = got.Environment.Variables
-		}
-		next.Status, next.Version = CheckDrift(vars, c.ProxyBaseURL, a.Function, aws.ToString(got.CodeSha256))
+		next.Version = now.Version
+		next.Status = CheckDrift(now.Env, c.ProxyBaseURL, Label(a.Function), now.Version)
 		if next.Status == AppNewVersion && a.AutoVersion {
-			if err := setEnv(ctx, lc, got, ConnectEnv(vars, c.ProxyBaseURL, a.Function, next.Version)); err != nil {
+			if err := t.Write(ctx, now, ConnectEnv(now.Env, c.ProxyBaseURL, Label(a.Function), now.Version)); err != nil {
 				slog.Warn("could not update version label", "function", a.Function, "err", err)
 			} else {
 				next.Status = AppOK
@@ -177,9 +169,9 @@ func (s *server) checkTenant(ctx context.Context, tenant string) error {
 	if err != nil || len(apps) == 0 {
 		return err
 	}
-	lc := lambda.NewFromConfig(s.customerConfig(c))
+	cfg := s.customerConfig(c)
 	for _, a := range apps {
-		next, ok := s.checkApp(ctx, lc, c, a)
+		next, ok := s.checkApp(ctx, targetIn(cfg, a.Function), c, a)
 		if !ok {
 			continue
 		}
@@ -194,8 +186,8 @@ func (s *server) checkTenant(ctx context.Context, tenant string) error {
 		}
 		if saved && next.Status != a.Status {
 			slog.Info("app state changed", "tenant", tenant, "function", a.Function, "from", a.Status, "to", next.Status)
-			if level, msg := driftMessage(a.Function, a.Status, next.Status); msg != "" {
-				s.alert(ctx, tenant, a.Function, level, "drift", msg)
+			if level, msg := driftMessage(Label(a.Function), a.Status, next.Status); msg != "" {
+				s.alert(ctx, tenant, Label(a.Function), level, "drift", msg)
 			}
 		}
 	}
@@ -260,12 +252,14 @@ func (s *server) listApps(w http.ResponseWriter, r *http.Request) {
 	}
 	type view struct {
 		App
+		Title   string `json:"title"`
+		Kind    string `json:"kind"`
 		Setting string `json:"setting"`
 		Value   string `json:"value"`
 	}
 	out := make([]view, 0, len(apps))
 	for _, a := range apps {
-		out = append(out, view{a, BaseURLVar, ProxyURLFor(c.ProxyBaseURL, a.Function, a.Version)})
+		out = append(out, view{a, Label(a.Function), kindOf(a.Function), BaseURLVar, ProxyURLFor(c.ProxyBaseURL, Label(a.Function), a.Version)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
 }

@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aq_types::{AppMode, AppRule, EventBatch, Rules, UsageEvent};
+use aq_types::{AppMode, AppRule, EventBatch, LoopRule, Rules, TEST_VERSION, TestRule, UsageEvent};
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::header;
@@ -109,6 +109,7 @@ async fn harness_full(ingest_up: bool, limit_up: bool, secret: Option<&str>, lam
     };
 
     let rules: Arc<Mutex<Rules>> = Arc::default();
+    let claims = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let limit = {
         let rules = rules.clone();
         serve(Router::new().route(
@@ -116,6 +117,14 @@ async fn harness_full(ingest_up: bool, limit_up: bool, secret: Option<&str>, lam
             axum::routing::get(move || {
                 let r = rules.lock().unwrap().clone();
                 async move { Json(r) }
+            }),
+        )
+        .route(
+            "/v1/tests/claim",
+            post(move || {
+                // Two calls to give out, then no more.
+                let go = claims.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2;
+                async move { Json(json!({"go": go})) }
             }),
         ))
         .await
@@ -475,4 +484,88 @@ async fn queued_usage_is_sent_on_shutdown() {
     server.await.unwrap().unwrap();
     tokio::time::timeout(Duration::from_secs(5), sender.unwrap()).await.unwrap().unwrap();
     assert_eq!(h.events.lock().unwrap().len(), 1);
+}
+
+/// An agent that called the same tool `times` times and got the same result.
+fn stuck(times: usize) -> Value {
+    let mut m = vec![json!({"role": "user", "content": "where is my order?"})];
+    for i in 0..times {
+        m.push(json!({"role": "assistant", "tool_calls": [{"id": format!("c{i}"), "type": "function",
+            "function": {"name": "find_order", "arguments": "{\"id\": 7}"}}]}));
+        m.push(json!({"role": "tool", "tool_call_id": format!("c{i}"), "content": "not found"}));
+    }
+    json!({"model": "deepseek", "messages": m})
+}
+
+async fn send_body(h: &Harness, body: &Value) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", h.proxy))
+        .header("x-aq-app", "bot")
+        .json(body)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn loops_are_reported_but_continue_unless_the_owner_says_stop() {
+    let h = harness(true).await;
+    assert_eq!(send_body(&h, &stuck(9)).await.status(), 200, "by default nothing is stopped");
+    let found = wait_for_events(&h, 1).await[0].loop_info.clone().unwrap();
+    assert_eq!((found.tool.as_str(), found.repeats, found.cut), ("find_order", 9, false));
+
+    // The owner stops this loop.
+    h.rules.lock().unwrap().loops = LoopRule { cut: vec![found.id.clone()], ..Default::default() };
+    rules_settle().await;
+    let r = send_body(&h, &stuck(10)).await;
+    assert_eq!((r.status().as_u16(), r.headers()["x-should-retry"].to_str().unwrap()), (400, "false"));
+    assert_eq!(r.json::<Value>().await.unwrap()["error"]["code"], "aq_loop_stopped");
+    assert_eq!(h.seen.bodies.lock().unwrap().len(), 1, "the provider was not called");
+    let ev = wait_for_events(&h, 2).await.pop().unwrap();
+    assert!(ev.loop_info.is_some_and(|l| l.cut && l.id == found.id) && ev.usage.output_tokens == 0);
+
+    // The same agent, not stuck (any more), is served.
+    assert_eq!(send_body(&h, &stuck(2)).await.status(), 200);
+}
+
+#[tokio::test]
+async fn loops_stop_by_themselves_if_the_owner_chose_that() {
+    let h = harness(true).await;
+    h.set_rule("bot", AppRule { loops: Some(LoopRule { at: 4, cut_all: true, cut: vec![] }), ..Default::default() });
+    rules_settle().await;
+    assert_eq!(send_body(&h, &stuck(3)).await.status(), 200);
+    assert_eq!(send_body(&h, &stuck(4)).await.status(), 400);
+}
+
+async fn a_cost_test(lambda: bool) {
+    let h = harness_full(true, true, None, lambda).await;
+    let test = TestRule { id: "t-1".into(), from: "big".into(), model: "small".into(), max_tokens: None };
+    h.set_rule("bot", AppRule { test: Some(test), ..Default::default() });
+    rules_settle().await;
+    for _ in 0..4 {
+        let r = send(&h, "bot", "big").await;
+        assert_eq!(r.status(), 200);
+        let _ = r.bytes().await.unwrap();
+    }
+    send(&h, "bot", "another-model").await.bytes().await.unwrap();
+    let events = wait_for_events(&h, 7).await;
+    let (copies, own): (Vec<_>, Vec<_>) = events.iter().partition(|e| e.test.is_some());
+    assert_eq!((own.len(), copies.len()), (5, 2), "only as many copies as the platform allowed");
+    for c in copies {
+        assert_eq!((c.model.as_str(), c.version.as_str(), c.app.as_str()), ("small", TEST_VERSION, "bot"));
+        let of = own.iter().find(|e| e.event_id == c.test.as_ref().unwrap().copy_of).expect("paired with the app's call");
+        assert_eq!(of.model, "big");
+    }
+    let bodies = h.seen.bodies.lock().unwrap();
+    assert!(bodies.iter().filter(|b| b["model"] == "small").all(|b| b.get("stream").is_none()));
+}
+
+#[tokio::test]
+async fn a_cost_test_copies_a_few_calls_and_leaves_the_app_alone() {
+    a_cost_test(false).await;
+}
+
+#[tokio::test]
+async fn a_cost_test_works_in_lambda_mode() {
+    a_cost_test(true).await;
 }

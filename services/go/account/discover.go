@@ -1,6 +1,6 @@
 package main
 
-// Pure logic for the Connect wizard: scoring Lambda functions for AI clues,
+// Pure logic for the Connect wizard: scoring apps for AI clues,
 // changing their AI address setting, and building the CloudFormation link.
 // No AWS calls here, so it is easy to test.
 
@@ -29,7 +29,7 @@ var aiKeyNames = []string{"HIVE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
 
 var aiNameWords = regexp.MustCompile(`(?i)(^|[-_.])(ai|agent|agents|chat|bot|llm|gpt|assistant|copilot|rag|genai)([-_.]|$)`)
 
-// Clues are what we know about one function, gathered by the caller.
+// Clues are what we know about one app, gathered by the caller.
 type Clues struct {
 	Name       string
 	Runtime    string
@@ -39,7 +39,9 @@ type Clues struct {
 
 // Candidate is one function as shown in the wizard.
 type Candidate struct {
-	Name        string   `json:"name"`
+	Name        string   `json:"name"` // id we use: function name, or ecs:<cluster>/<service>
+	Title       string   `json:"title"`
+	Kind        string   `json:"kind"`
 	Runtime     string   `json:"runtime"`
 	Language    string   `json:"language"`
 	Score       int      `json:"score"`
@@ -50,6 +52,9 @@ type Candidate struct {
 
 // Strong clues are worth 3; a name hint is worth 1. Pre-ticked at 3 or more.
 const recommendAt = 3
+
+// ecsRuntime stands for "whatever is in the container".
+const ecsRuntime = "ecs"
 
 func language(runtime string) string {
 	switch {
@@ -65,6 +70,8 @@ func language(runtime string) string {
 		return "Ruby"
 	case strings.HasPrefix(runtime, "provided"):
 		return "custom (e.g. Go, Rust)"
+	case runtime == ecsRuntime:
+		return "container"
 	case runtime == "":
 		return "container image"
 	}
@@ -73,7 +80,7 @@ func language(runtime string) string {
 
 // Score rates how likely a function is to call AI models.
 func Score(c Clues, connected bool) Candidate {
-	out := Candidate{Name: c.Name, Runtime: c.Runtime, Language: language(c.Runtime), Connected: connected}
+	out := Candidate{Name: c.Name, Title: Label(c.Name), Kind: kindOf(c.Name), Runtime: c.Runtime, Language: language(c.Runtime), Connected: connected}
 	names := map[string]bool{}
 	for _, n := range c.EnvNames {
 		names[strings.ToUpper(n)] = true
@@ -92,7 +99,7 @@ func Score(c Clues, connected bool) Candidate {
 		out.Score += 3
 		out.Clues = append(out.Clues, "permission to call Amazon Bedrock models")
 	}
-	if aiNameWords.MatchString(c.Name) {
+	if aiNameWords.MatchString(Label(c.Name)) {
 		out.Score++
 		out.Clues = append(out.Clues, "name suggests AI")
 	}

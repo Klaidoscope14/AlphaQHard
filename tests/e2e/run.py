@@ -10,7 +10,10 @@ control and cost) on their own ports, then checks:
   3. budget reached -> hold -> Continue lets the waiting request through
   4. a Continue that is too small asks again
   5. nobody answers -> the owner's default applies, once
-  6. the active copy of each service is killed -> the other takes over
+  6. an agent stuck in a loop is reported, and stopped only when told to
+  7. a cost test copies the right number of calls and compares them
+  8. changes are written down and can be undone
+  9. the active copy of each service is killed -> the other takes over
 
 Build first (`make e2e` does): cargo build, go build into .dev/bin.
 """
@@ -31,19 +34,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 KEY, ACME_KEY = "e2e-internal-key", "aqk_e2e_acme"
-MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"  # $0.30 in, $1.20 out per 1M tokens
+MODEL, CHEAP = "deepseek-ai/deepseek-v4.1-flash-1017", "zai-org/glm-5.3-flash"
+PRICES = json.loads((REPO / "config" / "prices.json").read_text())["hive"]
 TOKENS = {"prompt_tokens": 1000, "completion_tokens": 1000}
-COST = (1000 * 0.30 + 1000 * 1.20) / 1e6  # $0.0015 a request
+COST = (1000 * PRICES[MODEL]["input"] + 1000 * PRICES[MODEL]["output"]) / 1e6  # a request on MODEL
+CHEAP_COST = (1000 * PRICES[CHEAP]["input"] + 1000 * PRICES[CHEAP]["output"]) / 1e6
 procs: dict[str, subprocess.Popen] = {}
 logs = pathlib.Path(tempfile.mkdtemp(prefix="aq-e2e-"))
 provider_calls = 0
+provider_cost = 0.0  # what those calls should come to
 
 
 class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
-        global provider_calls
-        self.rfile.read(int(self.headers["content-length"]))
+        global provider_calls, provider_cost
+        asked = json.loads(self.rfile.read(int(self.headers["content-length"])))
         provider_calls += 1
+        provider_cost += CHEAP_COST if asked["model"] == CHEAP else COST
         body = json.dumps({"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}], "usage": TOKENS}).encode()
         self.send_response(200)
         self.send_header("content-type", "application/json")
@@ -276,16 +283,66 @@ def run(ddb: str) -> None:
     check(len([a for a in alerts("decision") if a["app"] == "quiet-bot"]) == 1, "two copies of control, one decision alert")
     check(len([a for a in alerts("limit_hold") if a["app"] == "quiet-bot"]) == 1, "two copies of limit, one hold alert")
 
-    print("6. the active copies die")
+    print("6. a looping agent")
+
+    def stuck(times):
+        m = [{"role": "user", "content": "where is my order?"}]
+        for i in range(times):
+            m += [{"role": "assistant", "tool_calls": [{"id": f"c{i}", "type": "function", "function": {"name": "find_order", "arguments": "{}"}}]},
+                  {"role": "tool", "tool_call_id": f"c{i}", "content": "not found"}]  # fmt: skip
+        return call("POST", url["proxy"] + "/v1/chat/completions", {"model": MODEL, "messages": m}, x_aq_app="agent")
+
+    for i in range(1, 7):
+        check(stuck(i)[0] == 200, f"repeat {i} goes through") if i in (1, 6) else stuck(i)
+    told = wait("the loop alert", lambda: alerts("loop"))
+    loop = next(x for x in call("GET", url["limit"] + "/v1/loops?tenant=acme")[1]["loops"] if x["app"] == "agent")
+    wait("its cost to add up", lambda: abs(call("GET", url["limit"] + "/v1/loops?tenant=acme")[1]["loops"][0]["cost_usd"] - 5 * COST) < 1e-9)
+    check(told[0]["extra"]["loop_id"] == loop["id"], "the owner is asked, with what the repeats cost")
+    stop = lambda **who: call("POST", url["limit"] + "/v1/loops/stop", {"tenant": "acme", "id": loop["id"]}, **who)[0]  # noqa: E731
+    check(stop(x_aq_user="ravi", x_aq_roles="viewer") == 403, "a viewer cannot stop it")
+    check(stop(**admin) == 200, "an admin can")
+    check(len(wait("the answer to be announced", lambda: alerts("loop_stopped"))) == 1, "everyone sees it was stopped")
+    status, r = wait("the proxy to learn", lambda: (lambda a: a if a[0] == 400 else None)(stuck(7)))
+    check(r["error"]["code"] == "aq_loop_stopped", "the stuck agent is refused")
+    check(stuck(1)[0] == 200, "the same agent works again once it is not stuck")
+    check(len(alerts("loop")) == 1, "two copies of limit, one loop alert")
+
+    print("7. a cost test")
+    start_test = lambda **kw: call("POST", url["limit"] + "/v1/tests", {"tenant": "acme", "app": "shop", "from": MODEL, "to": CHEAP, "calls": 10, "cap_usd": 1, **kw}, **admin)  # noqa: E731, E501
+    check(start_test(to="unknown/model")[0] == 409, "refused without a price, as the cap could not be kept")
+    status, r = start_test()
+    check(status == 200, "a test starts")
+    check(start_test()[0] == 409, "only one at a time for an app")
+    time.sleep(1)  # let the proxy fetch the rule
+    many = [threading.Thread(target=ask, args=("shop",)) for _ in range(25)]
+    [t.start() for t in many]
+    [t.join(30) for t in many]
+    done = wait("the test to finish", lambda: next(t for t in call("GET", url["limit"] + "/v1/tests?tenant=acme")[1]["tests"] if t["status"] == "done"))
+    check((done["claimed"], done["finished"]) == (10, 10), "25 calls at once, exactly 10 copied")
+    check(abs(done["spent_usd"] - 10 * CHEAP_COST) < 1e-9, "the test's own spending is right")
+    _, res = call("GET", url["cost"] + f"/v1/test-result?tenant=acme&test={done['id']}&from_ms={done['created_ms']}&to_ms={int(time.time() * 1000)}")
+    check(res["pairs"] == 10 and abs(res["saving_pct"] - (1 - CHEAP_COST / COST) * 100) < 1e-6, f"measured saving: {res['saving_pct']:.0f}%")
+
+    print("8. history and undo")
+    switch = lambda to: call("POST", url["control"] + "/v1/manage", {"tenant": "acme", "app": "shop", "action": "switch_model", "from": MODEL, "to": to}, **admin)  # noqa: E731, E501
+    check(switch(CHEAP)[0] == 200 and app_state("shop")["model_switch"] == {MODEL: CHEAP}, "switched to the tested model")
+    changes = call("GET", url["limit"] + "/v1/changes?tenant=acme")[1]["changes"]
+    check(changes[0]["user"] == "asha" and CHEAP in changes[0]["summary"], "written down, with who did it")
+    undo = lambda id, **who: call("POST", url["limit"] + "/v1/changes/undo", {"tenant": "acme", "id": id}, **who)[0]  # noqa: E731, A002
+    check(undo(changes[0]["id"], x_aq_user="ravi", x_aq_roles="viewer") == 403, "a viewer cannot undo")
+    check(undo(changes[0]["id"], **admin) == 200 and app_state("shop")["model_switch"] == {}, "undone")
+    check(undo(changes[0]["id"], **admin) == 409, "an old change cannot be undone over a newer one")
+
+    print("9. the active copies die")
     active = {s: next(c for c in "ab" if "this copy is now active" in (logs / f"{s}-{c}.log").read_text()) for s in ("cost", "limit")}
     # Paid requests so far. (Refused ones are listed too, at no cost.)
-    counted = lambda: round(spent()["cost_usd"] / COST)  # noqa: E731
-    wait("counting to catch up", lambda: counted() == provider_calls)
+    counted = lambda: abs(spent()["cost_usd"] - provider_cost) < 1e-9  # noqa: E731
+    wait("counting to catch up", counted)
     for s, c in active.items():
         procs[f"{s}-{c}"].kill()
     t = time.time()
     check(ask()[0] == 200, "requests still go through")
-    wait("the other copy to count it", lambda: counted() == provider_calls, 30)
+    wait("the other copy to count it", counted, 30)
     took = time.time() - t
     heir = (logs / f"cost-{'b' if active['cost'] == 'a' else 'a'}.log").read_text()
     check("continuing from the saved position" in heir, "the new copy continued where the old one stopped")
@@ -293,9 +350,9 @@ def run(ddb: str) -> None:
     ask("late-bot")
     wait("the other limit copy to hold a new app", lambda: app_state("late-bot")["mode"] == "holding", 30)
     check(took < 25, f"cost counting took over after {took:.0f} s, nothing counted twice")
-    wait("counting to catch up", lambda: counted() == provider_calls)
+    wait("counting to catch up", counted)
     time.sleep(2)
-    check(counted() == provider_calls, "every provider call was counted exactly once")
+    check(counted(), "every provider call was counted exactly once")
     print("\nend-to-end: all good")
 
 

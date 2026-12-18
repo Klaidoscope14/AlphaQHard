@@ -4,11 +4,13 @@ package main
 //
 //   POST /v1/connect/start   account ID -> one-click CloudFormation link
 //   GET  /v1/connect/status  has the customer's stack finished? (we try its role)
-//   GET  /v1/discover        Lambda functions in their account, scored for AI clues
+//   GET  /v1/discover        Lambda functions and ECS services, scored for AI clues
 //   POST /v1/connect/apps    point the ticked apps' AI address at the proxy
 //   GET  /v1/connect/apps    connected apps, and whether a deploy disconnected one
 //   PUT  /v1/connect/apps    keep an app's version label up to date (opt-in)
 //   POST /v1/disconnect/apps put their own address back
+//   GET  /v1/rollback        versions an app can change to
+//   POST /v1/rollback        change to one of them (admins)
 //
 // We only ever act inside the customer's account through the role their
 // stack creates, which trusts our account with a per-customer external ID.
@@ -21,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"strings"
@@ -33,6 +36,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
@@ -75,6 +79,7 @@ type server struct {
 	templateURL string
 	upstream    string
 	notifyURL   string
+	limitURL    string
 	http        *http.Client
 }
 
@@ -341,21 +346,89 @@ func (s *server) discover(w http.ResponseWriter, r *http.Request) {
 			cands = append(cands, Score(Clues{Name: name, Runtime: string(f.Runtime), EnvNames: envNames(f.Environment), RolePolicy: roleText[role]}, IsConnected(vars, c.ProxyBaseURL)))
 		}
 	}
+	note := ""
+	found, err := discoverECS(ctx, ecs.NewFromConfig(cfg), iamc, roleText, c.ProxyBaseURL)
+	cands = append(cands, found...)
+	if err != nil { // Lambda apps can still be connected
+		slog.Warn("could not list ECS services", "tenant", c.Tenant, "err", err)
+		note = "We could not list your ECS services. If you created our stack a while ago, update it to add the permission."
+	}
 	SortCandidates(cands)
 	if cands == nil {
 		cands = []Candidate{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"region": c.Region, "functions": cands})
+	writeJSON(w, http.StatusOK, map[string]any{"region": c.Region, "functions": cands, "note": note})
 }
 
-// change applies connect or disconnect to each named function.
+// discoverECS scores every ECS service, up to a sensible number.
+func discoverECS(ctx context.Context, api *ecs.Client, iamc *iam.Client, roleText map[string]string, proxyBase string) (out []Candidate, err error) {
+	const most = 200
+	for clusters := ecs.NewListClustersPaginator(api, &ecs.ListClustersInput{}); clusters.HasMorePages(); {
+		page, err := clusters.NextPage(ctx)
+		if err != nil {
+			return out, err
+		}
+		for _, arn := range page.ClusterArns {
+			cluster := arn[strings.LastIndex(arn, "/")+1:]
+			for services := ecs.NewListServicesPaginator(api, &ecs.ListServicesInput{Cluster: &arn, MaxResults: aws.Int32(10)}); services.HasMorePages(); {
+				names, err := services.NextPage(ctx)
+				if err != nil {
+					return out, err
+				}
+				if len(names.ServiceArns) == 0 {
+					continue
+				}
+				found, err := api.DescribeServices(ctx, &ecs.DescribeServicesInput{Cluster: &arn, Services: names.ServiceArns})
+				if err != nil {
+					return out, err
+				}
+				for _, svc := range found.Services {
+					if len(out) >= most {
+						return out, nil
+					}
+					if svc.TaskDefinition == nil {
+						continue // run by another deploy tool
+					}
+					task, err := api.DescribeTaskDefinition(ctx, &ecs.DescribeTaskDefinitionInput{TaskDefinition: svc.TaskDefinition})
+					if err != nil {
+						return out, err
+					}
+					clues := Clues{Name: ecsPrefix + cluster + "/" + aws.ToString(svc.ServiceName), Runtime: ecsRuntime}
+					on := false
+					for _, c := range task.TaskDefinition.ContainerDefinitions {
+						clues.EnvNames = append(clues.EnvNames, settingNames(c)...)
+						on = on || IsConnected(containerEnv(c), proxyBase)
+					}
+					if role := aws.ToString(task.TaskDefinition.TaskRoleArn); role != "" {
+						if _, seen := roleText[role]; !seen {
+							roleText[role] = rolePolicyText(ctx, iamc, role)
+						}
+						clues.RolePolicy = roleText[role]
+					}
+					out = append(out, Score(clues, on))
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// targetIn finds what an app id stands for in the customer's account.
+func targetIn(cfg aws.Config, id string) target {
+	if cluster, service, ok := splitECS(id); ok {
+		return ecsTarget{api: ecs.NewFromConfig(cfg), cluster: cluster, service: service}
+	}
+	return lambdaTarget{api: lambda.NewFromConfig(cfg), name: id, every: time.Second}
+}
+
+// change applies connect or disconnect to each named app.
 func (s *server) change(w http.ResponseWriter, r *http.Request, connect bool) {
 	var req struct {
 		Tenant    string   `json:"tenant"`
 		Functions []string `json:"functions"`
 	}
 	if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Functions) == 0 || len(req.Functions) > 50 {
-		fail(w, http.StatusBadRequest, "functions: 1 to 50 function names")
+		fail(w, http.StatusBadRequest, "functions: 1 to 50 app names")
 		return
 	}
 	ctx := r.Context()
@@ -363,7 +436,7 @@ func (s *server) change(w http.ResponseWriter, r *http.Request, connect bool) {
 	if !ok {
 		return
 	}
-	lc := lambda.NewFromConfig(s.customerConfig(c))
+	cfg := s.customerConfig(c)
 	type result struct {
 		Function string `json:"function"`
 		OK       bool   `json:"ok"`
@@ -378,30 +451,27 @@ func (s *server) change(w http.ResponseWriter, r *http.Request, connect bool) {
 	}
 	var results []result
 	for _, fn := range req.Functions {
-		got, err := lc.GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(fn)})
-		if err != nil {
-			results = append(results, result{Function: fn, Error: err.Error()})
-			continue
+		t := targetIn(cfg, fn)
+		was, err := t.Read(ctx)
+		if err == nil && was.Busy {
+			err = refusal("a deploy is in progress; try again when it is done")
 		}
-		vars := map[string]string{}
-		if got.Environment != nil && got.Environment.Variables != nil {
-			vars = got.Environment.Variables
-		}
-		version := CodeVersion(aws.ToString(got.CodeSha256))
-		next := DisconnectEnv(vars)
+		next := DisconnectEnv(was.Env)
 		if connect {
-			next = ConnectEnv(vars, c.ProxyBaseURL, fn, version)
+			next = ConnectEnv(was.Env, c.ProxyBaseURL, Label(fn), was.Version)
 		}
-		// Lambda replaces the whole set of settings, so we send them all back
-		// unchanged except ours. Values are used here only and never stored or logged.
-		if err := setEnv(ctx, lc, got, next); err != nil {
+		// Values are used here only and never stored or logged.
+		if err == nil && !maps.Equal(next, was.Env) {
+			err = t.Write(ctx, was, next)
+		}
+		if err != nil {
 			results = append(results, result{Function: fn, Error: err.Error()})
 			continue
 		}
 		// Remember connected apps, so we notice when a deploy disconnects one.
 		if connect {
 			now := time.Now().UnixMilli()
-			app := App{Function: fn, Status: AppOK, Version: version, AutoVersion: auto[fn], CheckedMs: now, StatusSinceMs: now}
+			app := App{Function: fn, Status: AppOK, Version: was.Version, AutoVersion: auto[fn], CheckedMs: now, StatusSinceMs: now}
 			_, err = s.saveApp(ctx, c.Tenant, app, "")
 		} else {
 			err = s.forgetApp(ctx, c.Tenant, fn)
@@ -413,17 +483,6 @@ func (s *server) change(w http.ResponseWriter, r *http.Request, connect bool) {
 		slog.Info("app setting changed", "tenant", c.Tenant, "function", fn, "connected", connect)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
-}
-
-// setEnv replaces a function's settings, but only if nothing else (such as a
-// deploy) changed the function since we read it.
-func setEnv(ctx context.Context, lc *lambda.Client, read *lambda.GetFunctionConfigurationOutput, vars map[string]string) error {
-	_, err := lc.UpdateFunctionConfiguration(ctx, &lambda.UpdateFunctionConfigurationInput{
-		FunctionName: read.FunctionName,
-		RevisionId:   read.RevisionId,
-		Environment:  &lambdatypes.Environment{Variables: vars},
-	})
-	return err
 }
 
 func envOr(v, d string) string {
@@ -461,6 +520,7 @@ func serve() {
 		templateURL: env("CUSTOMER_TEMPLATE_URL", "https://example.invalid/customer-stack.json"),
 		upstream:    env("UPSTREAM_BASE_URL", "https://api-cdn.thehive.ai/api/v3"),
 		notifyURL:   env("NOTIFY_URL", "http://127.0.0.1:8085"),
+		limitURL:    env("LIMIT_URL", "http://127.0.0.1:8083"),
 		http:        &http.Client{Timeout: 5 * time.Second},
 	}
 	go s.watchDrift(ctx, strings.Split(env("TENANTS", "dev"), ","), 5*time.Minute)
@@ -473,6 +533,8 @@ func serve() {
 	mux.HandleFunc("PUT /v1/connect/apps", s.authed(s.setAutoVersion))
 	mux.HandleFunc("POST /v1/connect/apps", s.authed(func(w http.ResponseWriter, r *http.Request) { s.change(w, r, true) }))
 	mux.HandleFunc("POST /v1/disconnect/apps", s.authed(func(w http.ResponseWriter, r *http.Request) { s.change(w, r, false) }))
+	mux.HandleFunc("GET /v1/rollback", s.authed(s.rollbackChoices))
+	mux.HandleFunc("POST /v1/rollback", s.authed(s.rollback))
 	slog.Info("account service started", "listen", listen)
 	if err := kit.Serve(ctx, listen, mux); err != nil {
 		slog.Error("server stopped", "err", err)

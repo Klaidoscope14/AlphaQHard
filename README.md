@@ -70,6 +70,15 @@ Limitation: the customer template points at code stored in our account, so for n
 
 To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheaper demo.
 
+## Catch waste, prove savings, undo mistakes (Phase 7)
+
+- **Loop guard:** finds an agent that calls the same tool with the same input and gets the same result 5 times in a row. You choose per app: **ask me first** (the default; unanswered, it carries on), **stop it automatically**, or do nothing. Try it: `cd samples/python-app && uv run stuck_agent.py`.
+- **Try before you switch:** copies up to 100 of an app's live calls to another model (or a lower answer limit) and compares real cost, speed and failures. The app's own answers are not touched, the copies are thrown away, and no prompt or provider key is stored. It does not judge answer quality.
+- **Release check:** compares the cost of one request before and after each release, with a likely range, and alerts if the new version is clearly dearer.
+- **Roll back:** moves a Lambda alias or an ECS service to another version that was already connected. Admins only, always confirmed. Functions without an alias cannot be rolled back here, because AWS keeps no earlier version of them.
+- **ECS services** can be found, connected and watched like Lambda functions.
+- **Change history** with Undo for budgets, model switches and loop settings.
+
 ## Getting started
 
 Needs Rust, Go, Node.js, uv, Docker, AWS CDK CLI.

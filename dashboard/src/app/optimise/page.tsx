@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import CostTests, { type Idea } from "@/components/CostTests";
+import { useAdmin } from "@/components/Me";
 import { ErrorText, Page, Section, Tag } from "@/components/ui";
 import { usd } from "@/lib/types";
 
@@ -14,6 +16,7 @@ type Rec = {
   monthly_saving_usd: number | null;
   basis: string;
   assumption?: string;
+  to?: string; // model to try
 };
 
 type Card = {
@@ -48,6 +51,8 @@ export default function OptimisePage() {
   const [gpus, setGpus] = useState<Gpus | null>(null);
   const [gpuError, setGpuError] = useState<string | null>(null);
   const [needed, setNeeded] = useState(1);
+  const [idea, setIdea] = useState<Idea | null>(null);
+  const admin = useAdmin();
 
   useEffect(() => {
     fetch("/api/optimise/recommendations", { cache: "no-store" })
@@ -87,11 +92,22 @@ export default function OptimisePage() {
                 <p className="mt-2">{r.detail}</p>
                 <p className="mt-2 text-xs text-muted">How: {r.basis}</p>
                 {r.assumption && <p className="mt-1 text-xs text-amber-ink">Assumes: {r.assumption}</p>}
+                {admin && r.to && (
+                  <a
+                    href="#new-test"
+                    className="btn mt-3 inline-block"
+                    onClick={() => setIdea({ app: r.app, from: r.model, to: r.to ?? "" })}
+                  >
+                    Try it on a few calls
+                  </a>
+                )}
               </div>
             ))}
           </div>
         )}
       </Section>
+
+      <CostTests idea={idea} />
 
       <Section label="Self-host on a GPU instead?">
         {gpuError && <ErrorText>{gpuError}</ErrorText>}

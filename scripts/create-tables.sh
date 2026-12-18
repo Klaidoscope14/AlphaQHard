@@ -34,3 +34,6 @@ create detection_settings
 create connections
 create api_keys
 create leases
+create loops
+create cost_tests
+create changes

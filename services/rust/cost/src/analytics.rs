@@ -17,7 +17,7 @@ use crate::api::{
     ApiState, days_from_civil, minute_rows, month_start_minute, now_ms, num, text, usd, year_month_from_days,
 };
 
-fn unavailable(what: &str, e: impl std::fmt::Display) -> Response {
+pub(crate) fn unavailable(what: &str, e: impl std::fmt::Display) -> Response {
     warn!(error = %e, "{what} failed");
     (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": format!("{what} unavailable")}))).into_response()
 }
@@ -73,6 +73,8 @@ pub struct RequestsQuery {
     from_ms: u64,
     to_ms: u64,
     limit: Option<usize>,
+    /// If there are more than `limit`, keep the newest instead of the oldest.
+    newest: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -89,12 +91,14 @@ struct Req {
     priced: bool,
     status: u64,
     finish_reason: Option<String>,
+    test_id: Option<String>,
 }
 
-/// GET /v1/requests?tenant=dev&from_ms=..&to_ms=..&limit=5000 — oldest first.
+/// GET /v1/requests?tenant=dev&from_ms=..&to_ms=..&limit=5000[&newest=true] — oldest first.
 pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQuery>) -> Response {
     let tenant = q.tenant.unwrap_or_else(|| "dev".into());
     let limit = q.limit.unwrap_or(5000).min(20_000);
+    let newest = q.newest.unwrap_or(false);
     let mut out: Vec<Req> = Vec::new();
     let mut next: Option<HashMap<String, AttributeValue>> = None;
     loop {
@@ -106,6 +110,7 @@ pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQue
             .expression_attribute_values(":pk", AttributeValue::S(tenant.clone()))
             .expression_attribute_values(":a", AttributeValue::S(format!("{:013}", q.from_ms)))
             .expression_attribute_values(":b", AttributeValue::S(format!("{:013}~", q.to_ms)))
+            .scan_index_forward(!newest)
             .set_exclusive_start_key(next)
             .send()
             .await;
@@ -127,6 +132,7 @@ pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQue
                 priced: it.get("priced").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
                 status: num(it, "status"),
                 finish_reason: it.get("finish_reason").and_then(|v| v.as_s().ok()).cloned(),
+                test_id: it.get("test_id").and_then(|v| v.as_s().ok()).cloned(),
             });
         }
         next = page.last_evaluated_key().cloned();
@@ -135,6 +141,9 @@ pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQue
         }
     }
     out.truncate(limit);
+    if newest {
+        out.reverse();
+    }
     Json(json!({"requests": out, "truncated": out.len() >= limit})).into_response()
 }
 

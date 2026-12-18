@@ -1,7 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import History from "@/components/History";
+import LoopGuard from "@/components/LoopGuard";
 import { useAdmin } from "@/components/Me";
+import Releases from "@/components/Releases";
 import SpikeSettings from "@/components/SpikeSettings";
 import { ErrorText, Meter, Notice, Page, Section, Tag, type Tone } from "@/components/ui";
 import {
@@ -329,7 +332,6 @@ export default function ControlPage() {
   }
 
   const waiting = new Map(decisions.filter((d) => d.status === "waiting").map((d) => [d.app, d]));
-  const history = decisions.filter((d) => d.resolved_ms).sort((x, y) => (y.resolved_ms ?? 0) - (x.resolved_ms ?? 0));
 
   return (
     <Page
@@ -404,21 +406,13 @@ export default function ControlPage() {
         </div>
       </Section>
 
+      <LoopGuard apps={apps.map((a) => a.app)} />
+
+      <Releases />
+
       <SpikeSettings />
 
-      {history.length > 0 && (
-        <Section label="Past decisions">
-          <ul className="card space-y-1 text-sm">
-            {history.slice(0, 10).map((d) => (
-              <li key={d.decision_id}>
-                {d.app}: <b>{d.status === "lapsed" ? "ended by itself" : d.status}</b>
-                {d.status !== "lapsed" && ` by ${d.resolved_by === "timeout" ? "your preset answer" : d.resolved_by}`}
-                {d.added_usd ? `, limit raised by ${usd(d.added_usd)}` : ""}
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
+      <History onChange={load} />
     </Page>
   );
 }

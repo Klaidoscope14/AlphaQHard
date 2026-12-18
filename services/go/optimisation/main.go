@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/Klaidoscope14/AlphaQHard/services/go/kit"
@@ -114,6 +115,39 @@ func (s *server) recommendations(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// GET /v1/models?tenant=dev — models we know the price of, and which ones each
+// app used in the last day: what a cost test can choose from.
+func (s *server) models(w http.ResponseWriter, r *http.Request) {
+	prices, err := s.loadPrices()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "price list unavailable"})
+		return
+	}
+	now := time.Now().UnixMilli()
+	var data struct {
+		Requests []Request `json:"requests"`
+	}
+	q := url.Values{"tenant": {envOr(r.URL.Query().Get("tenant"), "dev")}, "from_ms": {fmt.Sprint(now - 86_400_000)}, "to_ms": {fmt.Sprint(now)}, "limit": {"5000"}, "newest": {"true"}}
+	if err := s.getJSON(r.Context(), "/v1/requests", q, &data); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "cost data unavailable"})
+		return
+	}
+	apps := map[string][]string{}
+	for _, req := range data.Requests {
+		if req.TestID == nil && req.Status < 400 && !slices.Contains(apps[req.App], req.Model) {
+			apps[req.App] = append(apps[req.App], req.Model)
+		}
+	}
+	known := []string{}
+	for _, models := range prices {
+		for m := range models {
+			known = append(known, m)
+		}
+	}
+	slices.Sort(known)
+	writeJSON(w, http.StatusOK, map[string]any{"models": known, "apps": apps})
+}
+
 // GET /v1/gpus?tenant=dev — GPU cards with prices and whether the account's limits allow them.
 func (s *server) gpuCards(w http.ResponseWriter, r *http.Request) {
 	tenant := envOr(r.URL.Query().Get("tenant"), "dev")
@@ -161,6 +195,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /v1/recommendations", s.authed(s.recommendations))
+	mux.HandleFunc("GET /v1/models", s.authed(s.models))
 	mux.HandleFunc("GET /v1/gpus", s.authed(s.gpuCards))
 	slog.Info("optimisation service started", "listen", listen)
 	if err := kit.Serve(ctx, listen, mux); err != nil {

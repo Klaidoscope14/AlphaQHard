@@ -9,7 +9,7 @@ pub mod runtime;
 
 use std::collections::HashMap;
 
-use aq_types::{Usage, UsageEvent};
+use aq_types::{LoopInfo, TestInfo, Usage, UsageEvent};
 use aws_sdk_dynamodb::types::AttributeValue;
 
 /// Raw usage events. Key: `pk` = tenant id, `sk` = `{ts_ms:013}#{event_id}`.
@@ -18,6 +18,13 @@ pub const USAGE_EVENTS: &str = "usage_events";
 /// Per-minute cost totals. Key: `pk` = tenant id,
 /// `sk` = `MIN#{minute:010}#{app}#{version}#{model}`.
 pub const COST_BY_MINUTE: &str = "cost_by_minute";
+
+/// Loops found (`sk` = `LOOP#{id}`) and the owner's loop settings (`sk` = `SET#{app}`).
+pub const LOOPS: &str = "loops";
+/// Cost tests. Key: `pk` = tenant id, `sk` = `TEST#{id}`.
+pub const COST_TESTS: &str = "cost_tests";
+/// Who changed what, newest last. `sk` = `{ts_ms:013}#{id}`.
+pub const CHANGES: &str = "changes";
 
 /// Raw usage events are deleted by DynamoDB after this long; the per-minute
 /// totals are kept.
@@ -78,6 +85,16 @@ pub fn event_to_item(ev: &UsageEvent) -> HashMap<String, AttributeValue> {
     if let Some(f) = &ev.finish_reason {
         item.insert("finish_reason".into(), s(f));
     }
+    if let Some(l) = &ev.loop_info {
+        item.insert("loop_id".into(), s(&l.id));
+        item.insert("loop_tool".into(), s(&l.tool));
+        item.insert("loop_repeats".into(), n(l.repeats.into()));
+        item.insert("loop_cut".into(), AttributeValue::Bool(l.cut));
+    }
+    if let Some(t) = &ev.test {
+        item.insert("test_id".into(), s(&t.id));
+        item.insert("copy_of".into(), s(&t.copy_of));
+    }
     item
 }
 
@@ -104,6 +121,13 @@ pub fn item_to_event(item: &HashMap<String, AttributeValue>) -> Option<UsageEven
         streamed: item.get("streamed").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
         ts_ms: get_n("ts_ms")?,
         finish_reason: get_s("finish_reason"),
+        loop_info: get_s("loop_id").map(|id| LoopInfo {
+            id,
+            tool: get_s("loop_tool").unwrap_or_default(),
+            repeats: get_n("loop_repeats").unwrap_or(0) as u32,
+            cut: item.get("loop_cut").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
+        }),
+        test: get_s("test_id").map(|id| TestInfo { id, copy_of: get_s("copy_of").unwrap_or_default() }),
     })
 }
 
@@ -127,6 +151,8 @@ mod tests {
             streamed: true,
             ts_ms: 1_766_000_000_000,
             finish_reason: Some("length".into()),
+            loop_info: Some(LoopInfo { id: "ab".into(), tool: "lookup".into(), repeats: 3, cut: true }),
+            test: Some(TestInfo { id: "t".into(), copy_of: "e0".into() }),
         };
         assert_eq!(item_to_event(&event_to_item(&ev)), Some(ev));
     }

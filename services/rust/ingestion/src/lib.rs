@@ -49,6 +49,13 @@ pub fn problem(ev: &UsageEvent) -> Option<&'static str> {
     if ev.usage.input_tokens > MAX_TOKENS || ev.usage.output_tokens > MAX_TOKENS {
         return Some("token count out of range");
     }
+    // These become parts of database keys, or are shown to the owner.
+    let odd = |v: &str, max: usize| v.is_empty() || v.len() > max || v.contains('#');
+    if ev.loop_info.as_ref().is_some_and(|l| odd(&l.id, 64) || l.tool.len() > 400)
+        || ev.test.as_ref().is_some_and(|t| odd(&t.id, 64) || odd(&t.copy_of, 64))
+    {
+        return Some("bad loop or test details");
+    }
     if ev.ts_ms == 0 {
         return Some("missing timestamp");
     }
@@ -121,7 +128,7 @@ mod tests {
             status: 200,
             streamed: false,
             ts_ms: 1,
-            finish_reason: None,
+            ..Default::default()
         }
     }
 

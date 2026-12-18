@@ -15,7 +15,9 @@ type Connection = {
   status: "waiting" | "connected";
 };
 type Candidate = {
-  name: string;
+  name: string; // what we call it when connecting
+  title: string;
+  kind: string;
   runtime: string;
   language: string;
   score: number;
@@ -194,8 +196,8 @@ export default function ConnectPage() {
               Open in AWS Console
             </a>
             <p className="text-muted">
-              Press <b>Create stack</b> there. It adds our proxy, a permission role only our platform can use (with your secret ID), and a
-              small bucket. You can remove it all by deleting the stack.
+              Press <b>Create stack</b> there. It adds our proxy, and a permission role only our platform can use (with your secret ID).
+              You can remove it all by deleting the stack.
             </p>
           </div>
         ) : (
@@ -220,8 +222,8 @@ export default function ConnectPage() {
         ) : (
           <div className="space-y-3 text-sm">
             <p className="text-muted">
-              Found {apps.filter((a) => a.recommended).length} likely AI apps among {apps.length} Lambda functions. Ticked ones get one setting
-              changed: their AI address now goes through our proxy.
+              Found {apps.filter((a) => a.recommended).length} likely AI apps among {apps.length} Lambda functions and ECS services. Ticked ones get one setting
+              changed: their AI address now goes through our proxy. ECS services replace their containers gradually.
             </p>
             <ul className="divide-y divide-line">
               {apps.map((a) => (
@@ -240,7 +242,7 @@ export default function ConnectPage() {
                   />
                   <div className="flex-1">
                     <div>
-                      {a.name} <span className="font-normal text-muted">· Lambda · {a.language}</span>
+                      {a.title} <span className="font-normal text-muted">· {a.kind} · {a.language}</span>
                     </div>
                     <div className="text-xs text-muted">{a.clues.join(" · ")}</div>
                   </div>

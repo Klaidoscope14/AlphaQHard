@@ -13,7 +13,7 @@ flowchart LR
     STACK --> FIND
   end
 
-  STACK --> CUST["Stack runs in customer's AWS<br/>creates proxy, our role, sample bucket"]
+  STACK --> CUST["Stack runs in customer's AWS<br/>creates proxy and our role"]
   FIND --> SET["Ticked apps get one setting changed<br/>AI address points to proxy"]
   SET --> CONF["First AI call seen<br/>costs on dashboard"]
   ORG --> DB[("Organisations, users, keys, plans<br/>RDS PostgreSQL")]

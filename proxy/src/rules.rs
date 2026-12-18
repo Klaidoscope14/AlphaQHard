@@ -61,8 +61,8 @@ impl RulesHandle {
     /// The rule for one app (unrestricted if it has none).
     pub async fn app_rule(&mut self, app: &str) -> AppRule {
         match self {
-            RulesHandle::Watch(rx) => rx.borrow_and_update().apps.get(app).cloned().unwrap_or_default(),
-            RulesHandle::Lazy(lazy) => lazy.current().await.apps.get(app).cloned().unwrap_or_default(),
+            RulesHandle::Watch(rx) => rx.borrow_and_update().for_app(app),
+            RulesHandle::Lazy(lazy) => lazy.current().await.for_app(app),
         }
     }
 
@@ -118,7 +118,7 @@ pub fn start(http: reqwest::Client, s: RulesSettings) -> RulesHandle {
                     }
                     // Only wake waiting requests when something actually changed.
                     tx.send_if_modified(|cur| {
-                        let changed = cur.apps != rules.apps;
+                        let changed = cur.apps != rules.apps || cur.loops != rules.loops;
                         if changed {
                             *cur = Arc::new(rules);
                         }

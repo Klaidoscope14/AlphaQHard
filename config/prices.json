@@ -1,6 +1,8 @@
 {
-  "_note": "USD per 1 million tokens. Hive DeepSeek figures are list prices from a third-party tracker (pricingsaas.com, Sep 2026); confirm on Hive's dashboard. Models not listed are counted but shown as unpriced.",
+  "_note": "USD per 1 million tokens. Hive figures are from the owner's model page (deploy.com/explore, 18 Dec 2026). Models not listed are counted but shown as unpriced.",
   "hive": {
-    "deepseek-ai/deepseek-v4.1-flash-1017": { "input": 0.30, "output": 1.20, "cached_input": 0.006 }
+    "deepseek-ai/deepseek-v4.1-flash-1214": { "input": 0.10, "output": 0.35, "cached_input": 0.003 },
+    "deepseek-ai/deepseek-v4.1-flash-1017": { "input": 0.10, "output": 0.35, "cached_input": 0.003 },
+    "zai-org/glm-5.3-flash": { "input": 0.05, "output": 0.17, "cached_input": 0.01 }
   }
 }

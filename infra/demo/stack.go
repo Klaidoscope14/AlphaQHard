@@ -18,11 +18,11 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 		Type: jsii.String("String"), NoEcho: jsii.Bool(true),
 		Description: jsii.String("The sample apps' own AI provider key"),
 	})
-	ai := func(fid, name, desc string, runtime awslambda.Runtime, code awslambda.Code, handler string, mem float64) {
+	ai := func(fid, name, desc string, runtime awslambda.Runtime, code awslambda.Code, handler string, mem float64) awslambda.Function {
 		logs := awslogs.NewLogGroup(stack, jsii.String(fid+"Logs"), &awslogs.LogGroupProps{
 			Retention: awslogs.RetentionDays_ONE_WEEK, RemovalPolicy: awscdk.RemovalPolicy_DESTROY,
 		})
-		awslambda.NewFunction(stack, jsii.String(fid), &awslambda.FunctionProps{
+		return awslambda.NewFunction(stack, jsii.String(fid), &awslambda.FunctionProps{
 			FunctionName: jsii.String(name),
 			Description:  jsii.String(desc),
 			Runtime:      runtime,
@@ -36,8 +36,12 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 			Environment: &map[string]*string{"HIVE_API_KEY": hiveKey.ValueAsString()},
 		})
 	}
-	ai("GiftShopPython", "gift-shop-python", "Sample AI app: festive gift helper (Python)",
+	// Called through an alias, so it can be rolled back from our dashboard.
+	python := ai("GiftShopPython", "gift-shop-python", "Sample AI app: festive gift helper (Python)",
 		awslambda.Runtime_PYTHON_3_13(), awslambda.Code_FromAsset(jsii.String("../samples/lambda-python"), nil), "handler.handler", 256)
+	awslambda.NewAlias(stack, jsii.String("GiftShopPythonLive"), &awslambda.AliasProps{
+		AliasName: jsii.String("live"), Version: python.CurrentVersion(),
+	})
 	ai("GiftShopJava", "gift-shop-java", "Sample AI app: festive greetings (Java 21, Amazon Corretto)",
 		awslambda.Runtime_JAVA_21(), awslambda.Code_FromAsset(jsii.String("../samples/lambda-java/build/gift-shop.jar"), nil),
 		"GiftShop::handleRequest", 512)

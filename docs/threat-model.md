@@ -1,6 +1,6 @@
 # Threat model
 
-Who could attack the platform, what stops them, and what is still open. Written 18 Dec 2026 (Phase 6).
+Who could attack the platform, what stops them, and what is still open. Written 18 Dec 2026 (Phases 6 and 7).
 
 ## What we protect
 
@@ -23,13 +23,19 @@ Who could attack the platform, what stops them, and what is still open. Written 
 | 7 | The AI agent is manipulated by text in its data | Its tools only read, for one customer. It cannot change anything, and every number it states is checked against the data | `ai/src/ai/agent.py` |
 | 8 | Flooding our API | API Gateway limits requests per second; batch and body sizes are capped | `infra/platform/stack.go` |
 | 9 | Two copies, or a crash, apply a decision twice | Conditional writes and one-time decision ids; leases keep one copy active. Tested by killing the active copy | `services/rust/limit`, `services/go/control` |
-| 10 | A vulnerable dependency | CI audits Rust, Go, npm and Python packages on every push | `.github/workflows/ci.yml` |
-| 11 | Our platform fails and takes customers' apps down | The proxy keeps working without us, with the last known rules | `proxy/src/rules.rs` |
+| 10 | A cost test runs up a bill | Admins only. Calls are counted in one place, so the number is exact however many proxies ask, and the spending cap is checked before each one. A model without a price is refused | `services/rust/limit/src/guard.rs` |
+| 11 | A rollback puts the wrong code live | Admins only (Cedar), confirmed, and only to a version AWS already has that was connected before. Refused if a deploy happened in between. We have no permission to upload code | `services/go/account/rollback.go` |
+| 12 | Connecting an app puts unreleased work live | If a function has an alias and unpublished changes, we refuse | `services/go/account/target_lambda.go` |
+| 13 | A vulnerable dependency | CI audits Rust, Go, npm and Python packages on every push | `.github/workflows/ci.yml` |
+| 14 | Our platform fails and takes customers' apps down | The proxy keeps working without us, with the last known rules | `proxy/src/rules.rs` |
 
 ## Still open
 
 - **The proxy secret is part of a web address**, so it can end up in a customer's own logs. Apps cannot send an extra header without code changes. Replacing it means connecting afresh (`"replace": true` on `POST /v1/connect/start`) and reconnecting the apps; there is no button for that yet.
-- **Our customer role may update any Lambda function's settings** in that account, not only the ticked ones; IAM cannot express "ticked". Customers can narrow the role themselves. We change only functions an admin ticked.
+- **Our customer role may change settings and versions of any Lambda function or ECS service** in that account, not only the ticked ones; IAM cannot express "ticked". Customers can narrow the role themselves. We change only apps an admin ticked.
+- **Connecting ECS services needs `iam:PassRole`**, limited to ECS containers. Together with registering task definitions, someone who took over our role could start containers with any role that trusts ECS. Customers who do not use ECS should remove that statement.
+- **The loop guard sends us a tool's name and a fingerprint** of the repeated step, not its input or result. Someone with the proxy's secret could confirm a guess of a very simple input from the fingerprint.
+- **Copied calls send prompts to the model being tested**, at the provider the app already uses.
 - **Reading a function's settings also shows us its values**, including secrets kept there. We use only the names, except when writing the settings back, and never store or log values. AWS offers no names-only call.
 - **One internal key** is shared by our own services. If it leaks, an attacker can read cost data through the public API and, from inside our network, do more. Next step: separate keys per service, or IAM-signed calls.
 - **Our containers have public IP addresses** (to avoid paying for a NAT gateway). Their security group accepts traffic only from each other.

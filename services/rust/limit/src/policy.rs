@@ -26,6 +26,10 @@ pub enum Manage {
     Stop,
     Resume,
     SwitchModel,
+    EditLoops,
+    StopLoop,
+    RunTest,
+    RollBack,
 }
 
 impl Manage {
@@ -36,6 +40,10 @@ impl Manage {
             Manage::Stop => "stop",
             Manage::Resume => "resume",
             Manage::SwitchModel => "switch_model",
+            Manage::EditLoops => "edit_loops",
+            Manage::StopLoop => "stop_loop",
+            Manage::RunTest => "run_test",
+            Manage::RollBack => "roll_back",
         }
     }
 }
@@ -141,5 +149,9 @@ mod tests {
         assert!(!p.may_manage("ravi", &["viewer"], Manage::EditBudget, "support-bot").unwrap());
         assert!(!p.may_manage("ravi", &["viewer"], Manage::RaiseLimit, "support-bot").unwrap());
         assert!(!p.may_manage("ravi", &[], Manage::Stop, "support-bot").unwrap());
+        for what in [Manage::EditLoops, Manage::StopLoop, Manage::RunTest, Manage::RollBack] {
+            assert!(p.may_manage("asha", &["admin"], what, "support-bot").unwrap());
+            assert!(!p.may_manage("ravi", &["viewer"], what, "support-bot").unwrap());
+        }
     }
 }

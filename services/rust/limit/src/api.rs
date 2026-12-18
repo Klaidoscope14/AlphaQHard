@@ -14,6 +14,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::engine::{Engine, ManageRequest};
+use crate::guard::{LoopSetting, NewTest};
+use crate::policy::Manage;
 use crate::state::Budget;
 
 #[derive(Deserialize)]
@@ -44,14 +46,53 @@ fn user_and_roles(h: &HeaderMap) -> (String, Vec<String>) {
     (get("x-aq-user"), roles)
 }
 
+#[derive(Deserialize)]
+struct PutLoops {
+    tenant: Option<String>,
+    app: String,
+    /// `None`: back to the default.
+    setting: Option<LoopSetting>,
+}
+
+/// For actions on one loop, test or change.
+#[derive(Deserialize)]
+struct OneId {
+    tenant: Option<String>,
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct PutTest {
+    tenant: Option<String>,
+    #[serde(flatten)]
+    test: NewTest,
+}
+
+#[derive(Deserialize)]
+struct Claim {
+    tenant: String,
+    test_id: String,
+}
+
 pub fn router(engine: Arc<Engine>, keys: KeyRing) -> Router {
-    let for_proxies = Router::new().route("/v1/rules", get(rules)).with_state((engine.clone(), keys.clone()));
+    let for_proxies = Router::new()
+        .route("/v1/rules", get(rules))
+        .route("/v1/tests/claim", post(claim))
+        .with_state((engine.clone(), keys.clone()));
     Router::new()
         // For the dashboard (through its server routes).
         .route("/v1/state", get(state))
         .route("/v1/budgets", get(list_budgets).put(put_budget).delete(delete_budget))
-        // For the control service.
+        .route("/v1/loops", get(list_loops))
+        .route("/v1/loops/settings", axum::routing::put(put_loops))
+        .route("/v1/loops/stop", post(stop_loop))
+        .route("/v1/tests", get(list_tests).post(start_test))
+        .route("/v1/tests/stop", post(stop_test))
+        .route("/v1/changes", get(list_changes))
+        .route("/v1/changes/undo", post(undo))
+        // For the control and account services.
         .route("/internal/manage", post(manage))
+        .route("/internal/may/{action}", get(may))
         .layer(middleware::from_fn(move |req: Request, next: Next| {
             let keys = keys.clone();
             async move {
@@ -83,6 +124,91 @@ async fn rules(
     }
 }
 
+/// One more copied call for a running test? Asked by the customer's proxy.
+async fn claim(
+    State((e, keys)): State<(Arc<Engine>, KeyRing)>,
+    headers: HeaderMap,
+    Json(c): Json<Claim>,
+) -> Response {
+    match keys.identify(headers.get("x-api-key").and_then(|v| v.to_str().ok())).await {
+        Caller::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "try again").into_response(),
+        caller if caller.may_act_for(&c.tenant) => match e.claim_call(&c.tenant, &c.test_id).await {
+            Ok(go) => Json(json!({"go": go})).into_response(),
+            Err(err) => failed(err),
+        },
+        _ => (StatusCode::UNAUTHORIZED, "bad api key").into_response(),
+    }
+}
+
+fn failed(e: anyhow::Error) -> Response {
+    tracing::warn!(error = %e, "request failed");
+    (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "try again in a moment"}))).into_response()
+}
+
+/// Turns the engine's answer into a response.
+fn answer<T: serde::Serialize>(r: anyhow::Result<Result<T, String>>) -> Response {
+    match r {
+        Ok(Ok(v)) => Json(json!({"ok": true, "result": v})).into_response(),
+        Ok(Err(why)) if why.ends_with("only admins may do this") => refused(why),
+        Ok(Err(why)) => (StatusCode::CONFLICT, Json(json!({"error": why}))).into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+async fn list_loops(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {
+    let (loops, settings) = e.loops(&tenant(q.tenant)).await;
+    Json(json!({"loops": loops, "settings": settings})).into_response()
+}
+
+async fn put_loops(State(e): State<Arc<Engine>>, headers: HeaderMap, Json(b): Json<PutLoops>) -> Response {
+    let (user, roles) = user_and_roles(&headers);
+    let setting = b.setting.map(|s| LoopSetting { app: b.app.clone(), ..s });
+    answer(e.set_loop_setting(&tenant(b.tenant), (&user, &roles), &b.app, setting).await)
+}
+
+async fn stop_loop(State(e): State<Arc<Engine>>, headers: HeaderMap, Json(b): Json<OneId>) -> Response {
+    let (user, roles) = user_and_roles(&headers);
+    answer(e.stop_loop(&tenant(b.tenant), (&user, &roles), &b.id).await)
+}
+
+async fn list_tests(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {
+    Json(json!({"tests": e.tests(&tenant(q.tenant)).await})).into_response()
+}
+
+async fn start_test(State(e): State<Arc<Engine>>, headers: HeaderMap, Json(b): Json<PutTest>) -> Response {
+    let (user, roles) = user_and_roles(&headers);
+    answer(e.start_test(&tenant(b.tenant), (&user, &roles), b.test).await)
+}
+
+async fn stop_test(State(e): State<Arc<Engine>>, headers: HeaderMap, Json(b): Json<OneId>) -> Response {
+    let (user, roles) = user_and_roles(&headers);
+    answer(e.stop_test(&tenant(b.tenant), (&user, &roles), &b.id).await)
+}
+
+async fn list_changes(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {
+    match e.history(&tenant(q.tenant)).await {
+        Ok(changes) => Json(json!({"changes": changes})).into_response(),
+        Err(err) => failed(err),
+    }
+}
+
+async fn undo(State(e): State<Arc<Engine>>, headers: HeaderMap, Json(b): Json<OneId>) -> Response {
+    let (user, roles) = user_and_roles(&headers);
+    answer(e.undo(&tenant(b.tenant), (&user, &roles), &b.id).await)
+}
+
+/// Lets other services ask the same Cedar rules.
+async fn may(
+    State(e): State<Arc<Engine>>,
+    headers: HeaderMap,
+    axum::extract::Path(action): axum::extract::Path<String>,
+    Query(q): Query<AppQuery>,
+) -> Response {
+    let (user, roles) = user_and_roles(&headers);
+    let allowed = action == "roll_back" && e.may(&user, &roles, Manage::RollBack, &q.app);
+    Json(json!({"allowed": allowed})).into_response()
+}
+
 async fn state(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {
     let (apps, budgets) = e.views(&tenant(q.tenant)).await;
     Json(json!({"apps": apps, "budgets": budgets})).into_response()
@@ -99,10 +225,10 @@ fn refused(msg: String) -> Response {
 async fn put_budget(State(e): State<Arc<Engine>>, headers: HeaderMap, Json(body): Json<PutBudget>) -> Response {
     let t = tenant(body.tenant);
     let (user, roles) = user_and_roles(&headers);
-    if !e.may_edit_budget(&user, &roles, &body.budget.app) {
+    if !e.may(&user, &roles, Manage::EditBudget, &body.budget.app) {
         return refused("only admins may change budgets".into());
     }
-    match e.put_budget(&t, body.budget).await {
+    match e.put_budget(&t, &user, body.budget).await {
         Ok(()) => {
             let _ = e.tick(&t, true).await;
             Json(json!({"ok": true})).into_response()
@@ -114,10 +240,10 @@ async fn put_budget(State(e): State<Arc<Engine>>, headers: HeaderMap, Json(body)
 async fn delete_budget(State(e): State<Arc<Engine>>, headers: HeaderMap, Query(q): Query<AppQuery>) -> Response {
     let t = tenant(q.tenant);
     let (user, roles) = user_and_roles(&headers);
-    if !e.may_edit_budget(&user, &roles, &q.app) {
+    if !e.may(&user, &roles, Manage::EditBudget, &q.app) {
         return refused("only admins may change budgets".into());
     }
-    match e.delete_budget(&t, &q.app).await {
+    match e.delete_budget(&t, &user, &q.app).await {
         Ok(()) => {
             let _ = e.tick(&t, true).await;
             Json(json!({"ok": true})).into_response()

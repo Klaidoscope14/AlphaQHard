@@ -9,7 +9,9 @@ import { ErrorText, Notice, Section, Tag, type Tone } from "@/components/ui";
 import { postJSON } from "@/lib/types";
 
 type App = {
-  function: string;
+  function: string; // what we call it when connecting
+  title: string;
+  kind: string;
   status: "ok" | "new_version" | "disconnected" | "missing" | "no_access";
   version: string;
   auto_version: boolean;
@@ -32,16 +34,22 @@ const SNIPPETS = {
   Terraform: (a: App) => `environment {\n  variables = {\n    ${a.setting} = "${a.value}"\n  }\n}`,
   SAM: (a: App) => `Environment:\n  Variables:\n    ${a.setting}: ${a.value}`,
 };
+// ECS containers take their settings as a list.
+const ECS_SNIPPETS: typeof SNIPPETS = {
+  CDK: (a) => `environment: { ${a.setting}: "${a.value}" }  // in addContainer`,
+  Terraform: (a) => `environment = [\n  { name = "${a.setting}", value = "${a.value}" }\n]`,
+  SAM: (a) => `Environment:\n  - Name: ${a.setting}\n    Value: ${a.value}`,
+};
 
 function KeepIt({ app }: { app: App }) {
   const [tool, setTool] = useState<keyof typeof SNIPPETS>("CDK");
   const [copied, setCopied] = useState(false);
-  const text = SNIPPETS[tool](app);
+  const text = (app.kind === "ECS service" ? ECS_SNIPPETS : SNIPPETS)[tool](app);
   return (
     <details className="mt-3 text-sm" open={app.status === "disconnected"}>
       <summary className="cursor-pointer underline">Keep it connected after every deploy</summary>
       <p className="mt-2 text-muted">
-        Add this to {app.function} in your infrastructure code. The address contains a secret, so treat it like a password. You can
+        Add this to {app.title} in your infrastructure code. The address contains a secret, so treat it like a password. You can
         replace <code>{app.version}</code> with your own release number.
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
@@ -122,7 +130,10 @@ export default function WatchedApps({ refresh }: { refresh: number }) {
             <article key={a.function} className="card">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h3 className="break-all">
-                  {a.function} <span className="text-sm text-muted">{a.version}</span>
+                  {a.title}{" "}
+                  <span className="text-sm text-muted">
+                    {a.version} · {a.kind}
+                  </span>
                 </h3>
                 <Tag tone={s.tone}>{s.text}</Tag>
               </div>

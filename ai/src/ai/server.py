@@ -4,6 +4,7 @@ code can run on AgentCore Runtime (POST /invocations) after the AWS deploy.
 Extra routes for the dashboard:
   POST /v1/explain              root-cause explanation
   GET  /v1/anomaly?tenant=dev   latest spike assessment per app
+  GET  /v1/releases?tenant=dev  cost of each app's newest version, compared with the one before
   GET/PUT /v1/detection/settings
 """
 
@@ -58,7 +59,15 @@ async def anomaly_route(request: Request) -> JSONResponse:
         return JSONResponse({"error": "bad api key"}, status_code=401)
     tenant = request.query_params.get("tenant", "dev")
     items = await run_in_threadpool(store.all_items, store.STATE, tenant)
-    return JSONResponse({"apps": {k.removeprefix("APP#"): v for k, v in items.items()}})
+    return JSONResponse({"apps": {k.removeprefix("APP#"): v for k, v in items.items() if k.startswith("APP#")}})
+
+
+async def releases_route(request: Request) -> JSONResponse:
+    if not _authed(request):
+        return JSONResponse({"error": "bad api key"}, status_code=401)
+    tenant = request.query_params.get("tenant", "dev")
+    items = await run_in_threadpool(store.all_items, store.STATE, tenant)
+    return JSONResponse({"apps": {k.removeprefix("REL#"): v for k, v in items.items() if k.startswith("REL#")}})
 
 
 async def settings_route(request: Request) -> JSONResponse:
@@ -87,6 +96,7 @@ async def settings_route(request: Request) -> JSONResponse:
 
 app.add_route("/v1/explain", explain_route, methods=["POST"])
 app.add_route("/v1/anomaly", anomaly_route, methods=["GET"])
+app.add_route("/v1/releases", releases_route, methods=["GET"])
 app.add_route("/v1/detection/settings", settings_route, methods=["GET", "PUT"])
 
 

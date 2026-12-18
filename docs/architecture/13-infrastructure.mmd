@@ -51,7 +51,7 @@ flowchart TB
       direction LR
       F1["ECS Fargate<br/>our proxy, 2 copies"]
       F2["IAM role<br/>we borrow it"]
-      F3["S3<br/>sample requests"]
+      F3["Lambda aliases + ECS services<br/>connect and roll back"]
     end
 
     EDGE --> RUN

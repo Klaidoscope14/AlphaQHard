@@ -15,6 +15,7 @@ use serde_json::json;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
+use crate::guard::{Guard, Saved};
 use crate::policy::{Manage, Policies};
 use crate::state::{AppState, Budget, Change, Period, step};
 
@@ -42,22 +43,23 @@ pub struct Suggestion {
 }
 
 #[derive(Default)]
-struct Tenant {
-    budgets: BTreeMap<String, Budget>,
-    states: BTreeMap<String, AppState>,
+pub(crate) struct Tenant {
+    pub(crate) budgets: BTreeMap<String, Budget>,
+    pub(crate) states: BTreeMap<String, AppState>,
     /// Version of each saved state, so two copies never overwrite each other.
     revs: BTreeMap<String, u64>,
     suggestions: BTreeMap<String, Suggestion>,
+    pub(crate) guard: Guard,
 }
 
 pub struct Engine {
-    db: Client,
+    pub(crate) db: Client,
     http: reqwest::Client,
     policies: Policies,
-    prices: Prices,
+    pub(crate) prices: Prices,
     pub settings: Settings,
     /// A copy of what is saved, refreshed on every check. DynamoDB is the truth.
-    tenants: Mutex<HashMap<String, Tenant>>,
+    pub(crate) tenants: Mutex<HashMap<String, Tenant>>,
     /// Checks and changes in this process take turns.
     turn: Mutex<()>,
 }
@@ -177,13 +179,15 @@ impl Engine {
     }
 
     /// Replaces this copy's view with what is saved.
-    async fn refresh(&self, tenant: &str) -> anyhow::Result<()> {
+    pub(crate) async fn refresh(&self, tenant: &str) -> anyhow::Result<()> {
         let budgets = self.load::<Budget>(BUDGETS, tenant).await?;
         let states = self.load::<AppState>(LIMIT_STATE, tenant).await?;
+        let guard = self.load_guard(tenant).await?;
         let mut map = self.tenants.lock().await;
         let t = map.entry(tenant.to_string()).or_default();
         t.budgets = budgets.into_iter().map(|(b, _)| (b.app.clone(), b)).collect();
         t.revs = states.iter().map(|(s, rev)| (s.app.clone(), *rev)).collect();
+        t.guard = guard;
         t.states = states.into_iter().map(|(s, _)| (s.app.clone(), s)).collect();
         Ok(())
     }
@@ -253,6 +257,10 @@ impl Engine {
         let _turn = self.turn.lock().await;
         // First, so rules stay fresh even when the cost service is down.
         self.refresh(tenant).await?;
+        // Separate from budgets: a problem here must not stop budget checks.
+        if decide && let Err(e) = self.check_guard(tenant).await {
+            warn!(tenant, error = %e, "loop and test check failed; will retry");
+        }
         let url = reqwest::Url::parse_with_params(&format!("{}/v1/spend", self.settings.cost_url), [("tenant", tenant)])?;
         let spend: SpendResp = self
             .http
@@ -370,7 +378,7 @@ impl Engine {
         }
     }
 
-    async fn alert(&self, tenant: &str, app: &str, level: &str, kind: &str, message: String, extra: serde_json::Value) {
+    pub(crate) async fn alert(&self, tenant: &str, app: &str, level: &str, kind: &str, message: String, extra: serde_json::Value) {
         let mut body = json!({"tenant": tenant, "app": app, "level": level, "kind": kind, "message": message});
         if let (Some(b), Some(e)) = (body.as_object_mut(), extra.as_object()) {
             b.extend(e.clone());
@@ -457,7 +465,8 @@ impl Engine {
 
     pub async fn rules(&self, tenant: &str) -> Rules {
         let map = self.tenants.lock().await;
-        let mut apps = BTreeMap::new();
+        let mut apps: BTreeMap<String, AppRule> = BTreeMap::new();
+        let mut loops = Default::default();
         if let Some(t) = map.get(tenant) {
             for s in t.states.values() {
                 if s.mode == AppMode::Normal && s.model_switch.is_empty() {
@@ -474,11 +483,25 @@ impl Engine {
                 };
                 apps.insert(
                     s.app.clone(),
-                    AppRule { mode: s.mode, hold_until_ms: s.hold_until_ms, model_switch: s.model_switch.clone(), message },
+                    AppRule {
+                        mode: s.mode,
+                        hold_until_ms: s.hold_until_ms,
+                        model_switch: s.model_switch.clone(),
+                        message,
+                        ..Default::default()
+                    },
                 );
             }
+            let (default, own) = t.guard.loop_rules(now_ms());
+            loops = default;
+            for (app, rule) in own {
+                apps.entry(app).or_default().loops = Some(rule);
+            }
+            for (app, test) in t.guard.test_rules() {
+                apps.entry(app).or_default().test = Some(test);
+            }
         }
-        Rules { generated_ms: now_ms(), apps }
+        Rules { generated_ms: now_ms(), apps, loops }
     }
 
     /// For the dashboard. Reads what is saved first, so people see the effect of
@@ -506,22 +529,31 @@ impl Engine {
 
     // --- changes ---
 
-    pub fn may_edit_budget(&self, user: &str, roles: &[String], app: &str) -> bool {
+    /// May this person do this? A policy error refuses: people can try again.
+    pub fn may(&self, user: &str, roles: &[String], what: Manage, app: &str) -> bool {
         let roles: Vec<&str> = roles.iter().map(String::as_str).collect();
-        // A policy error refuses the change: people can try again.
-        self.policies.may_manage(user, &roles, Manage::EditBudget, app).unwrap_or(false)
+        self.policies.may_manage(user, &roles, what, app).unwrap_or(false)
     }
 
-    pub async fn put_budget(&self, tenant: &str, b: Budget) -> anyhow::Result<()> {
+    async fn own_budget(&self, tenant: &str, app: &str) -> anyhow::Result<Option<Budget>> {
+        Ok(self.load::<Budget>(BUDGETS, tenant).await?.into_iter().map(|(b, _)| b).find(|b| b.app == app))
+    }
+
+    pub async fn put_budget(&self, tenant: &str, user: &str, b: Budget) -> anyhow::Result<()> {
         anyhow::ensure!(!b.app.is_empty() && b.app.len() <= 200, "bad app name");
         anyhow::ensure!((1..=100).contains(&b.warn_pct), "warn_pct must be 1-100");
         anyhow::ensure!((10..=86_400).contains(&b.hold_timeout_s), "hold_timeout_s must be 10-86400");
+        let before = self.own_budget(tenant, &b.app).await?;
         let put = Self::budget_put(tenant, &b)?;
         self.db.put_item().table_name(BUDGETS).set_item(Some(put.item)).send().await?;
+        let app = b.app.clone();
+        self.note(tenant, user, &app, budget_summary(&b), Some(Saved::Budget { budget: before }), Some(Saved::Budget { budget: Some(b) }))
+            .await;
         Ok(())
     }
 
-    pub async fn delete_budget(&self, tenant: &str, app: &str) -> anyhow::Result<()> {
+    pub async fn delete_budget(&self, tenant: &str, user: &str, app: &str) -> anyhow::Result<()> {
+        let before = self.own_budget(tenant, app).await?;
         self.db
             .delete_item()
             .table_name(BUDGETS)
@@ -529,6 +561,10 @@ impl Engine {
             .key("sk", AttributeValue::S(format!("BUDGET#{app}")))
             .send()
             .await?;
+        if before.is_some() {
+            let summary = format!("Budget for {} deleted", who(app));
+            self.note(tenant, user, app, summary, Some(Saved::Budget { budget: before }), Some(Saved::Budget { budget: None })).await;
+        }
         Ok(())
     }
 
@@ -546,7 +582,7 @@ impl Engine {
             return Ok(Err(format!("{} may not {what:?} for {}", req.user, req.app)));
         }
 
-        let mut saved = false;
+        let mut history = None;
         for _ in 0..5 {
             let _turn = self.turn.lock().await;
             self.refresh(&req.tenant).await?;
@@ -559,21 +595,59 @@ impl Engine {
             if req.decision_id.is_some() && req.decision_id != state.decision_id {
                 return Ok(Ok(false));
             }
+            let before = (state.model_switch.clone(), budgets.get(&req.app).cloned());
             let (next, budget) = match changed_by(&req.action, &req.app, state, &budgets) {
                 Ok(v) => v,
                 Err(why) => return Ok(Err(why)),
             };
             if self.save_state(&req.tenant, &next, budget.as_ref()).await? {
-                saved = true;
+                history = Some(history_of(&req, before, budget));
                 break;
             }
         }
-        anyhow::ensure!(saved, "this app's limits are changing right now; try again");
+        let Some((summary, before, after)) = history else {
+            anyhow::bail!("this app's limits are changing right now; try again");
+        };
+        self.note(&req.tenant, &req.user, &req.app, summary, before, after).await;
         info!(tenant = %req.tenant, app = %req.app, user = %req.user, action = ?req.action, "owner change applied");
         if let Err(e) = self.tick(&req.tenant, true).await {
             warn!(error = %e, "re-check after change failed; next check will retry");
         }
         Ok(Ok(true))
+    }
+}
+
+fn who(app: &str) -> &str {
+    if app == "*" { "all other apps" } else { app }
+}
+
+fn budget_summary(b: &Budget) -> String {
+    let period = if b.period == Period::Day { "day" } else { "month" };
+    format!("Budget for {}: ${} a {period}", who(&b.app), b.limit_nusd as f64 / USD)
+}
+
+/// How an owner's change is written down, and how to put it back.
+fn history_of(
+    req: &ManageRequest,
+    (switches, own_budget): (BTreeMap<String, String>, Option<Budget>),
+    raised: Option<Budget>,
+) -> (String, Option<Saved>, Option<Saved>) {
+    let app = &req.app;
+    match &req.action {
+        ManageAction::RaiseLimit { .. } => {
+            let summary = raised.as_ref().map(budget_summary).unwrap_or_default() + " (continued)";
+            (summary, Some(Saved::Budget { budget: own_budget }), Some(Saved::Budget { budget: raised }))
+        }
+        ManageAction::Stop => (format!("Stopped AI calls for {app}"), None, None),
+        ManageAction::Resume => (format!("Resumed AI calls for {app}"), None, None),
+        ManageAction::SwitchModel { from, to } => {
+            let summary = match to {
+                Some(to) => format!("{app}: use {to} instead of {from}"),
+                None => format!("{app}: back to {from}"),
+            };
+            let saved = |to| Some(Saved::Switch { from: from.clone(), to });
+            (summary, saved(switches.get(from).cloned()), saved(to.clone()))
+        }
     }
 }
 

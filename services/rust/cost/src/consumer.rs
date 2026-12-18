@@ -22,6 +22,9 @@ use tracing::{debug, info, warn};
 
 use crate::pricing::Prices;
 
+/// Loops are forgotten this long after their last call.
+const LOOP_KEEP_DAYS: u64 = 7;
+
 pub struct Consumer {
     pub db: aws_sdk_dynamodb::Client,
     pub streams: aws_sdk_dynamodbstreams::Client,
@@ -231,13 +234,57 @@ impl Consumer {
             .expression_attribute_values(":min", n(minute))
             .build()?;
 
-        let result = self
+        let mut write = self
             .db
             .transact_write_items()
             .transact_items(TransactWriteItem::builder().update(mark_event).build())
-            .transact_items(TransactWriteItem::builder().update(add_to_minute).build())
-            .send()
-            .await;
+            .transact_items(TransactWriteItem::builder().update(add_to_minute).build());
+        if let Some(l) = &ev.loop_info {
+            // What an agent has spent repeating itself.
+            let update = Update::builder()
+                .table_name(aq_store::LOOPS)
+                .key("pk", s(&ev.tenant_id))
+                .key("sk", s(&format!("LOOP#{}", l.id)))
+                .update_expression(
+                    "SET #app = :app, #ver = :ver, #tool = :tool, #rep = :rep, #last = :ts, #ttl = :ttl, \
+                     #first = if_not_exists(#first, :ts) ADD #cost :c, #calls :calls, #cuts :cuts",
+                )
+                .expression_attribute_names("#app", "app")
+                .expression_attribute_names("#ver", "version")
+                .expression_attribute_names("#tool", "tool")
+                .expression_attribute_names("#rep", "repeats")
+                .expression_attribute_names("#last", "last_ms")
+                .expression_attribute_names("#first", "first_ms")
+                .expression_attribute_names("#ttl", "ttl")
+                .expression_attribute_names("#cost", "cost_nusd")
+                .expression_attribute_names("#calls", "calls")
+                .expression_attribute_names("#cuts", "cuts")
+                .expression_attribute_values(":app", s(&ev.app))
+                .expression_attribute_values(":ver", s(&ev.version))
+                .expression_attribute_values(":tool", s(&l.tool))
+                .expression_attribute_values(":rep", n(l.repeats.into()))
+                .expression_attribute_values(":ts", n(ev.ts_ms))
+                .expression_attribute_values(":ttl", n(ev.ts_ms / 1000 + LOOP_KEEP_DAYS * 86_400))
+                .expression_attribute_values(":c", n(cost.unwrap_or(0)))
+                .expression_attribute_values(":calls", n(u64::from(!l.cut)))
+                .expression_attribute_values(":cuts", n(u64::from(l.cut)))
+                .build()?;
+            write = write.transact_items(TransactWriteItem::builder().update(update).build());
+        }
+        if let Some(t) = &ev.test {
+            let update = Update::builder()
+                .table_name(aq_store::COST_TESTS)
+                .key("pk", s(&ev.tenant_id))
+                .key("sk", s(&format!("TEST#{}", t.id)))
+                .update_expression("ADD #spent :c, #done :one")
+                .expression_attribute_names("#spent", "spent_nusd")
+                .expression_attribute_names("#done", "finished")
+                .expression_attribute_values(":c", n(cost.unwrap_or(0)))
+                .expression_attribute_values(":one", n(1))
+                .build()?;
+            write = write.transact_items(TransactWriteItem::builder().update(update).build());
+        }
+        let result = write.send().await;
         match result {
             Ok(_) => {
                 info!(model = %ev.model, cost_nusd = cost.unwrap_or(0), priced = cost.is_some(), "event costed");
