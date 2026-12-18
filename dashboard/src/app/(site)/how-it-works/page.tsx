@@ -7,7 +7,7 @@ export const metadata: Metadata = {
 };
 
 const STEPS = [
-  ["Sign in and enter your AWS account ID", "Choose the AI provider your apps already use. Each app keeps its own provider key."],
+  ["Sign up and enter your AWS account ID", "You get your own workspace. Choose the AI provider your apps already use. Each app keeps its own provider key."],
   ["Click one link", "AWS CloudFormation opens with everything filled in. It creates our gateway, as a Lambda function, and a role we may borrow."],
   ["Tick your apps", "We look for clues such as a setting named OPENAI_BASE_URL, and list the likely apps. Nothing changes until you tick one."],
   ["We change one setting", "The address your app sends AI calls to now points at the gateway. If a later deploy undoes it, we tell you and offer to reconnect."],

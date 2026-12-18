@@ -15,6 +15,8 @@
 package platform
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"strconv"
@@ -60,6 +62,20 @@ var (
 	backedUp = map[string]bool{"budgets": true, "decisions": true, "connections": true, "api_keys": true, "changes": true, "tenants": true, "prices": true, "channels": true}
 )
 
+// Amazon Cognito allows only these class names and at most 3 KB.
+const signInCSS = `.background-customizable { background-color: #f4f4f5; }
+.banner-customizable { padding: 25px 0px 25px 0px; background-color: #0c0c0d; }
+.label-customizable { font-weight: 400; color: #131315; }
+.textDescription-customizable { padding-top: 10px; padding-bottom: 10px; display: block; font-size: 16px; color: #131315; }
+.inputField-customizable { width: 100%; height: 44px; color: #131315; background-color: #ffffff; border: 1px solid #71717a; }
+.inputField-customizable:focus { border-color: #131315; outline: 0; }
+.submitButton-customizable { font-size: 16px; font-weight: bold; margin: 20px 0px 10px 0px; width: 100%; height: 44px; color: #0c0c0d; background-color: #ff5a1f; }
+.submitButton-customizable:hover { color: #ededef; background-color: #0c0c0d; }
+.errorMessage-customizable { margin: 5px; padding: 5px; font-size: 14px; width: 100%; background: #fef2f2; border: 1px solid #b91c1c; color: #b91c1c; box-sizing: border-box; }
+.passwordCheck-valid-customizable { color: #047857; }
+.passwordCheck-notValid-customizable { color: #b91c1c; }
+.redirect-customizable { text-align: center; }`
+
 type service struct {
 	name   string
 	port   int // 0 = no inbound traffic
@@ -83,6 +99,13 @@ func copies() int {
 		return n
 	}
 	return 2
+}
+
+// SignInSuffix makes the address of the sign-in pages unique to our AWS account
+// without showing the account's number.
+func SignInSuffix(account string) string {
+	sum := sha256.Sum256([]byte("alphaqhard:" + account))
+	return hex.EncodeToString(sum[:])[:10]
 }
 
 // NewStack creates the platform stack.
@@ -200,9 +223,23 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 
 	// --- sign-in (Cognito) ---
 	users := awscognito.NewUserPool(stack, jsii.String("Users"), &awscognito.UserPoolProps{
-		SelfSignUpEnabled: jsii.Bool(false), // admins are added by us (scripts/add-user.sh)
+		// Anyone may sign up. They confirm their email address, then get their own
+		// workspace (services/go/account/signup.go). Nobody can choose a customer.
+		SelfSignUpEnabled: jsii.Bool(true),
 		SignInAliases:     &awscognito.SignInAliases{Email: jsii.Bool(true)},
 		AutoVerify:        &awscognito.AutoVerifiedAttrs{Email: jsii.Bool(true)},
+		// A new address counts only once it is confirmed; until then the old one stays.
+		KeepOriginal: &awscognito.KeepOriginalAttrs{Email: jsii.Bool(true)},
+		UserVerification: &awscognito.UserVerificationConfig{
+			EmailStyle:   awscognito.VerificationEmailStyle_CODE,
+			EmailSubject: jsii.String("Your AlphaQHard code"),
+			EmailBody:    jsii.String("Your code is {####}. Enter it on the page you came from. If you did not ask for it, you can ignore this email."),
+		},
+		UserInvitation: &awscognito.UserInvitationConfig{
+			EmailSubject: jsii.String("You are invited to AlphaQHard"),
+			EmailBody: jsii.String("A teammate invited you to see what your AI apps cost.<br><br>Sign in at " + apiURL +
+				"/auth/login with {username} and this temporary password: {####}<br><br>You choose your own password the first time. The temporary one works for 7 days."),
+		},
 		// Which customer someone belongs to. People cannot change it themselves.
 		CustomAttributes: &map[string]awscognito.ICustomAttribute{
 			"tenant": awscognito.NewStringAttribute(&awscognito.StringAttributeProps{Mutable: jsii.Bool(true), MinLen: jsii.Number(1), MaxLen: jsii.Number(64)}),
@@ -221,9 +258,36 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	// Sign-in page addresses must be unique across AWS: use part of the stack's own id.
 	unique := awscdk.Fn_Select(jsii.Number(4), awscdk.Fn_Split(jsii.String("-"), awscdk.Fn_Select(jsii.Number(2),
 		awscdk.Fn_Split(jsii.String("/"), stack.StackId(), nil)), nil))
+	// Google needs to know the address before the first deploy, so derive it from
+	// the AWS account when that is known (scripts/google-signin.sh prints it).
+	if account := os.Getenv("CDK_DEFAULT_ACCOUNT"); account != "" {
+		unique = jsii.String(SignInSuffix(account))
+	}
 	signIn := users.AddDomain(jsii.String("SignIn"), &awscognito.UserPoolDomainOptions{
 		CognitoDomain: &awscognito.CognitoDomainOptions{DomainPrefix: awscdk.Fn_Join(jsii.String("-"), &[]*string{jsii.String("alphaqhard"), unique})},
 	})
+	// The sign-in, sign-up and forgotten-password pages, in our colours.
+	awscognito.NewCfnUserPoolUICustomizationAttachment(stack, jsii.String("SignInLook"), &awscognito.CfnUserPoolUICustomizationAttachmentProps{
+		UserPoolId: users.UserPoolId(), ClientId: jsii.String("ALL"), Css: jsii.String(signInCSS),
+	}).Node().AddDependency(signIn)
+	// "Continue with Google" on the same pages, if it is set up.
+	ways := []awscognito.UserPoolClientIdentityProvider{awscognito.UserPoolClientIdentityProvider_COGNITO()}
+	var google awscognito.UserPoolIdentityProviderGoogle
+	if id := os.Getenv("GOOGLE_CLIENT_ID"); id != "" {
+		secret := awscdk.NewCfnParameter(stack, jsii.String("GoogleClientSecret"), &awscdk.CfnParameterProps{
+			Type: jsii.String("String"), NoEcho: jsii.Bool(true), Description: jsii.String("Secret of our Google sign-in client"),
+		})
+		google = awscognito.NewUserPoolIdentityProviderGoogle(stack, jsii.String("Google"), &awscognito.UserPoolIdentityProviderGoogleProps{
+			UserPool: users, ClientId: jsii.String(id), ClientSecretValue: awscdk.SecretValue_CfnParameter(secret),
+			Scopes: jsii.Strings("openid", "email"),
+			AttributeMapping: &awscognito.AttributeMapping{
+				Email: awscognito.ProviderAttribute_GOOGLE_EMAIL(),
+				// Without this Cognito treats every Google address as unconfirmed.
+				EmailVerified: awscognito.ProviderAttribute_GOOGLE_EMAIL_VERIFIED(),
+			},
+		})
+		ways = append(ways, awscognito.UserPoolClientIdentityProvider_GOOGLE())
+	}
 	client := users.AddClient(jsii.String("Dashboard"), &awscognito.UserPoolClientOptions{
 		GenerateSecret: jsii.Bool(false), // the dashboard uses PKCE instead
 		OAuth: &awscognito.OAuthSettings{
@@ -233,13 +297,16 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 			LogoutUrls:   jsii.Strings(apiURL + "/"),
 		},
 		IdTokenValidity: awscdk.Duration_Hours(jsii.Number(8)), // how long a sign-in lasts
-		ReadAttributes: awscognito.NewClientAttributes().WithStandardAttributes(&awscognito.StandardAttributesMask{Email: jsii.Bool(true)}).
+		ReadAttributes: awscognito.NewClientAttributes().WithStandardAttributes(&awscognito.StandardAttributesMask{Email: jsii.Bool(true), EmailVerified: jsii.Bool(true)}).
 			WithCustomAttributes(jsii.String("tenant")),
 		// Deliberately without "tenant".
 		WriteAttributes:            awscognito.NewClientAttributes().WithStandardAttributes(&awscognito.StandardAttributesMask{Email: jsii.Bool(true)}),
 		PreventUserExistenceErrors: jsii.Bool(true),
-		SupportedIdentityProviders: &[]awscognito.UserPoolClientIdentityProvider{awscognito.UserPoolClientIdentityProvider_COGNITO()},
+		SupportedIdentityProviders: &ways,
 	})
+	if google != nil {
+		client.Node().AddDependency(google)
+	}
 
 	// --- downloads bucket (for the one-click Connect link) ---
 	// Any AWS account must be able to read these two files to connect: the stack's
@@ -323,7 +390,8 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 				"CUSTOMER_TEMPLATE_URL": templateURL, "UPSTREAM_BASE_URL": hiveBase, "NOTIFY_URL": url("notification", 8085), "LIMIT_URL": url("limit", 8083),
 				"CUSTOMER_CODE_BUCKET": *downloads.BucketName(), "USER_POOL_ID": *users.UserPoolId()},
 			extra: []awsiam.PolicyStatement{awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
-				Actions:   jsii.Strings("cognito-idp:AdminCreateUser", "cognito-idp:AdminDeleteUser", "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup"),
+				Actions: jsii.Strings("cognito-idp:AdminCreateUser", "cognito-idp:AdminDeleteUser", "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup",
+					"cognito-idp:AdminGetUser", "cognito-idp:AdminUpdateUserAttributes", "cognito-idp:ListUsers"), // sign-up
 				Resources: &[]*string{users.UserPoolArn()},
 			}), awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 				// Only roles made by our customer stack, and only with the customer's external ID.

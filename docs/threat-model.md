@@ -15,9 +15,11 @@ Who could attack the platform, what stops them, and what is still open. Written 
 | # | Threat | What stops it | Where |
 |---|---|---|---|
 | 1 | A customer (or someone with their key) reports or reads another customer's data | Each customer has their own key, stored only as a SHA-256 hash. It works only for usage and rules, and only for that customer. Tested end to end | `crates/aq-store/src/keys.rs`, `services/go/account/keys.go` |
-| 2 | Someone opens our public dashboard | Cognito sign-in, checked on every page behind it and every API route. The public pages hold no customer data. No self sign-up. If the sign-in settings are missing, the dashboard locks | `dashboard/src/proxy.ts`, `dashboard/src/lib/auth.ts` |
+| 2 | Someone opens our public dashboard | Cognito sign-in, checked on every page behind it and every API route. The public pages hold no customer data. Anyone may sign up, but only with an address they confirmed (or Google confirmed), and they get an empty workspace of their own. If the sign-in settings are missing, the dashboard locks | `dashboard/src/proxy.ts`, `dashboard/src/lib/auth.ts` |
 | 3 | A signed-in person acts for another customer, or beyond their role | Customer and roles come from Cognito's signed token, never from the browser; people cannot edit either. Viewers are refused by the dashboard and again by Cedar | `dashboard/src/lib/backend.ts`, `config/policies/limits.cedar` |
-| 4 | Forged or stolen sign-in | Signature, issuer, audience and expiry are checked; PKCE and state on sign-in; the cookie is HttpOnly, Secure, SameSite=Lax and lasts 8 hours | `dashboard/src/app/auth/` |
+| 3a | A new sign-up gets into an existing customer | The customer is decided from what Cognito says about the person, never from the request, and is set only once. A second sign-in with the same **confirmed** address joins that same person, with the role they already had. Tested | `services/go/account/signup.go` |
+| 3b | A request names another customer in a different spelling ("Tenant") | Every spelling is dropped before our own value is added. Tested | `dashboard/src/lib/backend.ts` |
+| 4 | Forged or stolen sign-in | Signature, issuer, audience and expiry are checked; PKCE and state on sign-in; an address that was changed but not confirmed is refused; the page to return to must be ours, read the way a browser reads it; the cookie is HttpOnly, Secure, SameSite=Lax and lasts 8 hours | `dashboard/src/app/auth/` |
 | 5 | A stranger uses a customer's proxy address | 128-bit secret in the address; a wrong one gets "not found". The caller still needs their own provider key | `proxy/src/lib.rs` |
 | 6 | Someone tricks us into using a customer's role (confused deputy) | The role trusts our account only together with that customer's random external ID | `infra/customer/stack.go` |
 | 7 | The AI agent is manipulated by text in its data | Its tools only read, for one customer. It cannot change anything, and every number it states is checked against the data | `ai/src/ai/agent.py` |
@@ -34,6 +36,8 @@ Who could attack the platform, what stops them, and what is still open. Written 
 
 ## Still open
 
+- **An invitation is accepted by signing in.** Someone invited before they ever signed up joins that team the first time they continue with Google, without another question. Invitations are sent by email and name the product, and a viewer cannot connect an AWS account.
+- **Sign-up is open to scripts.** Cognito's own email limit, at most 200 workspaces (`MAX_WORKSPACES`) and 20 AI answers an hour per customer keep the damage small. There is no CAPTCHA.
 - **The proxy secret is part of a web address**, so it can end up in a customer's own logs. Apps cannot send an extra header without code changes. Replacing it means connecting afresh (`"replace": true` on `POST /v1/connect/start`) and reconnecting the apps; there is no button for that yet.
 - **Our customer role may change settings and versions of any Lambda function or ECS service** in that account, not only the ticked ones; IAM cannot express "ticked". Customers can narrow the role themselves. We change only apps an admin ticked.
 - **Connecting ECS services needs `iam:PassRole`**, limited to ECS containers. Together with registering task definitions, someone who took over our role could start containers with any role that trusts ECS. Customers who do not use ECS should remove that statement.

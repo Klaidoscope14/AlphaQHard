@@ -46,7 +46,10 @@ export async function signedIn(request: NextRequest, admin = false, demoMay = fa
 export async function bodyFor(request: NextRequest, session: Session): Promise<Record<string, unknown> | null> {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-  return { ...body, tenant: session.tenant };
+  // Some services read field names without regard to capitals, so "Tenant" next to
+  // our "tenant" could name another customer. Drop every spelling of it.
+  const own = Object.entries(body).filter(([k]) => k.normalize("NFKC").toLowerCase() !== "tenant");
+  return { ...Object.fromEntries(own), tenant: session.tenant };
 }
 
 // All visitors see the same data, so one answer serves them all for a moment:

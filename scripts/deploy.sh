@@ -13,6 +13,15 @@ cd "$(dirname "$0")/.."
 KEY="${HIVE_API_KEY:-$(grep -E '^HIVE_API_KEY=' .env 2>/dev/null | cut -d= -f2- | tr -d '"')}"
 [ -n "$KEY" ] || { echo "HIVE_API_KEY missing (put it in .env)" >&2; exit 1; }
 [ -n "${ALERT_EMAIL:-}" ] || { echo "Set ALERT_EMAIL=you@example.com (gets an email if the platform has a problem)" >&2; exit 1; }
+# Optional: "Continue with Google" (scripts/google-signin.sh explains the setup).
+from_env() { grep -E "^$1=" .env 2>/dev/null | cut -d= -f2- | tr -d '"' || true; }
+export GOOGLE_CLIENT_ID="${GOOGLE_CLIENT_ID:-$(from_env GOOGLE_CLIENT_ID)}"
+GOOGLE_SECRET="${GOOGLE_CLIENT_SECRET:-$(from_env GOOGLE_CLIENT_SECRET)}"
+GOOGLE=()
+if [ -n "$GOOGLE_CLIENT_ID" ]; then
+  [ -n "$GOOGLE_SECRET" ] || { echo "GOOGLE_CLIENT_SECRET missing (put it in .env next to GOOGLE_CLIENT_ID)" >&2; exit 1; }
+  GOOGLE=(--parameters "PlatformStack:GoogleClientSecret=$GOOGLE_SECRET")
+fi
 export COPIES="${COPIES:-2}"
 export CDK_DOCKER="${CDK_DOCKER:-finch}"
 REGION="${AWS_REGION:-ap-south-1}"
@@ -24,6 +33,7 @@ cdk deploy PlatformStack DemoAppsStack \
   --parameters "PlatformStack:HiveApiKey=$KEY" \
   --parameters "PlatformStack:AlertEmail=$ALERT_EMAIL" \
   --parameters "DemoAppsStack:HiveApiKey=$KEY" \
+  ${GOOGLE[@]+"${GOOGLE[@]}"} \
   --require-approval never --outputs-file cdk-outputs.json
 
 # What customers download when they connect: the proxy's code, then the template.
@@ -40,6 +50,6 @@ o = json.load(open("cdk-outputs.json"))["PlatformStack"]
 print("\nDeployed.")
 print("  Dashboard:     ", o["DashboardUrl"])
 print("  Agent runtime: ", o["AgentRuntimeArn"])
-print("Next: scripts/add-user.sh you@example.com admin   (creates your sign-in)")
-print("Then open the dashboard, press 'Connect AWS', and use this same account as the customer.")
+print("Next: open the dashboard address and create an account. Everyone who signs up gets their own workspace.")
+print("Then press 'Connect AWS'. (scripts/add-user.sh adds someone to a workspace by hand.)")
 PY

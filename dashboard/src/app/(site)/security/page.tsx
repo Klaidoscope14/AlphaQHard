@@ -40,7 +40,7 @@ export default function SecurityPage() {
           items={[
             ["Customers kept apart", "Each customer has their own key, stored only as a hash. It can report and read that customer's data and nothing else."],
             ["Borrowing your role", "The role trusts our account only together with a random ID made for you."],
-            ["People", "Sign-in with Amazon Cognito. Viewers can look but not change anything. Our server checks that, not the browser."],
+            ["People", "Sign in with Google or a password, through Amazon Cognito. Everyone who signs up gets their own workspace. Viewers can look but not change anything. Our server checks that, not the browser."],
             ["Changes", "Only admins can connect apps, start cost tests or roll back a release. We have no permission to upload code to your account."],
             ["The AI agent", "It can only read, for one customer, and its numbers are checked against the data."],
             ["Our code", "Open source. Every push is tested, and its packages are checked for known weaknesses."],

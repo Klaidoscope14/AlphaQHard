@@ -23,6 +23,8 @@ let idp, backend, app, child;
 const seen = []; // what our services received
 let nextToken = "";
 let tokenRequest = null;
+let refreshedToken = ""; // what Cognito answers to a refresh
+let signupStatus = 200;
 
 function token(claims = {}, { key = real.privateKey, aud = CLIENT, iss = idp.url, exp = "1h" } = {}) {
   return new SignJWT({ token_use: "id", email: "asha@acme.test", "custom:tenant": "acme", "cognito:groups": ["admin"], ...claims })
@@ -58,13 +60,15 @@ before(async () => {
     if (req.url === "/.well-known/jwks.json") return res.end(JSON.stringify({ keys: [jwk] }));
     if (req.url === "/oauth2/token") {
       tokenRequest = new URLSearchParams(await read(req));
-      return res.end(JSON.stringify({ id_token: nextToken }));
+      if (tokenRequest.get("grant_type") === "refresh_token") return res.end(JSON.stringify({ id_token: refreshedToken }));
+      return res.end(JSON.stringify({ id_token: nextToken, refresh_token: "r1" }));
     }
     res.writeHead(404).end();
   });
   backend = await listen(async (req, res) => {
     seen.push({ method: req.method, url: req.url, headers: req.headers, body: await read(req) });
     res.setHeader("content-type", "application/json");
+    if (req.url === "/v1/signup") res.statusCode = signupStatus;
     res.end('{"ok":true}');
   });
   const started = await startApp((url) => ({
@@ -115,6 +119,63 @@ test("the customer always comes from the sign-in", async () => {
   assert.equal(JSON.parse(seen[1].body).tenant, "acme");
   assert.equal(seen[1].headers["x-aq-user"], "asha@acme.test");
   assert.equal(seen[1].headers["x-aq-roles"], "admin");
+});
+
+test("no spelling of the customer's name gets through", async () => {
+  const cookie = await as();
+  for (const key of ["tenant", "Tenant", "TENANT", "tEnAnT", "\uff54enant"]) {
+    seen.length = 0;
+    // "tenant" first keeps its place, so the other spelling would come last and win.
+    const body = `{"tenant":"x",${JSON.stringify(key)}:"victim","email":"a@b.test","role":"admin"}`;
+    await call("/api/team", { cookie, method: "PUT", body });
+    assert.equal(seen.length, 1);
+    assert.deepEqual(JSON.parse(seen[0].body), { email: "a@b.test", role: "admin", tenant: "acme" }, key);
+  }
+});
+
+test("someone who just signed up gets a workspace, once", async () => {
+  const start = async () => {
+    const r = await call("/auth/signup");
+    const to = new URL(r.headers.get("location"));
+    assert.equal(to.pathname, "/signup");
+    assert.equal(to.searchParams.get("code_challenge_method"), "S256");
+    return { cookie: r.headers.get("set-cookie").split(";")[0], state: to.searchParams.get("state") };
+  };
+  const finish = async ({ cookie, state }) => call(`/auth/callback?code=c&state=${state}`, { cookie });
+  const asked = () => seen.filter((r) => r.url === "/v1/signup");
+  const none = { "custom:tenant": undefined, "cognito:groups": undefined, "cognito:username": "sub-1", email: "new@person.test" };
+  nextToken = await token(none);
+  refreshedToken = await token({ ...none, "custom:tenant": "w123", "cognito:groups": ["admin"] });
+  seen.length = 0;
+  const done = await finish(await start());
+  assert.equal(done.status, 307);
+  assert.equal(new URL(done.headers.get("location")).pathname, "/connect");
+  assert.deepEqual(JSON.parse(asked()[0].body), { login: "sub-1" });
+  assert.equal(asked()[0].headers["x-api-key"], "internal");
+  const session = done.headers.getSetCookie().find((c) => c.startsWith("aq_session=")).split(";")[0];
+  assert.equal((await (await call("/api/me", { cookie: session })).json()).admin, true);
+
+  // The token Cognito gave first must not open anything by itself.
+  assert.equal((await call("/api/costs", { cookie: `aq_session=${nextToken}` })).status, 401);
+
+  signupStatus = 503;
+  const full = await finish(await start());
+  assert.equal(full.status, 503);
+  assert.match(await full.text(), /not taking new sign-ups/);
+  assert.ok(!full.headers.getSetCookie().some((c) => c.startsWith("aq_session=e")));
+  signupStatus = 200;
+
+  // An address that was changed but not confirmed counts for nothing.
+  seen.length = 0;
+  nextToken = await token({ ...none, email_verified: false });
+  assert.equal((await finish(await start())).status, 403);
+  assert.equal(asked().length, 0);
+  assert.equal((await call("/api/costs", { cookie: await as({ email_verified: false }) })).status, 401);
+
+  // Someone who already belongs to a customer never reaches sign-up.
+  nextToken = await token();
+  assert.equal((await finish(await start())).status, 307);
+  assert.equal(asked().length, 0);
 });
 
 test("viewers can look but not change anything", async () => {
@@ -170,6 +231,15 @@ test("demo visitors see only the made-up data and change nothing", async () => {
   assert.deepEqual(JSON.parse(seen[0].body), { tenant: "demo", use_ai: false, current_minutes: 15, baseline_minutes: 60 });
 });
 
+test("a customer gets a limited number of AI answers an hour", async () => {
+  const cookie = await as({ "custom:tenant": "busy" });
+  seen.length = 0;
+  for (let i = 0; i < 22; i++) assert.equal((await call("/api/ai/explain", { cookie, method: "POST", body: '{"use_ai":true}' })).status, 200);
+  const ai = seen.filter((r) => JSON.parse(r.body).use_ai !== false);
+  assert.equal(ai.length, 20);
+  assert.equal(seen.length, 22, "the rest still get the calculated answer");
+});
+
 test("full sign-in with Cognito", async () => {
   const start = await call("/auth/login?next=/control");
   const to = new URL(start.headers.get("location"));
@@ -198,7 +268,7 @@ test("full sign-in with Cognito", async () => {
 });
 
 test("sign-in never returns to another site", async () => {
-  for (const next of ["https://evil.test", "//evil.test", "/\\evil.test"]) {
+  for (const next of ["https://evil.test", "//evil.test", "/\\evil.test", "/\t/evil.test", "/\n/evil.test", "/\t\\evil.test", "/.//evil.test", "/%09/../..//evil.test"]) {
     const start = await call(`/auth/login?next=${encodeURIComponent(next)}`);
     const cookie = start.headers.get("set-cookie").split(";")[0];
     const state = new URL(start.headers.get("location")).searchParams.get("state");

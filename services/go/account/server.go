@@ -12,6 +12,7 @@ package main
 //   GET  /v1/rollback        versions an app can change to
 //   POST /v1/rollback        change to one of them (admins)
 //   GET/PUT/DELETE /v1/team  the people of one customer (admins change)
+//   POST /v1/signup          a workspace for someone who just signed up
 //
 // We only ever act inside the customer's account through the role their
 // stack creates, which trusts our account with a per-customer external ID.
@@ -559,6 +560,7 @@ func serve() {
 	mux.HandleFunc("GET /v1/team", s.authed(s.listTeam))
 	mux.HandleFunc("PUT /v1/team", s.authed(s.putMember))
 	mux.HandleFunc("DELETE /v1/team", s.authed(s.deleteMember))
+	mux.HandleFunc("POST /v1/signup", s.authed(s.signup))
 	mux.HandleFunc("GET /v1/rollback", s.authed(s.rollbackChoices))
 	mux.HandleFunc("POST /v1/rollback", s.authed(s.rollback))
 	slog.Info("account service started", "listen", listen)

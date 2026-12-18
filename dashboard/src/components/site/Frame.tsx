@@ -25,6 +25,7 @@ export default function Frame({ children }: { children: React.ReactNode }) {
           </nav>
           <nav aria-label="Start">
             <a href="/demo">Try the demo</a>
+            <a href="/auth/signup">Create account</a>
             <a href="/auth/login">Sign in</a>
             <a href="https://github.com/Klaidoscope14/AlphaQHard">Source on GitHub</a>
           </nav>
@@ -63,8 +64,8 @@ export function Closing({ title }: { title: string }) {
           <a className="pill pill-dark" href="/demo">
             Try the live demo
           </a>
-          <a className="pill" href="/auth/login">
-            Sign in
+          <a className="pill" href="/auth/signup">
+            Create account
           </a>
         </p>
       </div>

@@ -99,7 +99,7 @@ Sources: [Cloudflare spend limits](https://developers.cloudflare.com/ai-gateway/
 ## 6. User journey
 
 ### 6.1 Setup (about 2 minutes)
-1. **Sign in** with email and password (Amazon Cognito).
+1. **Sign up** with Google, or with email and password (Amazon Cognito). Each new person gets their own workspace; teammates are invited into it.
 2. **Enter AWS account ID and click once.** A CloudFormation stack creates, in the customer's account:
    - our **proxy** (Rust, on AWS Lambda),
    - a **permission role** our platform can borrow.
@@ -139,7 +139,7 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 | F9 GPU | Prices, limit check, self-host break-even from a published speed test | Launch button; Spot prices; stop when idle |
 | F10 App discovery | Lambda and ECS | EKS |
 | F11 Notifications | Dashboard, Slack, email | Teams |
-| F12 Accounts | Separate customers, team invites, admin and viewer roles, a key per customer | Organisations with several teams |
+| F12 Accounts | Open sign-up with email or Google, a workspace each, separate customers, team invites, admin and viewer roles, a key per customer | Organisations with several teams |
 | Providers | Hive, OpenAI and any OpenAI-compatible address | Bedrock and Anthropic request formats |
 
 ### 7.1 Observability

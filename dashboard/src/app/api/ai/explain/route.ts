@@ -9,9 +9,21 @@ const agentcore = RUNTIME_ARN ? new BedrockAgentCoreClient({ region: process.env
 // The agent may make several AI calls, so allow up to 90 s.
 const local = relay("POST", `${SERVICES.ai}/v1/explain`, { timeoutMs: 90_000 });
 
-// Visitors get the calculated answer; asking the AI costs money.
-async function forDemo(request: NextRequest, tenant: string) {
-  const asked = await request.json().catch(() => ({}));
+// Anyone can sign up, and each AI answer costs us money. Past this many in an
+// hour a customer gets the calculated answer, which has the same numbers.
+const AI_ANSWERS_AN_HOUR = 20;
+const answered = new Map<string, number[]>();
+
+function mayAskAi(tenant: string): boolean {
+  const since = Date.now() - 3600_000;
+  const recent = (answered.get(tenant) ?? []).filter((t) => t > since);
+  const ok = recent.length < AI_ANSWERS_AN_HOUR;
+  answered.set(tenant, ok ? [...recent, Date.now()] : recent);
+  return ok;
+}
+
+/** The calculated answer, without the AI. Demo visitors always get this one. */
+async function calculated(asked: Record<string, unknown>, tenant: string) {
   const minutes = (v: unknown) => (typeof v === "number" ? v : 60);
   const body = { tenant, use_ai: false, current_minutes: minutes(asked?.current_minutes), baseline_minutes: minutes(asked?.baseline_minutes) };
   const res = await fetch(`${SERVICES.ai}/v1/explain`, {
@@ -27,10 +39,11 @@ async function forDemo(request: NextRequest, tenant: string) {
 export async function POST(request: NextRequest) {
   const who = await signedIn(request, false, true);
   if (who instanceof Response) return who;
-  if (who.demo) return forDemo(request, who.tenant);
-  if (!agentcore || !RUNTIME_ARN) return local(request);
-  const body = await bodyFor(request, who);
+  const body = await bodyFor(request.clone() as NextRequest, who);
+  if (who.demo) return calculated(body ?? {}, who.tenant);
   if (!body) return Response.json({ error: "bad request" }, { status: 400 });
+  if (body.use_ai !== false && !mayAskAi(who.tenant)) return calculated(body, who.tenant);
+  if (!agentcore || !RUNTIME_ARN) return local(request);
   try {
     const res = await agentcore.send(
       new InvokeAgentRuntimeCommand({

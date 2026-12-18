@@ -63,7 +63,7 @@ Limitation: the customer template points at code stored in our account, so for n
 ## Safe to run (Phase 6)
 
 - **Keys:** every customer's proxy has its own API key, stored hashed, that works only for that customer.
-- **Sign-in:** Amazon Cognito. Roles: `admin` (may change things) and `viewer`. Add people with `scripts/add-user.sh`. On your own machine there is no sign-in.
+- **Sign-in:** Amazon Cognito. Roles: `admin` (may change things) and `viewer`. Anyone can sign up, with a password or with Google (optional, `scripts/google-signin.sh` prints the setup), and gets their own workspace. On your own machine there is no sign-in.
 - **Two copies** of each key service. Leases and conditional writes keep jobs from being done twice; a takeover takes about 15 seconds.
 - **Drift detection:** connected apps are rechecked every 5 minutes. If a deploy disconnects one, you get an alert, a Reconnect button and the line to add to your CDK, Terraform or SAM code.
 - **Checks:** `make test`, `make e2e` (whole platform with a fake AI provider, kills the active copies), `make load` (time the proxy adds), `make audit`. CI runs all but the load test on every push.
@@ -87,7 +87,7 @@ To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheap
 - **Cost per conversation:** one question and every AI call made to answer it. The release check uses it too, because agents usually get dearer by taking more steps.
 - **Savings report:** what each model switch really saved or lost: cost per call before it against every call since. Stopped loops are counted in calls, not money, because nobody knows how long they would have gone on.
 - **Alerts in Slack and by email** (Amazon SNS) for what matters, with a test button.
-- **Customers and teams:** the customer list is in the database, so a new one needs no restart. Create a company's first person with `scripts/add-user.sh`; admins then invite their team on the Settings page.
+- **Customers and teams:** the customer list is in the database, so a new one needs no restart. Whoever signs up becomes the admin of a new workspace and invites their team on the Settings page.
 - **Other providers:** Hive, OpenAI or any OpenAI-compatible address, with your own model prices.
 - **Other AWS accounts:** the Connect link now works outside our own account, in the same region (Mumbai).
 

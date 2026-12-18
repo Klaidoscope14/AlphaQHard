@@ -23,10 +23,15 @@ export function DemoBanner() {
     <div className="border-b border-border bg-primary-subtle text-sm text-primary">
       <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
         <span>Demo: a made-up shop with sample data. Look at anything; nothing can be changed.</span>
-        {/* A plain link: leaving clears a cookie on the server. */}
-        <a href="/demo/exit" className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
-          Leave the demo
-        </a>
+        {/* Plain links: both are answered by the server. */}
+        <span className="flex gap-4">
+          <a href="/auth/signup" className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
+            Create account
+          </a>
+          <a href="/demo/exit" className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
+            Leave the demo
+          </a>
+        </span>
       </div>
     </div>
   );

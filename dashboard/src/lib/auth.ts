@@ -2,7 +2,7 @@
 // cookie holds Cognito's signed ID token, checked on every request. The
 // customer (tenant) and roles come from that token, never from the browser.
 
-import { createRemoteJWKSet, jwtVerify } from "jose";
+import { type JWTPayload, createRemoteJWKSet, jwtVerify } from "jose";
 
 export const SESSION_COOKIE = "aq_session";
 export const LOGIN_COOKIE = "aq_login"; // state and PKCE verifier during sign-in
@@ -46,29 +46,54 @@ function localMode(): boolean {
 
 let keys: { issuer: string; get: ReturnType<typeof createRemoteJWKSet> } | null = null;
 
-export async function verify(token: string | undefined): Promise<Session | null> {
+async function claims(token: string | undefined): Promise<JWTPayload | null> {
   const c = cognito();
-  if (!c) return localMode() ? { user: "local-admin", tenant: "dev", roles: ["admin"] } : null;
-  if (!token) return null;
+  if (!c || !token) return null;
   if (keys?.issuer !== c.issuer) {
     keys = { issuer: c.issuer, get: createRemoteJWKSet(new URL(`${c.issuer}/.well-known/jwks.json`)) };
   }
   try {
     const { payload } = await jwtVerify(token, keys.get, { issuer: c.issuer, audience: c.clientId, algorithms: ["RS256"] });
-    const tenant = payload["custom:tenant"];
-    if (payload.token_use !== "id" || typeof tenant !== "string" || !tenant) return null;
-    const groups = payload["cognito:groups"];
-    return {
-      user: String(payload.email ?? payload["cognito:username"] ?? payload.sub),
-      tenant,
-      roles: Array.isArray(groups) ? groups.filter((g): g is string => typeof g === "string") : [],
-    };
+    // Someone must not act under an address they have not confirmed.
+    return payload.token_use === "id" && !["false", false].includes(payload.email_verified as string | boolean) ? payload : null;
   } catch {
     return null;
   }
 }
 
-// Only our own pages may be returned to after sign-in.
+export async function verify(token: string | undefined): Promise<Session | null> {
+  if (!cognito()) return localMode() ? { user: "local-admin", tenant: "dev", roles: ["admin"] } : null;
+  const payload = await claims(token);
+  const tenant = payload?.["custom:tenant"];
+  if (!payload || typeof tenant !== "string" || !tenant) return null;
+  const groups = payload["cognito:groups"];
+  return {
+    user: String(payload.email ?? payload["cognito:username"] ?? payload.sub),
+    tenant,
+    roles: Array.isArray(groups) ? groups.filter((g): g is string => typeof g === "string") : [],
+  };
+}
+
+/** The sign-in's name, if it is genuine but does not belong to a customer yet: someone who just signed up. */
+export async function newcomer(token: string | undefined): Promise<string | null> {
+  const payload = await claims(token);
+  if (!payload || payload["custom:tenant"]) return null;
+  const name = payload["cognito:username"];
+  return typeof name === "string" && name ? name : null;
+}
+
+// Only our own pages may be returned to after sign-in. The address is read the
+// way a browser reads it, because browsers drop tabs and line breaks: without
+// that, "/<tab>/evil.test" looks like a page of ours and leads elsewhere.
 export function safePath(next: string | null | undefined): string {
-  return next && /^\/(?![/\\])/.test(next) ? next : "/overview";
+  const home = "/overview";
+  if (!next?.startsWith("/")) return home;
+  try {
+    const base = "http://ours.invalid";
+    const url = new URL(next, base);
+    const path = url.pathname + url.search + url.hash;
+    return url.origin === base && !path.startsWith("//") ? path : home;
+  } catch {
+    return home;
+  }
 }

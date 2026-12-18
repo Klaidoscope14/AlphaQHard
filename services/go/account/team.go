@@ -30,14 +30,30 @@ type Member struct {
 	Role    string `json:"role"` // admin | viewer
 	AddedBy string `json:"added_by"`
 	AddedMs int64  `json:"added_ms"`
+	// Cognito's own names for this person's sign-ins: one for a password, one
+	// for Google. They stay the same if the person changes their email address,
+	// so removing them always finds them.
+	Logins []string `json:"logins,omitempty"`
+}
+
+// logins is how to find someone's sign-ins; people added before we kept them have only an address.
+func (m Member) logins() []string {
+	if len(m.Logins) == 0 {
+		return []string{m.Email}
+	}
+	return m.Logins
 }
 
 // people manages sign-ins. Cognito on AWS; tests put a stand-in here.
 type people interface {
-	// Invite returns errTaken if the address already has a sign-in.
-	Invite(ctx context.Context, tenant, email, role string) error
-	SetRole(ctx context.Context, email, role string) error
-	Remove(ctx context.Context, email string) error
+	// Invite returns the new sign-in's name, or errTaken if the address already has one.
+	Invite(ctx context.Context, tenant, email, role string) (string, error)
+	SetRole(ctx context.Context, login, role string) error
+	Remove(ctx context.Context, login string) error
+	// For sign-up (signup.go).
+	Look(ctx context.Context, login string) (Person, error)
+	Find(ctx context.Context, email string) ([]string, error)
+	Join(ctx context.Context, login, tenant, role string) error
 }
 
 var errTaken = errors.New("taken")
@@ -47,42 +63,59 @@ type cognitoPeople struct {
 	pool string
 }
 
-func (c cognitoPeople) Invite(ctx context.Context, tenant, email, role string) error {
+func (c cognitoPeople) Invite(ctx context.Context, tenant, email, role string) (string, error) {
 	attr := func(k, v string) cognitotypes.AttributeType {
 		return cognitotypes.AttributeType{Name: aws.String(k), Value: aws.String(v)}
 	}
-	_, err := c.api.AdminCreateUser(ctx, &cognitoidentityprovider.AdminCreateUserInput{
-		UserPoolId: &c.pool, Username: &email,
-		UserAttributes: []cognitotypes.AttributeType{attr("email", email), attr("email_verified", "true"), attr("custom:tenant", tenant)},
-	})
+	create := func() (*cognitoidentityprovider.AdminCreateUserOutput, error) {
+		return c.api.AdminCreateUser(ctx, &cognitoidentityprovider.AdminCreateUserInput{
+			UserPoolId: &c.pool, Username: &email,
+			UserAttributes: []cognitotypes.AttributeType{attr("email", email), attr("email_verified", "true"), attr("custom:tenant", tenant)},
+		})
+	}
+	out, err := create()
 	var exists *cognitotypes.UsernameExistsException
 	if errors.As(err, &exists) {
-		return errTaken
-	} else if err != nil {
-		return err
+		// Anyone can start a sign-up with someone else's address. One that was
+		// never confirmed must not keep the real owner from being invited.
+		old, lookErr := c.api.AdminGetUser(ctx, &cognitoidentityprovider.AdminGetUserInput{UserPoolId: &c.pool, Username: &email})
+		if lookErr != nil || old.UserStatus != cognitotypes.UserStatusTypeUnconfirmed {
+			return "", errTaken
+		}
+		if err := c.Remove(ctx, aws.ToString(old.Username)); err != nil {
+			return "", err
+		}
+		out, err = create()
 	}
-	if err := c.SetRole(ctx, email, role); err != nil {
+	if err != nil {
+		return "", err
+	}
+	login := email
+	if out.User != nil && out.User.Username != nil {
+		login = *out.User.Username
+	}
+	if err := c.SetRole(ctx, login, role); err != nil {
 		// Without a role they could sign in and see nothing useful; undo, so inviting again works.
-		_ = c.Remove(ctx, email)
-		return err
+		_ = c.Remove(ctx, login)
+		return "", err
 	}
-	return nil
+	return login, nil
 }
 
-func (c cognitoPeople) SetRole(ctx context.Context, email, role string) error {
+func (c cognitoPeople) SetRole(ctx context.Context, login, role string) error {
 	other := "viewer"
 	if role == "viewer" {
 		other = "admin"
 	}
-	if _, err := c.api.AdminRemoveUserFromGroup(ctx, &cognitoidentityprovider.AdminRemoveUserFromGroupInput{UserPoolId: &c.pool, Username: &email, GroupName: &other}); err != nil {
+	if _, err := c.api.AdminRemoveUserFromGroup(ctx, &cognitoidentityprovider.AdminRemoveUserFromGroupInput{UserPoolId: &c.pool, Username: &login, GroupName: &other}); err != nil {
 		return err
 	}
-	_, err := c.api.AdminAddUserToGroup(ctx, &cognitoidentityprovider.AdminAddUserToGroupInput{UserPoolId: &c.pool, Username: &email, GroupName: &role})
+	_, err := c.api.AdminAddUserToGroup(ctx, &cognitoidentityprovider.AdminAddUserToGroupInput{UserPoolId: &c.pool, Username: &login, GroupName: &role})
 	return err
 }
 
-func (c cognitoPeople) Remove(ctx context.Context, email string) error {
-	_, err := c.api.AdminDeleteUser(ctx, &cognitoidentityprovider.AdminDeleteUserInput{UserPoolId: &c.pool, Username: &email})
+func (c cognitoPeople) Remove(ctx context.Context, login string) error {
+	_, err := c.api.AdminDeleteUser(ctx, &cognitoidentityprovider.AdminDeleteUserInput{UserPoolId: &c.pool, Username: &login})
 	var gone *cognitotypes.UserNotFoundException
 	if errors.As(err, &gone) {
 		return nil
@@ -129,7 +162,8 @@ func (s *server) saveMember(ctx context.Context, tenant string, m Member) error 
 func cleanEmail(raw string) (string, bool) {
 	e := strings.ToLower(strings.TrimSpace(raw))
 	a, err := mail.ParseAddress(e)
-	return e, err == nil && a.Address == e && len(e) <= 200
+	// Quotes and backslashes are legal but never real, and would need care in searches.
+	return e, err == nil && a.Address == e && len(e) <= 200 && !strings.ContainsAny(e, `"\`)
 }
 
 // teamProblem says why a change is not allowed ("" = fine). newRole "" = remove.
@@ -167,6 +201,9 @@ func (s *server) listTeam(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable, "storage unavailable")
 		return
+	}
+	for i := range all {
+		all[i].Logins = nil // ours to know
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"members": all, "invites_available": s.people != nil})
 }
@@ -216,15 +253,23 @@ func (s *server) putMember(w http.ResponseWriter, r *http.Request) {
 	m, known := Member{Email: email, Role: req.Role, AddedBy: by, AddedMs: time.Now().UnixMilli()}, false
 	for _, old := range all {
 		if old.Email == email {
-			m.AddedBy, m.AddedMs, known = old.AddedBy, old.AddedMs, true
+			m.AddedBy, m.AddedMs, m.Logins, known = old.AddedBy, old.AddedMs, old.Logins, true
 		}
 	}
 	// Only someone already in this team may have their role changed, so an
 	// admin can never touch another customer's people.
 	if known {
-		err = s.people.SetRole(ctx, email, req.Role)
+		for _, login := range m.logins() {
+			err = errors.Join(err, s.people.SetRole(ctx, login, req.Role))
+		}
+	} else if taken, findErr := s.belongsSomewhere(ctx, email); findErr != nil {
+		err = findErr
+	} else if taken {
+		err = errTaken
 	} else {
-		err = s.people.Invite(ctx, tenant, email, req.Role)
+		var login string
+		login, err = s.people.Invite(ctx, tenant, email, req.Role)
+		m.Logins = []string{login}
 	}
 	if errors.Is(err, errTaken) {
 		fail(w, http.StatusConflict, "this address cannot be invited; it may already have an account")
@@ -262,7 +307,14 @@ func (s *server) deleteMember(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, why)
 		return
 	}
-	if err := s.people.Remove(ctx, email); err != nil {
+	for _, m := range all {
+		if m.Email == email {
+			for _, login := range m.logins() {
+				err = errors.Join(err, s.people.Remove(ctx, login))
+			}
+		}
+	}
+	if err != nil {
 		slog.Error("could not remove a person", "tenant", tenant, "err", err)
 		fail(w, http.StatusBadGateway, "that did not work; try again")
 		return
