@@ -48,7 +48,7 @@ export default function SpikeSettings() {
   const field = "min-h-10 rounded-md border border-border-input bg-transparent px-3";
   const name = (app: string) => (app === "*" ? "Every app" : app);
   return (
-    <details className="mt-8 rounded-xl border border-border bg-surface p-5">
+    <details className="mt-8 panel p-5">
       <summary className="cursor-pointer font-medium">Spike alerts</summary>
       <p className="mt-2 mb-3 text-sm text-muted">
         We learn each app&apos;s usual spending rate and tell you when it is clearly higher and stays higher. Waiting a few minutes avoids alerts
@@ -111,7 +111,7 @@ export default function SpikeSettings() {
           an hour.
         </p>
         <div className="flex items-center gap-3">
-          <button type="submit" className="min-h-10 rounded-md bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover">
+          <button type="submit" className="min-h-10 rounded-full bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover">
             Save
           </button>
           {msg && (

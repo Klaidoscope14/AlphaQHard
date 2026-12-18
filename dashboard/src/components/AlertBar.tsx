@@ -20,8 +20,8 @@ const LOOP_FOR_MS = 30 * 60_000;
 const DRIFT_FOR_MS = 24 * 3600_000; // until fixed, that app's spending is not counted
 
 const primary =
-  "inline-flex min-h-10 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50";
-const secondary = "inline-flex min-h-10 items-center rounded-md border border-border-input px-3 text-sm hover:bg-surface-muted";
+  "inline-flex min-h-10 items-center rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50";
+const secondary = "inline-flex min-h-10 items-center rounded-full border border-border-input px-4 text-sm hover:bg-surface-muted";
 
 export default function AlertBar() {
   const path = usePathname();

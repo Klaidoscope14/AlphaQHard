@@ -7,44 +7,44 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #fafafa;
-  --surface: #ffffff;
-  --surface-muted: #f4f4f5;
-  --border: #e4e4e7;
+  --background: #ececee;
+  --surface: #fafafa;
+  --surface-muted: #e0e0e4;
+  --border: #d0d0d6;
   --border-input: #71717a;
-  --foreground: #18181b;
-  --muted: #52525b;
-  --primary: #4f46e5;
-  --primary-hover: #4338ca;
+  --foreground: #131315;
+  --muted: #52525a;
+  --primary: #131315;
+  --primary-hover: #3a3a40;
   --primary-foreground: #ffffff;
-  --primary-subtle: #eef2ff;
-  --ring: #4f46e5;
+  --primary-subtle: #dcdce0;
+  --ring: #131315;
   --destructive: #dc2626;
   --destructive-hover: #b91c1c;
 
-  --success: #047857;
-  --success-subtle: #ecfdf5;
-  --success-solid: #047857;
+  --success: #05603f;
+  --success-subtle: #dcf3e8;
+  --success-solid: #05734c;
   --info: #1d4ed8;
   --info-subtle: #eff6ff;
   --info-solid: #1d4ed8;
-  --warning: #b45309;
-  --warning-subtle: #fffbeb;
-  --warning-solid: #b45309;
-  --hold: #c2410c;
-  --hold-subtle: #fff7ed;
-  --hold-solid: #c2410c;
+  --warning: #7a5200;
+  --warning-subtle: #fbf0cf;
+  --warning-solid: #b07a00;
+  --hold: #ad3506;
+  --hold-subtle: #ffe6da;
+  --hold-solid: #ee4d10;
   --critical: #b91c1c;
   --critical-subtle: #fef2f2;
   --critical-solid: #dc2626;
   --discovery: #6d28d9;
   --discovery-subtle: #f5f3ff;
 
-  --chart-1: #257de0;
+  --chart-1: #3f3f46;
   --chart-2: #f47230;
   --chart-3: #00b894;
-  --chart-other: #a1a1aa;
-  --chart-band: #04785726;
+  --chart-other: #8e8e96;
+  --chart-band: #13131514;
 
   --shadow-overlay: 0 10px 30px rgb(0 0 0 / 0.12), 0 2px 6px rgb(0 0 0 / 0.06);
   --scrim: rgb(9 9 11 / 0.5);
@@ -52,18 +52,18 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not(.light) {
-    --background: #09090b;
-    --surface: #18181b;
-    --surface-muted: #27272a;
-    --border: #27272a;
+    --background: #0c0c0d;
+    --surface: #17171a;
+    --surface-muted: #26262a;
+    --border: #303036;
     --border-input: #71717a;
-    --foreground: #fafafa;
-    --muted: #a1a1aa;
-    --primary: #818cf8;
-    --primary-hover: #a5b4fc;
-    --primary-foreground: #1e1b4b;
-    --primary-subtle: #1e1b4b;
-    --ring: #818cf8;
+    --foreground: #ededef;
+    --muted: #a2a2a9;
+    --primary: #ededef;
+    --primary-hover: #ffffff;
+    --primary-foreground: #0c0c0d;
+    --primary-subtle: #2c2c31;
+    --ring: #ededef;
 
     --success: #6ee7b7;
     --success-subtle: #022c22;
@@ -74,20 +74,20 @@
     --warning: #fcd34d;
     --warning-subtle: #451a03;
     --warning-solid: #f59e0b;
-    --hold: #fdba74;
-    --hold-subtle: #431407;
-    --hold-solid: #f97316;
+    --hold: #ff9b74;
+    --hold-subtle: #3a1708;
+    --hold-solid: #ff5a1f;
     --critical: #fca5a5;
     --critical-subtle: #450a0a;
     --critical-solid: #ef4444;
     --discovery: #c4b5fd;
     --discovery-subtle: #2e1065;
 
-    --chart-1: #338ced;
+    --chart-1: #c4c4ca;
     --chart-2: #e76624;
     --chart-3: #00a888;
     --chart-other: #71717a;
-    --chart-band: #10b98126;
+    --chart-band: #ededef1f;
 
     --shadow-overlay: 0 10px 30px rgb(0 0 0 / 0.5);
     --scrim: rgb(0 0 0 / 0.65);
@@ -133,8 +133,10 @@
   --color-chart-band: var(--chart-band);
   --color-scrim: var(--scrim);
   --shadow-overlay: var(--shadow-overlay);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-archivo), "Helvetica Neue", Arial, sans-serif;
+  --font-mono: var(--font-plex), ui-monospace, monospace;
+  --radius-lg: 3px;
+  --radius-xl: 3px;
 }
 
 html {
@@ -144,7 +146,7 @@ html {
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-family: var(--font-archivo), "Helvetica Neue", Arial, sans-serif;
   font-feature-settings: "tnum" 0;
 }
 
@@ -158,7 +160,55 @@ body {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    /* Once, or an endless animation would flicker instead of stopping. */
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* The sidebar is black in both themes, like the bar on the public site. */
+.ink-zone {
+  --surface: #0c0c0d;
+  --surface-muted: #26262a;
+  --border: #303036;
+  --border-input: #77777f;
+  --foreground: #ededef;
+  --muted: #a2a2a9;
+  --primary: #ffffff;
+  --primary-foreground: #0c0c0d;
+  --primary-subtle: #2c2c31;
+  --ring: #ededef;
+  --success: #6ee7b7;
+  color: var(--foreground);
+}
+
+@layer base {
+  .app h2 {
+    font-size: 1.375rem;
+    font-stretch: 86%;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+  }
+  .app h3 {
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  .app dialog h2 {
+    font-size: 1.75rem;
+  }
+  /* Links are black like the text, so they are always underlined. */
+  .app :is(main, dialog) a.text-primary,
+  .app main table a {
+    text-decoration: underline;
+    text-decoration-color: var(--border-input);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+  .app :is(main, dialog) a.text-primary:hover,
+  .app main table a:hover {
+    text-decoration-color: currentColor;
+    text-decoration-thickness: 2px;
   }
 }
 
@@ -187,10 +237,81 @@ body {
 }
 
 @layer components {
+  /* A flat sheet under one ruled line, instead of a box. */
+  .panel,
   .card {
     background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 0.75rem;
+    border: 0 solid var(--border);
+    border-top: 1px solid var(--foreground);
+  }
+  .page-title {
+    font-size: clamp(2.5rem, 4.4vw, 3.75rem);
+    font-stretch: 78%;
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 0.95;
+  }
+  .page-title + p,
+  .page-title + div {
+    margin-top: 0.625rem;
+  }
+  .figure {
+    font-size: clamp(2rem, 3.6vw, 3.25rem);
+    font-stretch: 76%;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums lining-nums;
+    letter-spacing: -0.04em;
+    line-height: 1;
+  }
+  /* One number in a ruled row. */
+  .stat {
+    display: block;
+    border-top: 1px solid var(--foreground);
+    padding: 0.75rem 0 0.25rem;
+    min-width: 0;
+  }
+  /* Money that fills up to its limit (components/Gauge.tsx). */
+  .gauge {
+    container-type: inline-size;
+    --lit: var(--foreground);
+    --unlit: color-mix(in srgb, var(--foreground) 34%, var(--surface));
+  }
+  .gauge[data-mode="warning"] {
+    --lit: var(--warning-solid);
+  }
+  .gauge[data-mode="holding"] {
+    --lit: var(--hold-solid);
+  }
+  .gauge[data-mode="stopped"] {
+    --lit: var(--critical-solid);
+  }
+  .gauge-limit {
+    display: flex;
+    justify-content: flex-end;
+    border-bottom: 2px solid var(--hold-solid);
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    padding-bottom: 0.125rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+  .gauge-figure {
+    font-size: min(5rem, calc(100cqi / (var(--chars) * 0.46)));
+    font-stretch: 76%;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums lining-nums;
+    letter-spacing: -0.045em;
+    line-height: 0.72;
+    padding-block: 0.09em 0.06em;
+    white-space: nowrap;
+    color: transparent;
+    --edge: calc(0.07em + var(--level) * 0.76em);
+    /* unslop-anything-ignore gradient-text */
+    background: linear-gradient(to top, var(--lit) var(--edge), var(--unlit) var(--edge));
+    -webkit-background-clip: text;
+    background-clip: text;
+  }
+  .card {
     padding: 1.25rem;
     /* Inside grids and flex rows, let long text wrap instead of widening the page. */
     min-width: 0;
@@ -202,10 +323,10 @@ body {
     justify-content: center;
     gap: 0.5rem;
     border: 1px solid var(--border-input);
-    border-radius: 0.375rem;
+    border-radius: 999px;
     background: transparent;
     color: var(--foreground);
-    padding: 0 0.75rem;
+    padding: 0 1rem;
     font-size: 0.875rem;
     line-height: 1.25rem;
     white-space: nowrap;

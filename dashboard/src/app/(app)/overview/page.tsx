@@ -71,21 +71,21 @@ function Stat({ label, value, sub, onClick, open }: { label: string; value: stri
       <button
         onClick={onClick}
         aria-expanded={open}
-        className="rounded-xl border border-border bg-surface p-5 text-left transition-colors hover:border-border-input"
+        className="stat text-left hover:bg-surface-muted"
       >
         <div className="flex items-center justify-between text-sm text-muted">
           {label}
           <ChevronDown aria-hidden className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} />
         </div>
-        <div className="mt-2 truncate text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">{value}</div>
+        <div className="figure mt-2 truncate">{value}</div>
         {sub && <div className="mt-1 text-xs leading-relaxed text-muted">{sub}</div>}
       </button>
     );
   }
   return (
-    <div className="rounded-xl border border-border bg-surface p-5">
+    <div className="stat">
       <div className="text-sm text-muted">{label}</div>
-      <div className="mt-2 truncate text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">{value}</div>
+      <div className="figure mt-2 truncate">{value}</div>
       {sub && <div className="mt-1 text-xs leading-relaxed text-muted">{sub}</div>}
     </div>
   );
@@ -157,7 +157,7 @@ function MinuteChart({ points, spike }: { points: Point[]; spike: SpikeMark | nu
 
 function Breakdown({ title, rows }: { title: string; rows: Labelled[] }) {
   return (
-    <section className="min-w-0 rounded-xl border border-border bg-surface p-5">
+    <section className="min-w-0 panel p-5">
       <h2 className="mb-3 font-medium">{title}</h2>
       {rows.length === 0 ? (
         <p className="text-sm text-muted">No requests yet today.</p>
@@ -195,6 +195,12 @@ function Breakdown({ title, rows }: { title: string; rows: Labelled[] }) {
             ))}
           </tbody>
         </table>
+        {rows.some((r) => r.unpriced_requests + r.unmeasured_requests > 0) && (
+          <p className="mt-3 text-xs text-muted">
+            * Some calls are not in this figure: {num(rows.reduce((n, r) => n + r.unpriced_requests, 0))} on a model with no known price,{" "}
+            {num(rows.reduce((n, r) => n + r.unmeasured_requests, 0))} without token counts from the provider.
+          </p>
+        )}
         </div>
       )}
     </section>
@@ -243,7 +249,7 @@ export default function ObservePage() {
     <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
       <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
+          <h1 className="page-title">Overview</h1>
           <p className="text-sm text-muted">AI spend across your apps, live.</p>
         </div>
         <div className="flex items-center gap-2 text-xs text-muted" aria-live="polite">
@@ -278,7 +284,7 @@ export default function ObservePage() {
           </div>
           <AppsStrip />
 
-          <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="mt-10 grid grid-cols-2 gap-x-6 gap-y-8 lg:grid-cols-4">
             <Stat
               label="Spend today"
               value={usd(data.today.cost_usd)}
@@ -292,7 +298,7 @@ export default function ObservePage() {
               value={forecast ? usd(forecast.month_end_usd) : "…"}
               sub={
                 forecast
-                  ? `${usd(forecast.month_spent_usd)} so far, plus ${usd(forecast.daily_rate_usd)} a day for ${forecast.days_left.toFixed(0)} days, if the last ${Math.round(forecast.lookback_hours / 24) || 1} days\u2019 rate holds. Tap for detail.`
+                  ? `${usd(forecast.month_spent_usd)} so far, plus ${usd(forecast.daily_rate_usd)} a day for ${forecast.days_left.toFixed(0)} days, if the last ${Math.round(forecast.lookback_hours / 24) || 1} days\u2019 rate holds.`
                   : undefined
               }
             />
@@ -304,7 +310,7 @@ export default function ObservePage() {
           </div>
 
           {showForecast && forecast && (
-            <section aria-label="Forecast breakdown" className="mt-4 rounded-xl border border-border bg-surface p-5 text-sm">
+            <section aria-label="Forecast breakdown" className="mt-4 panel p-5 text-sm">
               <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
                 <h2 className="font-medium">Month-end forecast, by app</h2>
                 <button
@@ -322,7 +328,7 @@ export default function ObservePage() {
                       })(),
                     )
                   }
-                  className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border-input px-3 font-medium hover:bg-surface-muted"
+                  className="inline-flex min-h-10 items-center gap-2 rounded-full border border-border-input px-4 font-medium hover:bg-surface-muted"
                 >
                   <Download aria-hidden className="size-4" /> Download CSV
                 </button>
@@ -370,7 +376,7 @@ export default function ObservePage() {
             </section>
           )}
 
-          <section className="mt-6 rounded-xl border border-border bg-surface p-5">
+          <section className="mt-6 panel p-5">
             <div className="mb-3 flex items-baseline justify-between gap-2">
               <h2 className="font-medium">Cost per minute, last hour</h2>
               <span className="text-xs text-muted tabular-nums">{usd(data.last_hour.cost_usd)} this hour</span>
@@ -387,7 +393,7 @@ export default function ObservePage() {
             <Breakdown title="By app and version (today)" rows={data.by_version} />
           </div>
 
-          <section className="mt-6 rounded-xl border border-border bg-surface p-5">
+          <section className="mt-6 panel p-5">
             <div className="mb-3 flex items-baseline justify-between">
               <h2 className="font-medium">Latest requests</h2>
               <Link href="/requests" className="text-sm text-primary hover:underline">
@@ -451,6 +457,11 @@ export default function ObservePage() {
                     ))}
                   </tbody>
                 </table>
+                {data.recent.some((r) => r.usage_missing || (r.costed && !r.priced)) && (
+                  <p className="mt-3 text-xs text-muted">
+                    Not measured: the provider never said how many tokens the call used. No price: we have no price for that model.
+                  </p>
+                )}
               </div>
             )}
           </section>

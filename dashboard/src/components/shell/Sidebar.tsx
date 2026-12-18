@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Bell, CircleCheck, LayoutDashboard, List, LogOut, Settings, ShieldCheck, Sparkles, PlugZap, type LucideIcon } from "lucide-react";
+import { Bell, CircleCheck, LayoutDashboard, List, LogOut, Settings, ShieldCheck, TrendingDown, PlugZap, type LucideIcon } from "lucide-react";
 import { useMe } from "@/components/Me";
 
 const NAV: { href: string; label: string; icon: LucideIcon }[] = [
@@ -11,7 +11,7 @@ const NAV: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/control", label: "Control", icon: ShieldCheck },
   { href: "/requests", label: "Requests", icon: List },
   { href: "/alerts", label: "Alerts", icon: Bell },
-  { href: "/optimise", label: "Optimise", icon: Sparkles },
+  { href: "/optimise", label: "Optimise", icon: TrendingDown },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
@@ -59,7 +59,7 @@ function Account({ compact = false }: { compact?: boolean }) {
         {viewOnly && <p className="text-xs text-muted">View only: ask an admin to change things</p>}
       </div>
       {me.canSignOut && (
-        <a href="/auth/logout" className="inline-flex min-h-10 items-center gap-1 rounded-md px-2 text-muted hover:bg-surface-muted hover:text-foreground">
+        <a href="/auth/logout" className="inline-flex min-h-10 items-center gap-1 rounded-full px-2 text-muted hover:bg-surface-muted hover:text-foreground">
           <LogOut aria-hidden className="size-4" /> Sign out
         </a>
       )}
@@ -69,12 +69,7 @@ function Account({ compact = false }: { compact?: boolean }) {
 
 function Logo() {
   return (
-    <span className="flex items-center gap-2 px-2 font-semibold tracking-tight">
-      <span aria-hidden className="flex size-7 items-center justify-center rounded-md bg-primary text-sm font-bold text-primary-foreground">
-        Q
-      </span>
-      AlphaQHard
-    </span>
+    <span className="px-3 text-xl font-semibold tracking-[-0.04em] [font-stretch:88%] max-lg:px-0">AlphaQHard</span>
   );
 }
 
@@ -145,7 +140,7 @@ export default function Sidebar({ sample = false }: { sample?: boolean }) {
   return (
     <>
       {/* Desktop: fixed left rail */}
-      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-1 border-r border-border bg-surface px-3 py-4 lg:flex">
+      <aside className="ink-zone sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-1 border-r border-border bg-surface px-3 py-4 lg:flex">
         <div className="mb-5">
           <Logo />
         </div>
@@ -188,7 +183,7 @@ export default function Sidebar({ sample = false }: { sample?: boolean }) {
       </aside>
 
       {/* Phone and tablet: top bar with scrollable tabs */}
-      <header className="sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur lg:hidden">
+      <header className="ink-zone sticky top-0 z-30 border-b border-border bg-surface lg:hidden">
         <div className="flex h-14 items-center justify-between px-4">
           <Logo />
           <span className="flex items-center">

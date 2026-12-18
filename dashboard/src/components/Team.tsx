@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useMe } from "@/components/Me";
-import { ErrorText, Section } from "@/components/ui";
+import { ErrorText, Section, Waiting } from "@/components/ui";
 import { useAction, usePoll } from "@/lib/poll";
 import { postJSON } from "@/lib/types";
 
@@ -11,11 +11,11 @@ type Member = { email: string; role: Role; added_by: string };
 
 export default function Team() {
   const me = useMe();
-  const [data, reload] = usePoll<{ members: Member[]; invites_available: boolean }>("/api/team", 30_000);
+  const [data, reload, failed] = usePoll<{ members: Member[]; invites_available: boolean }>("/api/team", 30_000);
   const { busy, error, run } = useAction();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("viewer");
-  if (!data) return null;
+  if (!data) return <Waiting label="Team" what="Your team" failed={failed} />;
   const put = (address: string, as: Role) =>
     run(async () => {
       await postJSON("/api/team", { email: address, role: as }, "PUT");

@@ -78,7 +78,7 @@ export default function SpikePanel() {
   const entries = Object.entries(apps);
   if (entries.length === 0) return null;
   return (
-    <section aria-labelledby="pattern-h" className="mt-6 rounded-xl border border-border bg-surface p-5">
+    <section aria-labelledby="pattern-h" className="mt-6 panel p-5">
       <h2 id="pattern-h" className="font-medium">Spend pattern per app</h2>
       <p className="mb-3 text-sm text-muted">
         Is each app spending at its usual rate? Shaded band: the usual range. Bars above it are the spike. This is separate from budgets: an app can
@@ -108,7 +108,7 @@ export default function SpikePanel() {
                     document.getElementById("why")?.scrollIntoView({ behavior: "smooth", block: "start" });
                     window.dispatchEvent(new CustomEvent(EXPLAIN_EVENT));
                   }}
-                  className="mt-2 min-h-9 rounded-md border border-border-input px-3 text-xs font-medium hover:bg-surface-muted"
+                  className="mt-2 min-h-9 rounded-full border border-border-input px-4 text-xs font-medium hover:bg-surface-muted"
                 >
                   Why did it change?
                 </button>

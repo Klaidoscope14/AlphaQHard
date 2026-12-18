@@ -5,7 +5,7 @@
 
 import { useState } from "react";
 import { useAdmin } from "@/components/Me";
-import { ErrorText, Section, Tag } from "@/components/ui";
+import { ErrorText, Section, Tag, Unavailable } from "@/components/ui";
 import { ago, useAction, usePoll } from "@/lib/poll";
 import { postJSON, usd } from "@/lib/types";
 
@@ -33,7 +33,7 @@ const name = (app: string) => (app === "*" ? "Every other app" : app);
 
 export default function LoopGuard({ apps }: { apps: string[] }) {
   const admin = useAdmin();
-  const [data, load] = usePoll<{ loops: Loop[]; settings: Setting[] }>("/api/loops", 3000);
+  const [data, load, failed] = usePoll<{ loops: Loop[]; settings: Setting[] }>("/api/loops", 3000);
   const { busy, error, run } = useAction();
   const [form, setForm] = useState<Setting>({ app: "*", repeats: 5, action: "ask" });
 
@@ -54,6 +54,7 @@ export default function LoopGuard({ apps }: { apps: string[] }) {
       intro="Found when an agent calls the same tool with the same input and gets the same result, several times in a row. You choose who stops it."
     >
       {error && <ErrorText>{error}</ErrorText>}
+      {failed && <Unavailable what="Stuck agents" stale={!!data} />}
       <div className="grid gap-3">
         {loops.slice(0, 5).map((l) => (
           <article key={l.id} className="card text-sm">
@@ -102,11 +103,11 @@ export default function LoopGuard({ apps }: { apps: string[] }) {
                   <td className="!text-right">
                     {admin && (
                       <>
-                        <button onClick={() => setForm(s)} className="underline">
+                        <button onClick={() => setForm(s)} className="min-h-10 px-2 underline">
                           Edit
                         </button>
                         {s.app !== "*" && (
-                          <button disabled={busy} onClick={() => save(s.app, null)} className="ml-3 underline">
+                          <button disabled={busy} onClick={() => save(s.app, null)} className="min-h-10 px-2 underline">
                             Use default
                           </button>
                         )}

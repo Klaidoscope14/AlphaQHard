@@ -189,7 +189,7 @@ export default function HoldDialog() {
               <Link
                 href={`/apps/${encodeURIComponent(done.resumeApp)}`}
                 onClick={() => setDone(null)}
-                className="flex min-h-11 flex-1 items-center justify-center rounded-md bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover"
+                className="flex min-h-11 flex-1 items-center justify-center rounded-full bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover"
               >
                 Resume {done.resumeApp}…
               </Link>
@@ -295,14 +295,14 @@ export default function HoldDialog() {
             <button
               disabled={busy || !(add > 0)}
               onClick={() => resolve("continue")}
-              className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-md bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
+              className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
             >
               <Play aria-hidden className="size-4" /> Continue · raise to {usd(limit + (add > 0 ? add : 0))}
             </button>
             <button
               disabled={busy}
               onClick={() => resolve("stop")}
-              className="flex min-h-12 items-center justify-center gap-2 rounded-md border-2 border-destructive px-4 font-medium text-destructive hover:bg-critical-subtle disabled:opacity-50 sm:flex-none"
+              className="flex min-h-12 items-center justify-center gap-2 rounded-full border-2 border-destructive px-4 font-medium text-destructive hover:bg-critical-subtle disabled:opacity-50 sm:flex-none"
             >
               <CircleStop aria-hidden className="size-4" /> Stop calls
             </button>

@@ -162,12 +162,6 @@
   height: 28px;
   background: #5a5a62;
 }
-.site .nav-demo i {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--signal);
-}
 .site .nav-toggle {
   display: none;
   min-height: 44px;

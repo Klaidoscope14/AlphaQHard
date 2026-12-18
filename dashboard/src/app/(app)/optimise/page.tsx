@@ -94,6 +94,7 @@ function SelfHostCheck({ s }: { s: SelfHost }) {
 
 export default function OptimisePage() {
   const [recs, setRecs] = useState<{ recommendations: Rec[]; requests_analysed: number; days?: number } | null>(null);
+  const [recsFailed, setRecsFailed] = useState(false);
   const [gpus, setGpus] = useState<Gpus | null>(null);
   const [gpuError, setGpuError] = useState<string | null>(null);
   const [idea, setIdea] = useState<Idea | null>(null);
@@ -102,8 +103,11 @@ export default function OptimisePage() {
   useEffect(() => {
     fetch("/api/optimise/recommendations", { cache: "no-store" })
       .then((r) => r.json())
-      .then((b) => setRecs(b.recommendations ? b : { recommendations: [], requests_analysed: 0 }))
-      .catch(() => setRecs({ recommendations: [], requests_analysed: 0 }));
+      .then((b) => {
+        if (!b.recommendations) throw new Error("no answer");
+        setRecs(b);
+      })
+      .catch(() => setRecsFailed(true));
     fetch("/api/optimise/gpus", { cache: "no-store" })
       .then(async (r) => {
         const b = await r.json();
@@ -116,7 +120,7 @@ export default function OptimisePage() {
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
       <header className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight">Optimise</h1>
+        <h1 className="page-title">Optimise</h1>
         <p className="max-w-3xl text-sm text-muted">
           Spend less on the same calls, worked out from your real ones. We show a saving only after a cost test has measured it on your app. It does
           not check the answers, so do that yourself before you switch.
@@ -130,7 +134,9 @@ export default function OptimisePage() {
 
       <section>
         <h2 className="mb-3 font-medium">Savings ideas, last {recs?.days ?? 7} days</h2>
-        {!recs ? (
+        {!recs && recsFailed ? (
+          <p className="text-sm text-critical">Savings ideas could not be loaded. Reload the page to try again.</p>
+        ) : !recs ? (
           <div className="grid gap-3 md:grid-cols-2" aria-busy="true">
             {[0, 1].map((i) => (
               <div key={i} className="h-36 animate-pulse rounded-xl bg-surface-muted" />
@@ -141,7 +147,7 @@ export default function OptimisePage() {
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
             {recs.recommendations.map((r) => (
-              <div key={r.id} className="rounded-xl border border-border bg-surface p-5 text-sm">
+              <div key={r.id} className="panel p-5 text-sm">
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="font-medium">{r.title}</h3>
                   {r.saving_usd !== null && (
@@ -162,13 +168,13 @@ export default function OptimisePage() {
                     <a
                       href="#new-test"
                       onClick={() => setIdea({ app: r.app, from: r.model, to: r.to ?? "" })}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-md bg-primary px-3 font-medium text-primary-foreground hover:bg-primary-hover"
+                      className="inline-flex min-h-10 items-center gap-2 rounded-full bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover"
                     >
                       <FlaskConical aria-hidden className="size-4" /> Try it on a few calls
                     </a>
                   )}
                   {r.kind === "cheaper_model" && (
-                    <Link href="/control" className="inline-flex min-h-10 items-center rounded-md border border-border-input px-3 font-medium hover:bg-surface-muted">
+                    <Link href="/control" className="inline-flex min-h-10 items-center rounded-full border border-border-input px-4 font-medium hover:bg-surface-muted">
                       Review the switch on Control
                     </Link>
                   )}
@@ -181,7 +187,7 @@ export default function OptimisePage() {
 
       <CostTests idea={idea} />
 
-      <details className="group mt-8 rounded-xl border border-border bg-surface p-5">
+      <details className="group mt-8 panel p-5">
         <summary className="flex min-h-10 cursor-pointer items-center justify-between gap-2 font-medium">
           Self-host on a GPU instead of paying per request?
           <span className="text-sm font-normal text-muted group-open:hidden">Show</span>
@@ -212,7 +218,7 @@ export default function OptimisePage() {
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {gpus.cards.map((c) => (
-                <div key={c.instance_type} className="rounded-xl border border-border bg-surface p-5 text-sm">
+                <div key={c.instance_type} className="panel p-5 text-sm">
                   <div className="flex items-center justify-between">
                     <h3 className="font-medium">{c.instance_type}</h3>
                     <span

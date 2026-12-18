@@ -11,6 +11,7 @@ import { alertText } from "@/lib/format";
 import { OPEN_HOLD_EVENT } from "@/components/HoldDialog";
 import { openSwitch } from "@/components/SwitchModelDialog";
 import { useAdmin } from "@/components/Me";
+import { ErrorText, Unavailable } from "@/components/ui";
 
 const ICON: Record<string, { icon: LucideIcon; cls: string; label: string }> = {
   limit_hold: { icon: PauseCircle, cls: "text-hold", label: "Hold" },
@@ -52,16 +53,20 @@ export default function AlertsPage() {
   const [show, setShow] = useState<"active" | "all">("active");
   const [waiting, setWaiting] = useState<Set<string>>(new Set());
 
+  const [failed, setFailed] = useState(false);
+  const [actError, setActError] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
       const [b, d] = await Promise.all([
-        fetch("/api/alerts", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/alerts", { cache: "no-store" }).then((r) => (r.ok ? r.json() : Promise.reject(new Error("unavailable")))),
         fetch("/api/control/decisions", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
       ]);
       setAlerts(b.alerts ?? []);
+      setFailed(false);
       setWaiting(new Set(((d.decisions ?? []) as Decision[]).filter((x) => x.status === "waiting").map((x) => x.app)));
     } catch {
-      setAlerts((a) => a ?? []);
+      // Keep what we had. An empty list would say nothing needs attention.
+      setFailed(true);
     }
   }, []);
 
@@ -75,7 +80,10 @@ export default function AlertsPage() {
   }, [load]);
 
   async function dismiss(a: Alert) {
-    await postJSON("/api/alerts/dismiss", { id: a.id, ts_ms: a.ts_ms }).catch(() => {});
+    setActError(null);
+    await postJSON("/api/alerts/dismiss", { id: a.id, ts_ms: a.ts_ms }).catch((e) =>
+      setActError(`"${kindOf(a).label}" for ${a.app} was not dismissed: ${e instanceof Error ? e.message : "try again"}`),
+    );
     load();
   }
 
@@ -96,7 +104,7 @@ export default function AlertsPage() {
     <main className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6">
       <header className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Alerts</h1>
+          <h1 className="page-title">Alerts</h1>
           <p className="text-sm text-muted">Budget holds, warnings, spend spikes and the decisions made about them.</p>
         </div>
         <div role="group" aria-label="Show" className="flex gap-1">
@@ -109,8 +117,13 @@ export default function AlertsPage() {
         </div>
       </header>
 
+      {failed && <Unavailable what="Alerts" stale={alerts !== null} />}
+      {actError && <ErrorText>{actError}</ErrorText>}
+
       {alerts === null ? (
+        failed ? null : (
         <div className="h-64 animate-pulse rounded-xl bg-surface-muted" aria-busy="true" />
+        )
       ) : list.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border-input p-6 text-sm text-muted">
           {show === "active" ? "Nothing needs you. Dismissed alerts are under All." : "No alerts yet."}
@@ -120,7 +133,7 @@ export default function AlertsPage() {
         {groups.map((g) => (
         <section key={g.day} aria-label={g.day}>
         <h2 className="mb-2 text-sm font-medium text-muted">{g.day}</h2>
-        <ul className="divide-y divide-border rounded-xl border border-border bg-surface">
+        <ul className="divide-y divide-border panel">
           {g.items.map((a) => {
             const k = kindOf(a);
             const Icon = k.icon;
@@ -156,7 +169,7 @@ export default function AlertsPage() {
                   {k === TIMED_OUT_STOP && !a.dismissed && (
                     <Link
                       href={`/apps/${encodeURIComponent(a.app)}`}
-                      className="inline-flex min-h-10 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
+                      className="inline-flex min-h-10 items-center rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
                     >
                       Resume…
                     </Link>
@@ -164,7 +177,7 @@ export default function AlertsPage() {
                   {live && !a.dismissed && (
                     <button
                       onClick={() => window.dispatchEvent(new CustomEvent(OPEN_HOLD_EVENT, { detail: a.extra?.decision_id }))}
-                      className="min-h-10 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
+                      className="min-h-10 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
                     >
                       Decide
                     </button>
@@ -172,13 +185,13 @@ export default function AlertsPage() {
                   {a.kind === "budget_warning" && a.extra?.suggestion && !a.dismissed && (
                     <button
                       onClick={() => openSwitch({ app: a.app, suggestion: a.extra!.suggestion!, onDone: () => dismiss(a) })}
-                      className="inline-flex min-h-10 items-center gap-1 rounded-md border border-border-input px-3 text-sm hover:bg-surface-muted"
+                      className="inline-flex min-h-10 items-center gap-1 rounded-full border border-border-input px-4 text-sm hover:bg-surface-muted"
                     >
                       <Repeat aria-hidden className="size-4" /> Another model…
                     </button>
                   )}
                   {a.kind === "spike" && (
-                    <Link href="/#why" className="inline-flex min-h-10 items-center rounded-md border border-border-input px-3 text-sm hover:bg-surface-muted">
+                    <Link href="/overview#why" className="inline-flex min-h-10 items-center rounded-full border border-border-input px-4 text-sm hover:bg-surface-muted">
                       See why
                     </Link>
                   )}

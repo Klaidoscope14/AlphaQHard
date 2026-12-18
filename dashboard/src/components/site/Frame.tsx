@@ -1,10 +1,7 @@
-import { Archivo, IBM_Plex_Mono } from "next/font/google";
 import Nav from "./Nav";
 import Link from "next/link";
+import { archivo, plex } from "@/lib/fonts";
 import "./site.css";
-
-const archivo = Archivo({ variable: "--font-archivo", subsets: ["latin"], axes: ["wdth"] });
-const plex = IBM_Plex_Mono({ variable: "--font-plex", subsets: ["latin"], weight: ["400", "500"] });
 
 /** Fonts, navigation and footer around every public page. */
 export default function Frame({ children }: { children: React.ReactNode }) {

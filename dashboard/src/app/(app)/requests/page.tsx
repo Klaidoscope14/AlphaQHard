@@ -142,7 +142,7 @@ function RequestsLog() {
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
       <header className="mb-4">
-        <h1 className="text-2xl font-semibold tracking-tight">Requests</h1>
+        <h1 className="page-title">Requests</h1>
         <p className="text-sm text-muted">Every AI call through the proxy. Filter to trace a cost to an app, a release or a model.</p>
       </header>
 
@@ -223,7 +223,7 @@ function RequestsLog() {
       {rows === null ? (
         <div className="h-96 animate-pulse rounded-xl bg-surface-muted" aria-busy="true" />
       ) : (
-        <section className="rounded-xl border border-border bg-surface">
+        <section className="panel">
           <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-2 text-sm">
             <p className="flex-1" aria-live="polite">
               <b className="tabular-nums">{plural(shown.length, "request")}</b> · <b className="tabular-nums">{money(total)}</b>
@@ -237,7 +237,7 @@ function RequestsLog() {
             <button
               onClick={exportCsv}
               disabled={shown.length === 0}
-              className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border-input px-3 font-medium hover:bg-surface-muted disabled:opacity-50"
+              className="inline-flex min-h-10 items-center gap-2 rounded-full border border-border-input px-4 font-medium hover:bg-surface-muted disabled:opacity-50"
             >
               <Download aria-hidden className="size-4" /> Download CSV
             </button>

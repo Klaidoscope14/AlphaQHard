@@ -69,6 +69,7 @@ export default function ConnectPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const connectedAt = useRef<number | null>(null);
+  const [statusFailed, setStatusFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [touched, setTouched] = useState(false);
   const [waitedLong, setWaitedLong] = useState(false);
@@ -77,13 +78,14 @@ export default function ConnectPage() {
     try {
       const r = await fetch("/api/connect/status", { cache: "no-store" });
       const b = await r.json();
+      setStatusFailed(!r.ok);
       if (b.connection) {
         setConn(b.connection);
         setAccount((a) => a || b.connection.account_id);
       }
       setDetail(b.detail ?? (b.stack_status ? `Stack: ${b.stack_status}` : null));
     } catch {
-      /* keep polling */
+      setStatusFailed(true); // keep polling
     } finally {
       setLoaded(true);
     }
@@ -197,13 +199,13 @@ export default function ConnectPage() {
   const upstreamError = touched && provider === "other" && !validUpstream ? "Enter the provider's https address, like https://api.example.com/v1." : null;
   const field = "h-11 rounded-md border border-border-input bg-transparent px-3";
   const primary =
-    "inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50";
+    "inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50";
 
   if (me && !admin) {
     return (
       <main className="mx-auto w-full max-w-3xl space-y-4 px-4 py-6 sm:px-6">
-        <h1 className="text-2xl font-semibold tracking-tight">Connect your AWS account</h1>
-        <p className="rounded-xl border border-border bg-surface p-5 text-sm">
+        <h1 className="page-title">Connect your AWS account</h1>
+        <p className="panel p-5 text-sm">
           {me.demo
             ? "This is the demo, so nothing can be connected here. Sign up to connect your own AWS account."
             : "Only admins can connect AWS accounts and apps. Ask an admin on your team."}
@@ -226,9 +228,9 @@ export default function ConnectPage() {
   return (
     <main className="mx-auto w-full max-w-3xl space-y-4 px-4 py-6 sm:px-6">
       <header className="space-y-3">
-        <h1 className="text-2xl font-semibold tracking-tight">Connect your AWS account</h1>
+        <h1 className="page-title">Connect your AWS account</h1>
         <p className="text-base">See and control what your AI apps spend, in about 2 minutes, without changing their code.</p>
-        <div className="rounded-xl border border-border bg-surface p-4 text-sm">
+        <div className="panel p-4 text-sm">
           <p className="mb-2 flex items-center gap-2 font-medium">
             <ShieldCheck aria-hidden className="size-4 text-success" /> What this changes in production
           </p>
@@ -237,8 +239,6 @@ export default function ConnectPage() {
               Each app you tick gets one setting changed: its AI address points at a proxy in <b>your</b> account. ECS services replace their
               containers gradually, as in any deploy.
             </li>
-            <li>If our budget service can&apos;t be reached, the proxy keeps the last rules it had (or lets every call through). Your app keeps working.</li>
-            <li>When a budget runs out, new calls wait up to 5 minutes for an admin&apos;s answer. Calls you stop get an HTTP 429 error with code <code className="font-mono text-foreground">aq_budget_reached</code>.</li>
             <li>
               The proxy is in the path of each connected app&apos;s AI calls: if the proxy itself fails, those calls fail. Disconnect points an
               app straight back at its provider.
@@ -249,8 +249,10 @@ export default function ConnectPage() {
             </li>
           </ul>
           <details className="mt-2 text-muted">
-            <summary className="cursor-pointer text-foreground">Exactly what the stack creates and may do</summary>
+            <summary className="cursor-pointer text-foreground">Limits, outages, and exactly what the stack creates and may do</summary>
             <ul className="mt-2 list-disc space-y-1 pl-5">
+              <li>If our budget service can&apos;t be reached, the proxy keeps the last rules it had (or lets every call through). Your app keeps working.</li>
+              <li>When a budget runs out, new calls wait up to 5 minutes for an admin&apos;s answer. Calls you stop get an HTTP 429 error with code <code className="font-mono text-foreground">aq_budget_reached</code>.</li>
               <li>
                 <b>A proxy</b>: one Lambda function (<code className="font-mono">aq-proxy-&lt;tenant&gt;</code>, 256 MB, arm64) with its own log group.
               </li>
@@ -289,6 +291,12 @@ export default function ConnectPage() {
           </p>
         )}
       </header>
+
+      {statusFailed && !conn && (
+        <p role="status" className="text-sm text-critical">
+          We could not check whether an AWS account is already connected. Trying again every few seconds; please wait before you start.
+        </p>
+      )}
 
       <Step n={1} title="Your AWS account" done={!!conn} current={current === 1}>
         {conn ? (
@@ -350,7 +358,7 @@ export default function ConnectPage() {
               </label>
             )}
             <button
-              disabled={busy}
+              disabled={busy || statusFailed}
               onClick={() => setTouched(true)}
               className={`${primary} mt-5`}
               aria-disabled={!validId}

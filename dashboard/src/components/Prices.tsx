@@ -5,7 +5,7 @@
 
 import { useState } from "react";
 import { useAdmin } from "@/components/Me";
-import { ErrorText, Section, Tag } from "@/components/ui";
+import { ErrorText, Section, Tag, Waiting } from "@/components/ui";
 import { useAction, usePoll } from "@/lib/poll";
 import { postJSON } from "@/lib/types";
 
@@ -21,10 +21,10 @@ const EMPTY = { provider: "hive", model: "", input: "", output: "", cached: "" }
 
 export default function Prices() {
   const admin = useAdmin();
-  const [data, reload] = usePoll<Data>("/api/prices", 30_000);
+  const [data, reload, failed] = usePoll<Data>("/api/prices", 30_000);
   const { busy, error, run } = useAction();
   const [form, setForm] = useState(EMPTY);
-  if (!data) return null;
+  if (!data) return <Waiting label="Prices" what="Model prices" failed={failed} />;
   const rows = Object.entries(data.prices)
     .flatMap(([provider, models]) => Object.entries(models).map(([model, p]) => ({ provider, model, p })))
     .sort((a, b) => a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));

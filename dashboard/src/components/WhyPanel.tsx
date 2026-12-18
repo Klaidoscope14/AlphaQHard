@@ -127,7 +127,7 @@ export default function WhyPanel() {
   }
 
   return (
-    <section id="why" aria-labelledby="why-h" className="mt-6 scroll-mt-24 rounded-xl border border-border bg-surface p-5">
+    <section id="why" aria-labelledby="why-h" className="mt-6 scroll-mt-24 panel p-5">
       <div className="flex flex-wrap items-center gap-3">
         <h2 id="why-h" className="font-medium">Why did cost change?</h2>
         <select
@@ -144,7 +144,7 @@ export default function WhyPanel() {
         <button
           onClick={() => ask()}
           disabled={busy}
-          className="min-h-10 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
+          className="min-h-10 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
         >
           {busy ? "Investigating…" : "Explain"}
         </button>

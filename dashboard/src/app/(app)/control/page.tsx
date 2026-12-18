@@ -9,7 +9,8 @@ import { useAdmin } from "@/components/Me";
 import Releases from "@/components/Releases";
 import SpikeSettings from "@/components/SpikeSettings";
 import { usePoll, useAction } from "@/lib/poll";
-import { ErrorText } from "@/components/ui";
+import { ErrorText, Unavailable } from "@/components/ui";
+import Gauge from "@/components/Gauge";
 import StatusBadge from "@/components/StatusBadge";
 import { OPEN_HOLD_EVENT } from "@/components/HoldDialog";
 import { openSwitch } from "@/components/SwitchModelDialog";
@@ -17,16 +18,9 @@ import { type AppView, type Budget, type Decision, NUSD, canSwitch, postJSON, sa
 import { duration, modelName, money } from "@/lib/format";
 
 
-const btn = "inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium disabled:opacity-50";
+const btn = "inline-flex min-h-10 items-center justify-center gap-2 rounded-full px-4 text-sm font-medium disabled:opacity-50";
 const primaryBtn = `${btn} bg-primary text-primary-foreground hover:bg-primary-hover`;
 const ghostBtn = `${btn} border border-border-input hover:bg-surface-muted`;
-
-const barColor: Record<AppView["mode"], string> = {
-  normal: "bg-success-solid",
-  warning: "bg-warning-solid",
-  holding: "bg-hold-solid",
-  stopped: "bg-critical-solid",
-};
 
 /** Budget rule as a sentence Maya would say. */
 function atLimitText(b: Budget): string {
@@ -64,7 +58,6 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
   const [busy, setBusy] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pct = a.spend_bp / 100;
 
   async function manage(body: object) {
     setBusy(true);
@@ -81,7 +74,7 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-5">
+    <div className="flex flex-col gap-3 panel p-5">
       <div className="flex items-center justify-between gap-2">
         <h3 className="truncate font-medium">
           <Link href={`/apps/${encodeURIComponent(a.app)}`} className="hover:text-primary hover:underline">
@@ -93,16 +86,8 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
 
       {a.budget ? (
         <div>
-          <div className="flex justify-between text-sm tabular-nums">
-            <span>
-              {money(a.spend_nusd / NUSD)} of {money(limitUsd)} {a.budget.period === "day" ? "today" : "this month"}
-            </span>
-            <span>{pct.toFixed(0)}%</span>
-          </div>
-          <div className="mt-1.5 h-2 rounded-full bg-surface-muted">
-            <div className={`h-2 rounded-full ${barColor[a.mode]}`} style={{ width: `${Math.min(pct, 100)}%` }} />
-          </div>
-          <p className="mt-1.5 text-xs text-muted">
+          <Gauge label={`${a.app} budget used`} spent={a.spend_nusd / NUSD} limit={limitUsd} period={a.budget.period} mode={a.mode} />
+          <p className="mt-3 text-xs text-muted">
             Warns at {a.budget.warn_pct}% · at the limit: {atLimitText(a.budget).toLowerCase()}
             {a.budget.app === "*" && " · uses the default budget"}
           </p>
@@ -188,7 +173,7 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
               </button>
             </div>
           ) : (
-            <button onClick={() => setConfirmStop(true)} className="min-h-10 text-sm text-destructive underline underline-offset-4">
+            <button onClick={() => setConfirmStop(true)} className="min-h-10 text-sm text-critical underline underline-offset-4">
               Stop this app&apos;s AI calls…
             </button>
           )}
@@ -406,7 +391,9 @@ function SuggestedBudgets({ budgets, onSaved }: { budgets: Budget[]; onSaved: ()
 export default function ControlPage() {
   const admin = useAdmin();
   const [apps, setApps] = useState<AppView[] | null>(null);
-  const [budgets, setBudgets] = useState<Budget[]>([]);
+  // Null until they are read: "no budgets" must never be a guess.
+  const [budgets, setBudgets] = useState<Budget[] | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [decisions, setDecisions] = useState<Decision[]>([]);
   const [editing, setEditing] = useState<Budget | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -438,7 +425,12 @@ export default function ControlPage() {
   }, [load]);
 
   async function removeBudget(app: string) {
-    await fetch(`/api/limits/budgets?app=${encodeURIComponent(app)}`, { method: "DELETE" });
+    setDeleteError(null);
+    const r = await fetch(`/api/limits/budgets?app=${encodeURIComponent(app)}`, { method: "DELETE" }).catch(() => null);
+    if (!r?.ok) {
+      const why = await r?.json().catch(() => null);
+      setDeleteError(`The budget for ${appLabel(app)} was not deleted: ${why?.error ?? "the service did not answer"}.`);
+    }
     setConfirmDelete(null);
     load();
   }
@@ -451,7 +443,7 @@ export default function ControlPage() {
     <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
       <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Control</h1>
+          <h1 className="page-title">Control</h1>
           <p className="text-sm text-muted">Budgets for each app, and what happens when one runs out.</p>
           {error && <p className="mt-1 text-sm text-critical">Not updating: {error}</p>}
         </div>
@@ -467,7 +459,7 @@ export default function ControlPage() {
           <BudgetForm
             key={`${editing.app}:${editing.limit_nusd}:${editing.period}`}
             initial={editing}
-            apps={(apps ?? []).map((a) => a.app).filter((a) => !budgets.some((b) => b.app === a))}
+            apps={(apps ?? []).map((a) => a.app).filter((a) => !budgets?.some((b) => b.app === a))}
             onSaved={() => {
               setEditing(null);
               load();
@@ -481,7 +473,9 @@ export default function ControlPage() {
         <h2 id="apps-h" className="mb-3 font-medium">
           Apps
         </h2>
-        {apps === null ? (
+        {apps === null && error ? (
+          <Unavailable what="Your apps" />
+        ) : apps === null ? (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" aria-busy="true">
             {[0, 1, 2].map((i) => (
               <div key={i} className="h-44 animate-pulse rounded-xl bg-surface-muted" />
@@ -500,11 +494,18 @@ export default function ControlPage() {
         )}
       </section>
 
-      <section aria-labelledby="budgets-h" className="mt-8 rounded-xl border border-border bg-surface p-5">
+      <section aria-labelledby="budgets-h" className="mt-8 panel p-5">
         <h2 id="budgets-h" className="mb-3 font-medium">
           Budgets
         </h2>
-        {budgets.length === 0 ? (
+        {deleteError && <ErrorText>{deleteError}</ErrorText>}
+        {budgets === null ? (
+          error ? (
+            <p className="text-sm text-critical">Budgets could not be loaded. The ones you set still apply to your apps.</p>
+          ) : (
+            <div className="h-24 animate-pulse rounded-lg bg-surface-muted" aria-busy="true" />
+          )
+        ) : budgets.length === 0 ? (
           <p className="text-sm text-muted">No budgets yet. Apps can spend without limit.</p>
         ) : (
           <div className="relative max-h-96 min-w-0 overflow-auto">
@@ -563,11 +564,11 @@ export default function ControlPage() {
             </table>
           </div>
         )}
-        {admin && <SuggestedBudgets budgets={budgets} onSaved={load} />}
+        {admin && budgets && <SuggestedBudgets budgets={budgets} onSaved={load} />}
       </section>
 
       {history.length > 0 && (
-        <section aria-labelledby="past-h" className="mt-8 rounded-xl border border-border bg-surface p-5">
+        <section aria-labelledby="past-h" className="mt-8 panel p-5">
           <h2 id="past-h" className="mb-3 font-medium">
             Past decisions
           </h2>

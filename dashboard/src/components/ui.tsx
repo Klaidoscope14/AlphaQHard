@@ -1,6 +1,6 @@
 // Shared building blocks for the panels added on master, drawn in this
 // dashboard's design system (docs/ui-ux/design-system.md): sentence-case
-// headings, rounded cards, semantic colour tokens, status in words.
+// headings, flat ruled panels, semantic colour tokens, status in words.
 
 import type { ReactNode } from "react";
 
@@ -28,7 +28,7 @@ export function Page({ title, intro, narrow, children }: { title: string; intro?
   return (
     <main className={`mx-auto w-full px-4 py-6 sm:px-6 ${narrow ? "max-w-4xl" : "max-w-7xl"}`}>
       <header className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="page-title">{title}</h1>
         {intro && <div className="mt-1 max-w-3xl text-sm text-muted">{intro}</div>}
       </header>
       {children}
@@ -52,11 +52,20 @@ export function Section({ label, intro, aside, children }: { label: string; intr
   );
 }
 
+/** A part of a page whose data is not here yet, or could not be read. */
+export function Waiting({ label, what, failed }: { label: string; what: string; failed: boolean }) {
+  return (
+    <Section label={label}>
+      {failed ? <Unavailable what={what} /> : <div className="h-24 animate-pulse rounded-xl bg-surface-muted" aria-busy="true" />}
+    </Section>
+  );
+}
+
 export function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="rounded-xl border border-border bg-surface p-5">
+    <div className="stat">
       <div className="text-sm text-muted">{label}</div>
-      <div className="mt-2 truncate text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">{value}</div>
+      <div className="figure mt-2 truncate">{value}</div>
       {sub && <div className="mt-1 text-xs leading-relaxed text-muted">{sub}</div>}
     </div>
   );
@@ -82,6 +91,15 @@ export function Meter({ pct, warnAt }: { pct: number; warnAt: number }) {
 
 export function Notice({ tone, children }: { tone: Tone; children: ReactNode }) {
   return <div className={`rounded-lg p-3 text-sm ${toneStyle[tone]}`}>{children}</div>;
+}
+
+/** We could not read something. Never show this case as "nothing there". */
+export function Unavailable({ what, stale }: { what: string; stale?: boolean }) {
+  return (
+    <p role="status" className="mb-4 text-sm text-critical">
+      {what} could not be loaded{stale ? ", so what you see may be out of date" : ""}. Trying again every few seconds.
+    </p>
+  );
 }
 
 export function ErrorText({ children }: { children: ReactNode }) {

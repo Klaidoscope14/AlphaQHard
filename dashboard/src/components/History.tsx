@@ -3,7 +3,7 @@
 // Who changed what, with Undo where putting it back is safe.
 
 import { useAdmin } from "@/components/Me";
-import { ErrorText, Section } from "@/components/ui";
+import { ErrorText, Section, Waiting } from "@/components/ui";
 import { ago, useAction, usePoll } from "@/lib/poll";
 import { postJSON } from "@/lib/types";
 
@@ -11,9 +11,10 @@ type Change = { id: string; ts_ms: number; user: string; summary: string; before
 
 export default function History({ onChange }: { onChange: () => void }) {
   const admin = useAdmin();
-  const [data, load] = usePoll<{ changes: Change[] }>("/api/changes", 5000);
+  const [data, load, failed] = usePoll<{ changes: Change[] }>("/api/changes", 5000);
   const { busy, error, run } = useAction();
   const changes = data?.changes ?? [];
+  if (!data && failed) return <Waiting label="Change history" what="The change history" failed />;
   if (changes.length === 0) return null;
   return (
     <Section label="Change history">

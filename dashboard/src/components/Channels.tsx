@@ -3,7 +3,7 @@
 // Alerts in Slack and by email, for the important ones.
 
 import { useState } from "react";
-import { ErrorText, Section, Tag } from "@/components/ui";
+import { ErrorText, Section, Tag, Waiting } from "@/components/ui";
 import { useAction, usePoll } from "@/lib/poll";
 import { postJSON } from "@/lib/types";
 
@@ -128,8 +128,8 @@ function ChannelCard({ kind, now, available, reload }: { kind: Kind; now?: Chann
 }
 
 export default function Channels() {
-  const [data, reload] = usePoll<{ channels: Channel[]; email_available: boolean }>("/api/channels", 15_000);
-  if (!data) return null;
+  const [data, reload, failed] = usePoll<{ channels: Channel[]; email_available: boolean }>("/api/channels", 15_000);
+  if (!data) return <Waiting label="Alerts" what="Alert channels" failed={failed} />;
   return (
     <Section label="Alerts" intro="Every alert is on the dashboard. The important ones can also reach you elsewhere.">
       <div className="grid gap-3 md:grid-cols-2">

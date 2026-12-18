@@ -28,9 +28,7 @@ export default function Nav() {
         ))}
         <span className="nav-rule" aria-hidden />
         <a href="/auth/login">Sign in</a>
-        <a href="/auth/signup" className="nav-demo">
-          Create account <i aria-hidden />
-        </a>
+        <a href="/auth/signup">Create account</a>
       </nav>
     </header>
   );

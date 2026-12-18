@@ -97,7 +97,7 @@ export default function SwitchModelDialog() {
               <button
                 onClick={confirm}
                 disabled={busy}
-                className="min-h-11 flex-1 rounded-md bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
+                className="min-h-11 flex-1 rounded-full bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
               >
                 {busy ? "Switching…" : "Switch model"}
               </button>
@@ -105,7 +105,7 @@ export default function SwitchModelDialog() {
               <Link
                 href="/optimise#new-test"
                 onClick={() => setD(null)}
-                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover"
+                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover"
               >
                 <FlaskConical aria-hidden className="size-4" /> Try it on a few calls
               </Link>

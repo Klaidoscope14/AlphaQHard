@@ -8,6 +8,8 @@ import { useParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ChevronRight, Repeat } from "lucide-react";
 import StatusBadge from "@/components/StatusBadge";
+import { Unavailable } from "@/components/ui";
+import Gauge from "@/components/Gauge";
 import { OPEN_HOLD_EVENT } from "@/components/HoldDialog";
 import { openSwitch } from "@/components/SwitchModelDialog";
 import { type AppView, NUSD, postJSON } from "@/lib/types";
@@ -17,21 +19,17 @@ import { groupBy, rowStatus, useRequests } from "@/lib/requests";
 type Forecast = { month_spent_usd: number; daily_rate_usd: number; days_left: number; month_end_usd: number };
 type Pattern = { assessment: { status: string; ratio: number; expected_low_usd_per_min: number; expected_high_usd_per_min: number; recent_usd_per_min?: number } };
 
-const card = "min-w-0 rounded-xl border border-border bg-surface p-5";
-const barColor: Record<AppView["mode"], string> = {
-  normal: "bg-success-solid",
-  warning: "bg-warning-solid",
-  holding: "bg-hold-solid",
-  stopped: "bg-critical-solid",
-};
+const card = "min-w-0 panel p-5";
 
 function AppDetail() {
   const { app: raw } = useParams<{ app: string }>();
   const app = decodeURIComponent(raw);
   const [view, setView] = useState<AppView | null | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  const [forecastFailed, setForecastFailed] = useState(false);
   const [forecast, setForecast] = useState<Forecast | null>(null);
   const [pattern, setPattern] = useState<Pattern | null>(null);
-  const { rows } = useRequests("24h", 15_000);
+  const { rows, error: rowsError } = useRequests("24h", 15_000);
   const [busy, setBusy] = useState(false);
   const [actError, setActError] = useState<string | null>(null);
 
@@ -51,13 +49,17 @@ function AppDetail() {
     let stop = false;
     async function load() {
       const [s, f, a] = await Promise.all([
-        fetch("/api/limits/state", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+        fetch("/api/limits/state", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})), // no `apps`: could not be read
         fetch("/api/costs/forecast", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
         fetch("/api/ai/anomaly", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
       ]);
       if (stop) return;
-      setView(((s.apps ?? []) as AppView[]).find((x) => x.app === app) ?? null);
-      setForecast(f.apps?.[app] ?? null);
+      setFailed(!s.apps);
+      // Keep the last known state when it cannot be read.
+      if (s.apps) setView((s.apps as AppView[]).find((x) => x.app === app) ?? null);
+      else setView((v) => v ?? null);
+      setForecastFailed(!f.apps);
+      if (f.apps) setForecast(f.apps[app] ?? null);
       setPattern(a.apps?.[app] ?? null);
     }
     load();
@@ -93,21 +95,21 @@ function AppDetail() {
     );
   }
 
-  const pct = view ? view.spend_bp / 100 : 0;
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
       <Link href="/overview" className="mb-3 inline-flex min-h-10 items-center gap-1 text-sm text-muted hover:text-foreground">
         <ArrowLeft aria-hidden className="size-4" /> Overview
       </Link>
       <header className="mb-6 flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight break-all">{app}</h1>
+        <h1 className="page-title break-all">{app}</h1>
         {view && <StatusBadge status={view.mode} />}
         <Link href={`/requests?app=${encodeURIComponent(app)}&window=24h`} className="ml-auto inline-flex min-h-10 items-center gap-1 text-sm text-primary hover:underline">
           All requests <ChevronRight aria-hidden className="size-4" />
         </Link>
       </header>
 
-      {!view && <p className="mb-6 text-sm text-muted">No budget data for this app yet. It appears after its first call through the proxy.</p>}
+      {failed && <Unavailable what="This app's budget" stale={!!view} />}
+      {!view && !failed && <p className="mb-6 text-sm text-muted">No budget data for this app yet. It appears after its first call through the proxy.</p>}
 
       {jump && (
         <p className="mb-6 rounded-xl border border-warning/30 bg-warning-subtle p-4 text-base">
@@ -127,15 +129,13 @@ function AppDetail() {
             </h2>
             {view.budget ? (
               <>
-                <div className="flex justify-between text-sm tabular-nums">
-                  <span>
-                    {money(view.spend_nusd / NUSD)} of {money(view.limit_nusd / NUSD)} {view.budget.period === "day" ? "today" : "this month"}
-                  </span>
-                  <span>{pct.toFixed(0)}%</span>
-                </div>
-                <div className="h-2 rounded-full bg-surface-muted">
-                  <div className={`h-2 rounded-full ${barColor[view.mode]}`} style={{ width: `${Math.min(pct, 100)}%` }} />
-                </div>
+                <Gauge
+                  label={`${app} budget used`}
+                  spent={view.spend_nusd / NUSD}
+                  limit={view.limit_nusd / NUSD}
+                  period={view.budget.period}
+                  mode={view.mode}
+                />
               </>
             ) : (
               <p className="text-sm text-muted">No budget: this app can spend without limit.</p>
@@ -151,7 +151,7 @@ function AppDetail() {
                         : { action: "raise_limit", add_usd: (view.limit_nusd / NUSD) * 0.5 },
                     )
                   }
-                  className="min-h-10 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
+                  className="min-h-10 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
                 >
                   {view.stopped_by_owner && view.spend_bp < 10000 ? "Resume AI calls" : `Raise limit to ${money((view.limit_nusd / NUSD) * 1.5)} and resume`}
                 </button>
@@ -159,7 +159,7 @@ function AppDetail() {
               {view.mode === "holding" && (
                 <button
                   onClick={() => window.dispatchEvent(new CustomEvent(OPEN_HOLD_EVENT, { detail: view.decision_id }))}
-                  className="min-h-10 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
+                  className="min-h-10 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
                 >
                   Decide
                 </button>
@@ -167,7 +167,7 @@ function AppDetail() {
               {view.suggestion && view.mode !== "holding" && (
                 <button
                   onClick={() => openSwitch({ app, suggestion: view.suggestion! })}
-                  className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border-input px-4 text-sm font-medium hover:bg-surface-muted"
+                  className="inline-flex min-h-10 items-center gap-2 rounded-full border border-border-input px-4 text-sm font-medium hover:bg-surface-muted"
                 >
                   <Repeat aria-hidden className="size-4" /> Another model: {modelName(view.suggestion.to)}
                 </button>
@@ -199,11 +199,11 @@ function AppDetail() {
               <dl className="mt-2 grid grid-cols-2 gap-3">
                 <div>
                   <dt className="text-sm text-muted">Spent so far</dt>
-                  <dd className="text-2xl font-semibold tracking-tight tabular-nums">{money(forecast.month_spent_usd)}</dd>
+                  <dd className="figure">{money(forecast.month_spent_usd)}</dd>
                 </div>
                 <div>
                   <dt className="text-sm text-muted">Month-end forecast</dt>
-                  <dd className="text-2xl font-semibold tracking-tight tabular-nums">{money(forecast.month_end_usd)}</dd>
+                  <dd className="figure">{money(forecast.month_end_usd)}</dd>
                 </div>
               </dl>
               <p className="mt-2 text-sm text-muted">
@@ -211,7 +211,7 @@ function AppDetail() {
               </p>
             </>
           ) : (
-            <p className="mt-2 text-sm text-muted">No forecast yet.</p>
+            <p className="mt-2 text-sm text-muted">{forecastFailed ? "The forecast could not be loaded." : "No forecast yet."}</p>
           )}
           {pattern && (
             <p className="mt-3 flex flex-wrap items-center gap-2 text-sm">
@@ -313,7 +313,7 @@ function AppDetail() {
           </Link>
         </div>
         {mine.length === 0 ? (
-          <p className="text-sm text-muted">No calls yet.</p>
+          <p className="text-sm text-muted">{rowsError && !rows ? "Calls could not be loaded. Trying again." : rows ? "No calls yet." : "Loading…"}</p>
         ) : (
           <div className="relative overflow-x-auto">
             <table className="w-full min-w-[560px] text-sm tabular-nums">

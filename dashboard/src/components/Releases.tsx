@@ -5,7 +5,7 @@
 
 import { useState } from "react";
 import { useAdmin } from "@/components/Me";
-import { ErrorText, Section, Tag, type Tone } from "@/components/ui";
+import { ErrorText, Section, Tag, type Tone, Unavailable } from "@/components/ui";
 import { ago, useAction, usePoll } from "@/lib/poll";
 import { postJSON, usd } from "@/lib/types";
 
@@ -97,14 +97,16 @@ function RollBack({ app }: { app: string }) {
 
 export default function Releases() {
   const admin = useAdmin();
-  const [data] = usePoll<{ apps: Record<string, Check> }>("/api/releases", 15_000);
+  const [data, , failed] = usePoll<{ apps: Record<string, Check> }>("/api/releases", 15_000);
   const apps = Object.entries(data?.apps ?? {});
   return (
     <Section
       label="New releases"
       intro="Compares the cost of one request, and of one conversation, before and after each release. A busy day is not mistaken for an expensive one."
     >
-      {apps.length === 0 ? (
+      {!data ? (
+        failed ? <Unavailable what="Release costs" /> : <div className="h-16 animate-pulse rounded-xl bg-surface-muted" aria-busy="true" />
+      ) : apps.length === 0 ? (
         <p className="card text-sm text-muted">Nothing to compare yet. This fills in when an app gets a second version.</p>
       ) : (
         <div className="grid gap-3 md:grid-cols-2">

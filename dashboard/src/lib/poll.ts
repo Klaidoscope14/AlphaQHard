@@ -2,22 +2,28 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-/** Reads a JSON address now and every `everyMs`. Keeps the last good answer. */
-export function usePoll<T>(url: string, everyMs: number): [T | null, () => Promise<void>] {
+const RETRY_MS = 5000;
+
+/** Reads a JSON address now and every `everyMs`, sooner after a failure. Keeps
+ * the last good answer. The third value says the last try failed: with no data
+ * that means "could not load", never "nothing there". */
+export function usePoll<T>(url: string, everyMs: number): [T | null, () => Promise<void>, boolean] {
   const [data, setData] = useState<T | null>(null);
+  const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
     const r = await fetch(url, { cache: "no-store" }).catch(() => null);
     if (r?.ok) setData(await r.json());
+    setFailed(!r?.ok);
   }, [url]);
   useEffect(() => {
     const first = setTimeout(load, 0);
-    const id = setInterval(load, everyMs);
+    const id = setInterval(load, failed ? Math.min(everyMs, RETRY_MS) : everyMs);
     return () => {
       clearTimeout(first);
       clearInterval(id);
     };
-  }, [load, everyMs]);
-  return [data, load];
+  }, [load, everyMs, failed]);
+  return [data, load, failed];
 }
 
 /** Runs one action at a time and keeps its error for showing. */

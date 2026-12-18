@@ -4,6 +4,17 @@ The single source of truth for how the AlphaQHard dashboard looks and behaves. W
 
 **How sure we are.** Rules marked **[R]** come from the deep-research run of 18 Dec 2026 (claims verified 3-0 against the sources in §13). Rules marked **[G]** are general practice: the research found no verified evidence for those topics (decision dialogs, onboarding, empty states, skeletons, spacing, AI explanations), so treat them as sensible defaults, open to change.
 
+> **Changed on 19 Dec 2026: the dashboard now has the public site's look.** Where the sections below differ, this box and `dashboard/src/app/globals.css` win. The principles, status rules, spacing and money formats are unchanged.
+>
+> - **Type:** Archivo everywhere, condensed for page titles and big figures (`.page-title`, `.figure`); IBM Plex Mono for ids and code. Was Geist. Both are in `lib/fonts.ts`, shared with the public site.
+> - **Colour:** silver page, near-white panels, black text. The accent (`--primary`) is black in light mode and white in dark mode, so links are always underlined. Was indigo.
+> - **Orange means a limit or a hold**, and nothing else. Warnings are ochre, so the two are not confused.
+> - **Panels** (`.panel`, `.card`) are flat with one ruled line on top, not rounded boxes. Single numbers (`.stat`) have no box. Buttons are pills; fields keep small corners.
+> - **The sidebar** is black in both themes (`.ink-zone`).
+> - **Budgets** use `components/Gauge.tsx`: the amount fills up to its limit line. The status badge says the same in words.
+> - **Never show a failed load as "nothing there".** `usePoll` returns a third value, `failed`; use `Unavailable` or `Waiting` from `components/ui.tsx`.
+> - Measured again after the change: no contrast failures on the pages checked, light and dark.
+
 ---
 
 ## 1. Principles
