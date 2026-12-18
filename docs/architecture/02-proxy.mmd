@@ -4,7 +4,7 @@ flowchart LR
   subgraph PX["OUR PROXY - Rust, 2 copies on ECS Fargate, inside customer's AWS"]
     direction TB
     CHECK{"Check rules<br/>from local copy, under 1 ms"}
-    LOOP{"Same tool call<br/>repeating?"}
+    LOOP{"Same tool call, same result,<br/>5 times in a row?"}
     SEND["Forward request<br/>re-sign for Bedrock with customer role"]
     COUNT["Count tokens + cost<br/>tag model, version, optional user label"]
     HOLD["Hold queue<br/>at 100%"]
@@ -14,10 +14,12 @@ flowchart LR
     SEND --> COUNT
   end
 
-  LOOP -->|"yes"| CUT["Conversation cut<br/>app gets a clear error"]
+  LOOP -->|"yes, and the owner chose<br/>to stop it"| CUT["Call refused<br/>app gets a clear error"]
+  LOOP -->|"yes, not decided"| SEND
   SEND --> MODEL["AI model<br/>Bedrock, OpenAI, Anthropic, Google"]
   MODEL -->|"answer"| SEND
   COUNT -->|"answer back to app"| APP
   COUNT -->|"usage numbers, every few seconds<br/>never prompts"| GW["Our API Gateway"]
   GW -.->|"latest rules: switch model, hold, release, stop"| CHECK
-  SAMPLES["Sample requests - S3 in customer account<br/>for pre-launch check"] -.- COUNT
+  SEND -.->|"cost test: copy a few calls"| TRY["Model to try<br/>answer measured, then thrown away"]
+  TRY -.-> COUNT

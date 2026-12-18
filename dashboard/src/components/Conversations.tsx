@@ -1,0 +1,46 @@
+"use client";
+
+// Cost per conversation: one question and every call the agent made for it.
+
+import { Section } from "@/components/ui";
+import { usePoll } from "@/lib/poll";
+import { usd } from "@/lib/types";
+
+type Row = { conversations: number; avg_cost_usd: number; avg_calls: number; max_cost_usd: number; max_calls: number };
+
+export default function Conversations() {
+  const [data] = usePoll<{ apps: Record<string, Row> }>("/api/ai/conversations", 30_000);
+  const rows = Object.entries(data?.apps ?? {}).sort((a, b) => b[1].avg_cost_usd - a[1].avg_cost_usd);
+  if (rows.length === 0) return null;
+  return (
+    <Section
+      label="Cost per conversation, last 24 hours"
+      intro="One question and every AI call made to answer it. Agents get dearer by taking more steps, which the cost of a single call does not show."
+    >
+      <div className="card overflow-x-auto">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>App</th>
+              <th className="!text-right">Conversations</th>
+              <th className="!text-right">Average cost</th>
+              <th className="!text-right">Average calls</th>
+              <th className="!text-right">Dearest</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([app, r]) => (
+              <tr key={app}>
+                <td className="break-all">{app}</td>
+                <td className="!text-right">{r.conversations}</td>
+                <td className="!text-right">{usd(r.avg_cost_usd)}</td>
+                <td className="!text-right">{r.avg_calls.toFixed(1)}</td>
+                <td className="!text-right">{usd(r.max_cost_usd)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  );
+}

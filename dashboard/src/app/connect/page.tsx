@@ -5,18 +5,20 @@
 import Link from "next/link";
 import { Check, ExternalLink, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useAdmin, useMe } from "@/components/Me";
+import WatchedApps from "@/components/WatchedApps";
 import { postJSON } from "@/lib/types";
-
-const TENANT = "dev";
 
 type Connection = {
   account_id: string;
   region: string;
+  provider: string;
   status: "waiting" | "connected";
-  proxy_base_url?: string;
 };
 type Candidate = {
-  name: string;
+  name: string; // what we call it when connecting
+  title: string;
+  kind: string; // Lambda or ECS
   runtime: string;
   language: string;
   score: number;
@@ -24,7 +26,7 @@ type Candidate = {
   recommended: boolean;
   connected: boolean;
 };
-type Result = { function: string; ok: boolean; base_url?: string; error?: string };
+type Result = { function: string; ok: boolean; error?: string };
 
 function Step({ n, title, done, current, children }: { n: number; title: string; done: boolean; current: boolean; children: React.ReactNode }) {
   return (
@@ -52,7 +54,11 @@ function Step({ n, title, done, current, children }: { n: number; title: string;
 
 export default function ConnectPage() {
   const [account, setAccount] = useState("");
-  const [region, setRegion] = useState("ap-south-1");
+  const [provider, setProvider] = useState("hive");
+  const [upstream, setUpstream] = useState("");
+  const [changes, setChanges] = useState(0);
+  const admin = useAdmin();
+  const me = useMe();
   const [link, setLink] = useState<string | null>(null);
   const [conn, setConn] = useState<Connection | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
@@ -69,12 +75,11 @@ export default function ConnectPage() {
 
   const checkStatus = useCallback(async () => {
     try {
-      const r = await fetch(`/api/connect/status?tenant=${TENANT}`, { cache: "no-store" });
+      const r = await fetch("/api/connect/status", { cache: "no-store" });
       const b = await r.json();
       if (b.connection) {
         setConn(b.connection);
         setAccount((a) => a || b.connection.account_id);
-        setRegion(b.connection.region);
       }
       setDetail(b.detail ?? (b.stack_status ? `Stack: ${b.stack_status}` : null));
     } catch {
@@ -99,10 +104,11 @@ export default function ConnectPage() {
   // After connecting apps, wait for their first AI call to show up.
   useEffect(() => {
     if (!results?.some((r) => r.ok)) return;
-    const names = new Set(results.filter((r) => r.ok).map((r) => r.function));
+    // ECS services are named ecs:<cluster>/<service> here, but <service> in costs.
+    const names = new Set(results.filter((r) => r.ok).map((r) => r.function.replace(/^ecs:.*\//, "")));
     const long = setTimeout(() => setWaitedLong(true), 45_000);
     const id = setInterval(async () => {
-      const c = await fetch(`/api/costs?tenant=${TENANT}`, { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+      const c = await fetch("/api/costs", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
       const hit = c?.recent?.find((x: { app: string; ts_ms: number }) => names.has(x.app) && x.ts_ms >= (connectedAt.current ?? 0));
       if (hit) {
         setFirstCall(hit.app);
@@ -118,11 +124,11 @@ export default function ConnectPage() {
   async function start(e: React.FormEvent) {
     e.preventDefault();
     setTouched(true);
-    if (!/^\d{12}$/.test(account.trim())) return;
+    if (!/^\d{12}$/.test(account.trim()) || (provider === "other" && !validUpstream)) return;
     setBusy(true);
     setError(null);
     try {
-      const b = await postJSON("/api/connect/start", { tenant: TENANT, account_id: account.trim(), region });
+      const b = await postJSON("/api/connect/start", { account_id: account.trim(), provider, upstream: provider === "other" ? upstream.trim() : "" });
       setLink(b.connect_url);
       setConn(b.connection);
     } catch (err) {
@@ -136,7 +142,7 @@ export default function ConnectPage() {
     setBusy(true);
     setError(null);
     try {
-      const b = await fetch(`/api/connect/discover?tenant=${TENANT}`, { cache: "no-store" }).then(async (r) => {
+      const b = await fetch("/api/connect/discover", { cache: "no-store" }).then(async (r) => {
         const j = await r.json();
         if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
         return j;
@@ -155,8 +161,9 @@ export default function ConnectPage() {
     setError(null);
     try {
       connectedAt.current = Date.now();
-      const b = await postJSON("/api/connect/apps", { tenant: TENANT, functions: [...ticked] });
+      const b = await postJSON("/api/connect/apps", { functions: [...ticked] });
       setResults(b.results);
+      setChanges((n) => n + 1);
       discover();
     } catch (err) {
       setError(err instanceof Error ? err.message : "could not connect apps");
@@ -172,7 +179,8 @@ export default function ConnectPage() {
     setConfirming(null);
     setUndoError(null);
     try {
-      await postJSON("/api/connect/disconnect", { tenant: TENANT, functions: [name] });
+      await postJSON("/api/connect/disconnect", { functions: [name] });
+      setChanges((n) => n + 1);
     } catch (err) {
       setUndoError(`${name} was not disconnected: ${err instanceof Error ? err.message : "request failed"}. It still points at the proxy.`);
     }
@@ -185,9 +193,24 @@ export default function ConnectPage() {
   const current = !conn ? 1 : !connected ? 2 : !appsDone ? 3 : firstCall ? 0 : 4;
   const validId = /^\d{12}$/.test(account.trim());
   const idError = touched && !validId ? "Enter all 12 digits of the AWS account ID." : null;
+  const validUpstream = /^https:\/\/\S+$/.test(upstream.trim());
+  const upstreamError = touched && provider === "other" && !validUpstream ? "Enter the provider's https address, like https://api.example.com/v1." : null;
   const field = "h-11 rounded-md border border-border-input bg-transparent px-3";
   const primary =
     "inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50";
+
+  if (me && !admin) {
+    return (
+      <main className="mx-auto w-full max-w-3xl space-y-4 px-4 py-6 sm:px-6">
+        <h1 className="text-2xl font-semibold tracking-tight">Connect your AWS account</h1>
+        <p className="rounded-xl border border-border bg-surface p-5 text-sm">
+          {me.demo
+            ? "This is the demo, so nothing can be connected here. Sign up to connect your own AWS account."
+            : "Only admins can connect AWS accounts and apps. Ask an admin on your team."}
+        </p>
+      </main>
+    );
+  }
 
   if (!loaded) {
     return (
@@ -210,9 +233,12 @@ export default function ConnectPage() {
             <ShieldCheck aria-hidden className="size-4 text-success" /> What this changes in production
           </p>
           <ul className="list-disc space-y-1 pl-5 text-muted">
-            <li>Each app you tick gets one setting changed: its AI address points at a proxy in <b>your</b> account.</li>
+            <li>
+              Each app you tick gets one setting changed: its AI address points at a proxy in <b>your</b> account. ECS services replace their
+              containers gradually, as in any deploy.
+            </li>
             <li>If our budget service can&apos;t be reached, the proxy keeps the last rules it had (or lets every call through). Your app keeps working.</li>
-            <li>When a budget runs out, new calls wait up to 5 minutes for your answer. Calls you stop get an HTTP 429 error with code <code className="font-mono text-foreground">aq_budget_reached</code>.</li>
+            <li>When a budget runs out, new calls wait up to 5 minutes for an admin&apos;s answer. Calls you stop get an HTTP 429 error with code <code className="font-mono text-foreground">aq_budget_reached</code>.</li>
             <li>
               The proxy is in the path of each connected app&apos;s AI calls: if the proxy itself fails, those calls fail. Disconnect points an
               app straight back at its provider.
@@ -233,12 +259,18 @@ export default function ConnectPage() {
                 most 1 hour. It may:
                 <ul className="mt-1 list-[circle] space-y-1 pl-5">
                   <li>
-                    find AI apps: <code className="font-mono">lambda:ListFunctions</code>, <code className="font-mono">lambda:GetFunctionConfiguration</code>,{" "}
-                    <code className="font-mono">iam:ListAttachedRolePolicies</code>, <code className="font-mono">iam:ListRolePolicies</code>,{" "}
-                    <code className="font-mono">iam:GetRolePolicy</code>
+                    find AI apps: <code className="font-mono">lambda:ListFunctions</code>, <code className="font-mono">GetFunctionConfiguration</code>,{" "}
+                    <code className="font-mono">ListAliases</code>, <code className="font-mono">ListVersionsByFunction</code>;{" "}
+                    <code className="font-mono">ecs:ListClusters</code>, <code className="font-mono">ListServices</code>,{" "}
+                    <code className="font-mono">DescribeServices</code>, <code className="font-mono">DescribeTaskDefinition</code>,{" "}
+                    <code className="font-mono">ListTaskDefinitions</code>; <code className="font-mono">iam:ListAttachedRolePolicies</code>,{" "}
+                    <code className="font-mono">ListRolePolicies</code>, <code className="font-mono">GetRolePolicy</code>
                   </li>
                   <li>
-                    point an app you tick at the proxy: <code className="font-mono">lambda:UpdateFunctionConfiguration</code>
+                    point an app you tick at the proxy (and back): <code className="font-mono">lambda:UpdateFunctionConfiguration</code>,{" "}
+                    <code className="font-mono">PublishVersion</code>, <code className="font-mono">UpdateAlias</code>;{" "}
+                    <code className="font-mono">ecs:RegisterTaskDefinition</code>, <code className="font-mono">TagResource</code>,{" "}
+                    <code className="font-mono">UpdateService</code>; <code className="font-mono">iam:PassRole</code> to ECS tasks only
                   </li>
                   <li>
                     read this stack only: <code className="font-mono">cloudformation:DescribeStacks</code>
@@ -247,9 +279,6 @@ export default function ConnectPage() {
                     price GPU advice: <code className="font-mono">servicequotas:GetServiceQuota</code>, <code className="font-mono">pricing:GetProducts</code>
                   </li>
                 </ul>
-              </li>
-              <li>
-                <b>A private S3 bucket</b> for sample requests: encrypted, public access blocked, HTTPS only, objects deleted after 30 days.
               </li>
             </ul>
           </details>
@@ -265,6 +294,16 @@ export default function ConnectPage() {
         {conn ? (
           <p className="text-sm">
             Account <span className="font-mono">{conn.account_id}</span> in {conn.region}.
+            {conn.provider && conn.provider !== "hive" && (
+              <>
+                {" "}
+                Add your models&apos; prices on the{" "}
+                <Link href="/settings" className="font-medium text-primary underline">
+                  Settings page
+                </Link>{" "}
+                so their costs can be counted.
+              </>
+            )}
           </p>
         ) : (
           <form onSubmit={start} noValidate className="flex flex-wrap items-start gap-3 text-sm">
@@ -286,13 +325,30 @@ export default function ConnectPage() {
               </span>
             </label>
             <label className="flex flex-col gap-1">
-              Region
-              <select className={field} value={region} onChange={(e) => setRegion(e.target.value)}>
-                <option value="ap-south-1">Asia Pacific (Mumbai)</option>
-                <option value="us-east-1">US East (N. Virginia)</option>
-                <option value="eu-west-1">Europe (Ireland)</option>
+              AI provider your apps call
+              <select className={field} value={provider} onChange={(e) => setProvider(e.target.value)}>
+                <option value="hive">Hive</option>
+                <option value="openai">OpenAI</option>
+                <option value="other">Another (OpenAI-compatible)</option>
               </select>
             </label>
+            {provider === "other" && (
+              <label className="flex flex-col gap-1">
+                Its address
+                <input
+                  className={`${field} ${upstreamError ? "border-critical" : ""}`}
+                  type="url"
+                  value={upstream}
+                  onChange={(e) => setUpstream(e.target.value)}
+                  placeholder="https://api.example.com/v1"
+                  aria-invalid={!!upstreamError}
+                  aria-describedby="upstream-help"
+                />
+                <span id="upstream-help" className={`text-xs ${upstreamError ? "text-critical" : "text-muted"}`}>
+                  {upstreamError ?? "The base address your apps use today."}
+                </span>
+              </label>
+            )}
             <button
               disabled={busy}
               onClick={() => setTouched(true)}
@@ -308,22 +364,17 @@ export default function ConnectPage() {
       <Step n={2} title="Create our stack in your account" done={connected} current={current === 2}>
         {connected ? (
           <p className="text-sm">
-            Stack ready. Proxy running in {conn?.region}
-            {conn?.proxy_base_url && (
-              <>
-                {" "}
-                at <span className="break-all font-mono text-xs">{conn.proxy_base_url}</span>
-              </>
-            )}
-            .
+            Stack ready. Proxy running in {conn?.region}.
           </p>
         ) : link ? (
           <div className="space-y-3 text-sm">
-            <p className="text-muted">The stack creates three things, all removable by deleting the stack:</p>
+            <p className="text-muted">The stack creates two things, both removed by deleting the stack:</p>
             <ul className="list-disc space-y-1 pl-5">
               <li>the proxy (an AWS Lambda function with a function URL)</li>
-              <li>a role our platform can assume, only with your stack&apos;s secret ID, to read Lambda settings and change the AI address of apps you tick</li>
-              <li>a small S3 bucket for the proxy&apos;s files</li>
+              <li>
+                a role our platform can assume, only with your stack&apos;s secret ID, to read Lambda and ECS settings and change the AI address of
+                apps you tick
+              </li>
             </ul>
             <a href={link} target="_blank" rel="noreferrer" className={primary}>
               Open in AWS Console <ExternalLink aria-hidden className="size-4" />
@@ -347,8 +398,8 @@ export default function ConnectPage() {
         ) : (
           <div className="space-y-3 text-sm">
             <p className="text-muted">
-              Found {apps.filter((a) => a.recommended).length} likely AI apps among {apps.length} Lambda functions. Ticked ones get their AI address
-              pointed at the proxy.
+              Found {apps.filter((a) => a.recommended).length} likely AI apps among {apps.length} Lambda functions and ECS services. Ticked ones get
+              their AI address pointed at the proxy.
             </p>
             <ul className="divide-y divide-border">
               {apps.map((a) => (
@@ -368,7 +419,7 @@ export default function ConnectPage() {
                   />
                   <label htmlFor={`fn-${a.name}`} className="min-w-0 flex-1 cursor-pointer">
                     <span className="block font-medium">
-                      {a.name} <span className="font-normal text-muted">· Lambda · {a.language}</span>
+                      {a.title || a.name} <span className="font-normal text-muted">· {a.kind || "Lambda"} · {a.language}</span>
                     </span>
                     <span className="block text-xs text-muted">
                       {a.clues.length ? a.clues.join(" · ") : "Not ticked: no AI library or AI key found in its settings."}
@@ -410,7 +461,7 @@ export default function ConnectPage() {
             {stillProxied.length > 0 && (
               <p className="text-sm text-muted">
                 Before deleting the stack, disconnect {stillProxied.length === 1 ? "this app" : `these ${stillProxied.length} apps`}: they still
-                point at the proxy ({stillProxied.join(", ")}).
+                point at the proxy ({stillProxied.map((n) => apps?.find((a) => a.name === n)?.title || n).join(", ")}).
               </p>
             )}
             <button onClick={connectApps} disabled={busy || ticked.size === 0} className={primary}>
@@ -449,6 +500,8 @@ export default function ConnectPage() {
           <p className="text-sm text-muted">After step 3.</p>
         )}
       </Step>
+
+      <WatchedApps refresh={changes} />
     </main>
   );
 }

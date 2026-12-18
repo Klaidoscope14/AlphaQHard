@@ -3,9 +3,15 @@
 //! Set `DYNAMODB_ENDPOINT` (e.g. http://127.0.0.1:8000) to use DynamoDB Local;
 //! leave it unset to use real DynamoDB in `AWS_REGION` (default ap-south-1).
 
+pub mod keys;
+pub mod lease;
+pub mod prices;
+pub mod runtime;
+pub mod tenants;
+
 use std::collections::HashMap;
 
-use aq_types::{Usage, UsageEvent};
+use aq_types::{ConversationInfo, LoopInfo, TestInfo, Usage, UsageEvent};
 use aws_sdk_dynamodb::types::AttributeValue;
 
 /// Raw usage events. Key: `pk` = tenant id, `sk` = `{ts_ms:013}#{event_id}`.
@@ -14,6 +20,17 @@ pub const USAGE_EVENTS: &str = "usage_events";
 /// Per-minute cost totals. Key: `pk` = tenant id,
 /// `sk` = `MIN#{minute:010}#{app}#{version}#{model}`.
 pub const COST_BY_MINUTE: &str = "cost_by_minute";
+
+/// Loops found (`sk` = `LOOP#{id}`) and the owner's loop settings (`sk` = `SET#{app}`).
+pub const LOOPS: &str = "loops";
+/// Cost tests. Key: `pk` = tenant id, `sk` = `TEST#{id}`.
+pub const COST_TESTS: &str = "cost_tests";
+/// Who changed what, newest last. `sk` = `{ts_ms:013}#{id}`.
+pub const CHANGES: &str = "changes";
+
+/// Raw usage events are deleted by DynamoDB after this long; the per-minute
+/// totals are kept.
+const EVENT_KEEP_DAYS: u64 = 90;
 
 async fn sdk_config() -> aws_config::SdkConfig {
     let region = std::env::var("AWS_REGION").unwrap_or_else(|_| "ap-south-1".into());
@@ -62,12 +79,30 @@ pub fn event_to_item(ev: &UsageEvent) -> HashMap<String, AttributeValue> {
         ("status".into(), n(ev.status as u64)),
         ("streamed".into(), AttributeValue::Bool(ev.streamed)),
         ("ts_ms".into(), n(ev.ts_ms)),
+        ("ttl".into(), n(ev.ts_ms / 1000 + EVENT_KEEP_DAYS * 86_400)),
     ]);
     if let Some(u) = &ev.end_user {
         item.insert("end_user".into(), s(u));
     }
     if let Some(f) = &ev.finish_reason {
         item.insert("finish_reason".into(), s(f));
+    }
+    if let Some(l) = &ev.loop_info {
+        item.insert("loop_id".into(), s(&l.id));
+        item.insert("loop_tool".into(), s(&l.tool));
+        item.insert("loop_repeats".into(), n(l.repeats.into()));
+        item.insert("loop_cut".into(), AttributeValue::Bool(l.cut));
+    }
+    if let Some(t) = &ev.test {
+        item.insert("test_id".into(), s(&t.id));
+        item.insert("copy_of".into(), s(&t.copy_of));
+    }
+    if let Some(c) = &ev.conversation {
+        item.insert("conversation".into(), s(&c.id));
+        item.insert("step".into(), n(c.step.into()));
+    }
+    if let Some(m) = &ev.switched_from {
+        item.insert("switched_from".into(), s(m));
     }
     item
 }
@@ -95,6 +130,15 @@ pub fn item_to_event(item: &HashMap<String, AttributeValue>) -> Option<UsageEven
         streamed: item.get("streamed").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
         ts_ms: get_n("ts_ms")?,
         finish_reason: get_s("finish_reason"),
+        loop_info: get_s("loop_id").map(|id| LoopInfo {
+            id,
+            tool: get_s("loop_tool").unwrap_or_default(),
+            repeats: get_n("loop_repeats").unwrap_or(0) as u32,
+            cut: item.get("loop_cut").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
+        }),
+        test: get_s("test_id").map(|id| TestInfo { id, copy_of: get_s("copy_of").unwrap_or_default() }),
+        conversation: get_s("conversation").map(|id| ConversationInfo { id, step: get_n("step").unwrap_or(0) as u32 }),
+        switched_from: get_s("switched_from"),
     })
 }
 
@@ -118,6 +162,10 @@ mod tests {
             streamed: true,
             ts_ms: 1_766_000_000_000,
             finish_reason: Some("length".into()),
+            loop_info: Some(LoopInfo { id: "ab".into(), tool: "lookup".into(), repeats: 3, cut: true }),
+            test: Some(TestInfo { id: "t".into(), copy_of: "e0".into() }),
+            conversation: Some(ConversationInfo { id: "c1".into(), step: 2 }),
+            switched_from: Some("big".into()),
         };
         assert_eq!(item_to_event(&event_to_item(&ev)), Some(ev));
     }

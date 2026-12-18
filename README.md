@@ -53,11 +53,41 @@ Apps get an OpenAI-style `429` with code `aq_budget_reached` when a call is refu
 
 `make deploy` (not run automatically; it costs money) builds the Lambda packages and container images (with Finch), deploys **PlatformStack** and **DemoAppsStack**, and publishes the customer template. `make destroy` removes everything.
 
-- **PlatformStack:** 10 ECS Fargate services (ARM64, public subnets, no NAT), 9 DynamoDB tables, API Gateway HTTP API reaching the services through a VPC link and Cloud Map, Secrets Manager, and the root-cause agent on **Bedrock AgentCore Runtime**.
+- **PlatformStack:** 10 services on ECS Fargate (ARM64, two copies of the key ones), 11 DynamoDB tables, API Gateway reaching the services through a VPC link and an internal load balancer, Cognito sign-in, Secrets Manager, CloudWatch alarms emailed to `ALERT_EMAIL`, and the root-cause agent on **Bedrock AgentCore Runtime**.
 - **Customer stack** (the one-click link from **Connect AWS** on the dashboard): our proxy as a Lambda function with a streaming function URL, a role our platform can borrow only with the customer's external ID, and a sample bucket. Apps are connected by changing one setting: `OPENAI_BASE_URL` → `https://<proxy>/s/<secret>/a/<app>/<version>/v1`. **Disconnect** puts their own value back.
 - **DemoAppsStack:** sample customer apps: `gift-shop-python` (Python), `gift-shop-java` (Java 21, Amazon Corretto) and `image-resizer` (no AI; should stay unticked).
 
 Limitation: the customer template points at code stored in our account, so for now the "customer" must be the same AWS account (fine for the demo).
+
+## Safe to run (Phase 6)
+
+- **Keys:** every customer's proxy has its own API key, stored hashed, that works only for that customer.
+- **Sign-in:** Amazon Cognito. Roles: `admin` (may change things) and `viewer`. Add people with `scripts/add-user.sh`. On your own machine there is no sign-in.
+- **Two copies** of each key service. Leases and conditional writes keep jobs from being done twice; a takeover takes about 15 seconds.
+- **Drift detection:** connected apps are rechecked every 5 minutes. If a deploy disconnects one, you get an alert, a Reconnect button and the line to add to your CDK, Terraform or SAM code.
+- **Checks:** `make test`, `make e2e` (whole platform with a fake AI provider, kills the active copies), `make load` (time the proxy adds), `make audit`. CI runs all but the load test on every push.
+- [Threat model](docs/threat-model.md): what could go wrong, and what is still open.
+
+To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheaper demo.
+
+## Catch waste, prove savings, undo mistakes (Phase 7)
+
+- **Loop guard:** finds an agent that calls the same tool with the same input and gets the same result 5 times in a row. You choose per app: **ask me first** (the default; unanswered, it carries on), **stop it automatically**, or do nothing. Try it: `cd samples/python-app && uv run stuck_agent.py`.
+- **Try before you switch:** copies up to 100 of an app's live calls to another model (or a lower answer limit) and compares real cost, speed and failures. The app's own answers are not touched, the copies are thrown away, and no prompt or provider key is stored. It does not judge answer quality.
+- **Release check:** compares the cost of one request before and after each release, with a likely range, and alerts if the new version is clearly dearer.
+- **Roll back:** moves a Lambda alias or an ECS service to another version that was already connected. Admins only, always confirmed. Functions without an alias cannot be rolled back here, because AWS keeps no earlier version of them.
+- **ECS services** can be found, connected and watched like Lambda functions.
+- **Change history** with Undo for budgets, model switches and loop settings.
+
+## Ready for more than one company (Phase 8)
+
+- **Live demo:** visitors open `/demo` and look around a made-up shop. The data goes through the real services, nothing calls an AI model, and nothing can be changed.
+- **Cost per conversation:** one question and every AI call made to answer it. The release check uses it too, because agents usually get dearer by taking more steps.
+- **Savings report:** what model switches saved, from real calls. Stopped loops are counted in calls, not money, because nobody knows how long they would have gone on.
+- **Alerts in Slack and by email** (Amazon SNS) for what matters, with a test button.
+- **Customers and teams:** the customer list is in the database, so a new one needs no restart. Create a company's first person with `scripts/add-user.sh`; admins then invite their team on the Settings page.
+- **Other providers:** Hive, OpenAI or any OpenAI-compatible address, with your own model prices.
+- **Other AWS accounts:** the Connect link now works outside our own account, in the same region (Mumbai).
 
 ## Getting started
 

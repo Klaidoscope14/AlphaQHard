@@ -9,6 +9,7 @@ import Link from "next/link";
 import { CircleStop, PauseCircle, Play } from "lucide-react";
 import { type AppView, type Decision, NUSD, postJSON } from "@/lib/types";
 import { money as usd } from "@/lib/format";
+import { useAdmin } from "@/components/Me";
 
 export const OPEN_HOLD_EVENT = "aq:open-hold";
 const LATER_KEY = "aq-decide-later";
@@ -39,6 +40,7 @@ function later(): string[] {
 
 export default function HoldDialog() {
   const ref = useRef<HTMLDialogElement>(null);
+  const admin = useAdmin();
   const [decision, setDecision] = useState<Decision | null>(null);
   const [app, setApp] = useState<AppView | null>(null);
   const [pick, setPick] = useState<number | "custom">(0.5);
@@ -66,8 +68,8 @@ export default function HoldDialog() {
   const load = useCallback(async () => {
     try {
       const [d, s] = await Promise.all([
-        fetch("/api/control/decisions?tenant=dev", { cache: "no-store" }).then((r) => r.json()),
-        fetch("/api/limits/state?tenant=dev", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/control/decisions", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/limits/state", { cache: "no-store" }).then((r) => r.json()),
       ]);
       const all = (d.decisions ?? []) as Decision[];
       const waiting = all.filter((x) => x.status === "waiting");
@@ -141,7 +143,7 @@ export default function HoldDialog() {
     setBusy(true);
     setError(null);
     try {
-      await postJSON("/api/control/resolve", { tenant: "dev", decision_id: decision.decision_id, action, add_usd: add });
+      await postJSON("/api/control/resolve", { decision_id: decision.decision_id, action, add_usd: add });
       setDone({
         text:
         action === "continue"
@@ -244,6 +246,20 @@ export default function HoldDialog() {
             </span>
           </div>
 
+          {!admin ? (
+            <>
+              <p className="rounded-lg border border-border p-3 text-sm">
+                You can view this but not decide. Ask an admin to continue or stop {decision.app}.
+              </p>
+              <button
+                onClick={decideLater}
+                className="min-h-11 rounded-md border border-border-input px-4 font-medium hover:bg-surface-muted"
+              >
+                Close
+              </button>
+            </>
+          ) : (
+          <>
           <fieldset>
             <legend className="mb-2 text-sm font-medium">Raise the limit by</legend>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -292,6 +308,8 @@ export default function HoldDialog() {
           <button onClick={decideLater} className="mx-auto min-h-10 px-3 text-sm text-muted underline underline-offset-4 hover:text-foreground">
             Decide later
           </button>
+          </>
+          )}
         </div>
       ) : null}
     </dialog>

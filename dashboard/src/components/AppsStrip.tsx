@@ -25,8 +25,8 @@ export default function AppsStrip() {
     async function load() {
       try {
         const [s, an] = await Promise.all([
-          fetch("/api/limits/state?tenant=dev", { cache: "no-store" }).then((r) => r.json()),
-          fetch("/api/ai/anomaly?tenant=dev", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+          fetch("/api/limits/state", { cache: "no-store" }).then((r) => r.json()),
+          fetch("/api/ai/anomaly", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
         ]);
         if (stop) return;
         if (s.apps) setApps(s.apps);

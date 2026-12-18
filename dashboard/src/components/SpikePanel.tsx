@@ -60,7 +60,7 @@ export default function SpikePanel() {
     let stop = false;
     async function load() {
       try {
-        const res = await fetch("/api/ai/anomaly?tenant=dev", { cache: "no-store" });
+        const res = await fetch("/api/ai/anomaly", { cache: "no-store" });
         const body = await res.json();
         if (!stop && res.ok) setApps(body.apps ?? {});
       } catch {

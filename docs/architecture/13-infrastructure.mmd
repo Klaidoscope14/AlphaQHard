@@ -5,7 +5,7 @@ flowchart TB
     subgraph EDGE["Front door"]
       direction LR
       A1["CloudFront + WAF"]
-      A2["API Gateway"]
+      A2["API Gateway<br/>+ internal load balancer"]
       A3["Cognito"]
       A4["Amplify Hosting"]
       A5["Lightsail<br/>status page"]
@@ -51,7 +51,7 @@ flowchart TB
       direction LR
       F1["ECS Fargate<br/>our proxy, 2 copies"]
       F2["IAM role<br/>we borrow it"]
-      F3["S3<br/>sample requests"]
+      F3["Lambda aliases + ECS services<br/>connect and roll back"]
     end
 
     EDGE --> RUN

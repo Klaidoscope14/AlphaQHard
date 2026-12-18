@@ -102,8 +102,7 @@ Sources: [Cloudflare spend limits](https://developers.cloudflare.com/ai-gateway/
 1. **Sign up** with Google or GitHub.
 2. **Enter AWS account ID and click once.** A CloudFormation stack creates, in the customer's account:
    - our **proxy** (2 copies on ECS Fargate, private network only),
-   - a **permission role** our platform can borrow,
-   - a small **S3 bucket** for sample requests.
+   - a **permission role** our platform can borrow.
 3. **Tick your AI apps.** We list Lambda functions and ECS services, score clues (Bedrock permissions, `OPENAI_API_KEY`-style setting names, AI libraries) and pre-tick the likely ones. The customer confirms.
 4. **Done.** We change one setting on each ticked app so its AI calls go to the proxy. Costs appear within a minute.
 
@@ -135,7 +134,7 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 - *Acceptance:* a 1-minute burst does not alert when X = 5; a 6-minute rise does.
 
 **F3. Runaway loop detector** (P1)
-- Flags a conversation where the same tool is called with the same arguments repeatedly; cuts that conversation if the rule is on (on by default).
+- Flags a conversation where the same tool is called with the same arguments and gives the same result repeatedly. The owner chooses per app: ask first (default; unanswered, it continues) or cut automatically.
 - *Acceptance:* a test agent stuck in a loop is cut within 5 seconds of crossing the threshold.
 
 ### 7.2 Controllability
@@ -155,7 +154,7 @@ The customer sets rules once; we enforce them automatically. We never act withou
 - **Product code**: rollback through our role (Lambda alias, ECS service revision) after user approval (P2).
 
 **F7. Pre-launch cost check** (P1)
-- Replays about 50 saved sample requests on the new settings and reports expected cost versus current.
+- Copies about 30 live calls to the new model or answer limit, throws the copies away, and reports measured cost versus current. No prompts or keys are stored (this replaced replaying saved requests).
 
 ### 7.3 Optimisation
 
@@ -185,7 +184,6 @@ Full diagrams: `architecture/00-overview.mmd` (start here) and one file per part
 ### 8.1 Customer side
 - **Proxy:** Layer 7 HTTPS reverse proxy (AI gateway), Rust, 2 copies on ECS Fargate in the customer's private network. Reads requests in OpenAI, Anthropic and Bedrock formats; re-signs Bedrock requests (SigV4) with the customer role; passes streaming answers through; counts tokens; applies rules from a local copy refreshed every few seconds; holds requests at 100%.
 - **Permission role:** used by our platform for app discovery, GPU checks/launch, code rollback, bill reconciliation.
-- **S3 bucket:** sample requests for the pre-launch check. Prompts stay here.
 
 ### 8.2 Our platform (AWS, Mumbai)
 - **Front door:** API Gateway (+ WAF, Cognito), dashboard (Next.js on Amplify), status page (Lightsail).
@@ -312,10 +310,10 @@ Guards: the agent's tools are read-only; every number in its answer is checked a
 
 | Phase | Focus | Main work |
 |---|---|---|
-| **6. Production-safe** | Reliability | 2+ proxy copies, fail-open, automated tests, security review, drift detection |
-| **7. Complete the features** | Full PRD | Loop detector, pre-launch check, code rollback, ECS/EKS discovery, SageMaker forecast, Kinesis + Athena + OpenSearch, GPU "Launch for me" |
-| **8. First customers** | Proof people pay | 3–5 trial companies, pricing tests, onboarding feedback |
-| **9. Scale** | Enterprise | More regions, Slack/Teams apps, on-premise edition (EKS Anywhere), compliance (e.g. SOC 2) |
+| **6. Production-safe** (built 18 Dec, not yet deployed) | Reliability and security | Per-customer keys, Cognito sign-in with roles, two copies with leases, health checks and clean shutdown, drift detection with Reconnect, alarms, backups, CI with audits, end-to-end and load tests, redesigned dashboard, threat model (`docs/threat-model.md`) |
+| **7. Complete the features** (built 18 Dec, not yet deployed) | Catch waste, prove savings, undo mistakes | Loop guard (the owner chooses who stops a loop), pre-launch check on live copies of calls instead of saved prompts, release cost check, code rollback (Lambda alias, ECS), ECS discovery, change history. Postponed: SageMaker forecast (too little data), Kinesis + Athena + OpenSearch (not needed at this load), EKS discovery and GPU "Launch for me" (cannot be tested yet) |
+| **8. Ready for more than one company** (built 18 Dec, not yet deployed) | Multi-customer MVP | Live demo with sample data, cost per conversation, savings report, Slack and email alerts, customer list and team invites, other AWS accounts, other providers with own prices. Left out for the hackathon: trial companies, pricing tests, onboarding feedback |
+| **9. Scale** | Enterprise | More regions, Slack/Teams apps, on-premise edition (EKS Anywhere) |
 
 ---
 

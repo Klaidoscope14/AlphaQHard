@@ -2,6 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { FlaskConical } from "lucide-react";
+import CostTests, { type Idea } from "@/components/CostTests";
+import { useAdmin } from "@/components/Me";
+import Savings from "@/components/Savings";
 import { money as fmtMoney } from "@/lib/format";
 
 type Rec = {
@@ -12,6 +16,7 @@ type Rec = {
   title: string;
   detail: string;
   monthly_saving_usd: number | null;
+  to?: string; // model to try
   basis: string;
   assumption?: string;
 };
@@ -50,15 +55,15 @@ export default function OptimisePage() {
   const [forecast, setForecast] = useState<{ month_end_usd: number; daily_rate_usd: number } | null>(null);
 
   useEffect(() => {
-    fetch("/api/optimise/recommendations?tenant=dev", { cache: "no-store" })
+    fetch("/api/optimise/recommendations", { cache: "no-store" })
       .then((r) => r.json())
       .then((b) => setRecs(b.recommendations ? b : { recommendations: [], requests_analysed: 0 }))
       .catch(() => setRecs({ recommendations: [], requests_analysed: 0 }));
-    fetch("/api/costs/forecast?tenant=dev", { cache: "no-store" })
+    fetch("/api/costs/forecast", { cache: "no-store" })
       .then((r) => r.json())
       .then((b) => b.total && setForecast(b.total))
       .catch(() => {});
-    fetch("/api/optimise/gpus?tenant=dev", { cache: "no-store" })
+    fetch("/api/optimise/gpus", { cache: "no-store" })
       .then(async (r) => {
         const b = await r.json();
         if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
@@ -67,6 +72,8 @@ export default function OptimisePage() {
       .catch((e) => setGpuError(e instanceof Error ? e.message : "could not load GPU prices"));
   }, []);
 
+  const [idea, setIdea] = useState<Idea | null>(null);
+  const admin = useAdmin();
   const cheapest = gpus?.cards[0];
   const monthEnd = forecast?.month_end_usd ?? gpus?.api_month_end_usd ?? 0;
   const dailyRate = forecast?.daily_rate_usd ?? gpus?.api_daily_rate_usd ?? 0;
@@ -77,8 +84,12 @@ export default function OptimisePage() {
         <p className="text-sm text-muted">Ways to spend less, worked out from your real requests. Every estimate shows how it was calculated.</p>
       </header>
 
+      <div className="mb-8">
+        <Savings />
+      </div>
+
       <section>
-        <h2 className="mb-3 font-medium">Savings ideas</h2>
+        <h2 className="mb-3 font-medium">Savings ideas, last 24 hours</h2>
         {!recs ? (
           <div className="grid gap-3 md:grid-cols-2" aria-busy="true">
             {[0, 1].map((i) => (
@@ -105,16 +116,29 @@ export default function OptimisePage() {
                 <p className="mt-2">{r.detail}</p>
                 <p className="mt-2 text-xs text-muted">How: {r.basis}</p>
                 {r.assumption && <p className="mt-1 text-xs text-muted">Assumes: {r.assumption}</p>}
-                {r.kind === "cheaper_model" && (
-                  <Link href="/control" className="mt-3 inline-flex min-h-10 items-center rounded-md border border-border-input px-3 font-medium hover:bg-surface-muted">
-                    Review the switch on Control
-                  </Link>
-                )}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {admin && r.to && (
+                    <a
+                      href="#new-test"
+                      onClick={() => setIdea({ app: r.app, from: r.model, to: r.to ?? "" })}
+                      className="inline-flex min-h-10 items-center gap-2 rounded-md bg-primary px-3 font-medium text-primary-foreground hover:bg-primary-hover"
+                    >
+                      <FlaskConical aria-hidden className="size-4" /> Try it on a few calls
+                    </a>
+                  )}
+                  {r.kind === "cheaper_model" && (
+                    <Link href="/control" className="inline-flex min-h-10 items-center rounded-md border border-border-input px-3 font-medium hover:bg-surface-muted">
+                      Review the switch on Control
+                    </Link>
+                  )}
+                </div>
               </div>
             ))}
           </div>
         )}
       </section>
+
+      <CostTests idea={idea} />
 
       <details className="group mt-8 rounded-xl border border-border bg-surface p-5">
         <summary className="flex min-h-10 cursor-pointer items-center justify-between gap-2 font-medium">

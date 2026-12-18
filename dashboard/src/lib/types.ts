@@ -46,7 +46,8 @@ export function waitingText(n: number): string {
 export type Decision = {
   decision_id: string;
   app: string;
-  status: "waiting" | "continued" | "stopped";
+  status: "waiting" | "applying" | "continued" | "stopped" | "lapsed";
+  resolved_ms?: number;
   deadline_ms: number;
   on_timeout: "stop" | "continue";
   limit_usd: number;
@@ -63,7 +64,7 @@ export type Alert = {
   message: string;
   ts_ms: number;
   dismissed: boolean;
-  extra?: { suggestion?: Suggestion | null; decision_id?: string };
+  extra?: { suggestion?: Suggestion | null; decision_id?: string; loop_id?: string | null };
 };
 
 export const NUSD = 1e9;
@@ -71,6 +72,7 @@ export const NUSD = 1e9;
 export function usd(v: number): string {
   if (v === 0) return "$0.00";
   if (Math.abs(v) < 0.01) return `$${v.toFixed(6)}`;
+  if (Math.abs(v) < 1) return `$${v.toFixed(3)}`;
   return `$${v.toFixed(2)}`;
 }
 

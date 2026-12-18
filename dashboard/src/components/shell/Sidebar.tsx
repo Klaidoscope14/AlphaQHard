@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Bell, CircleCheck, LayoutDashboard, List, ShieldCheck, Sparkles, PlugZap, type LucideIcon } from "lucide-react";
+import { Bell, CircleCheck, LayoutDashboard, List, LogOut, Settings, ShieldCheck, Sparkles, PlugZap, type LucideIcon } from "lucide-react";
+import { useMe } from "@/components/Me";
 
 const NAV: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
@@ -11,7 +12,55 @@ const NAV: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/requests", label: "Requests", icon: List },
   { href: "/alerts", label: "Alerts", icon: Bell },
   { href: "/optimise", label: "Optimise", icon: Sparkles },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
+
+/** Demo visitors see made-up data and can't change anything; say so on every page. */
+export function DemoBanner() {
+  const me = useMe();
+  if (!me?.demo) return null;
+  return (
+    <div className="border-b border-border bg-primary-subtle text-sm text-primary">
+      <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
+        <span>Demo: a made-up shop with sample data. Look at anything; nothing can be changed.</span>
+        {/* A plain link: leaving clears a cookie on the server. */}
+        <a href="/demo/exit" className="inline-flex min-h-10 items-center font-medium underline underline-offset-4">
+          Leave the demo
+        </a>
+      </div>
+    </div>
+  );
+}
+
+/** Who is signed in, whether they may change things, and sign-out. */
+function Account({ compact = false }: { compact?: boolean }) {
+  const me = useMe();
+  if (!me) return null;
+  const viewOnly = !me.admin && !me.demo;
+  if (compact) {
+    return me.canSignOut ? (
+      // A plain link: signing out leaves the app.
+      <a href="/auth/logout" aria-label={`Sign out ${me.user}`} className="flex size-10 items-center justify-center rounded-md text-muted hover:bg-surface-muted hover:text-foreground">
+        <LogOut aria-hidden className="size-4" />
+      </a>
+    ) : null;
+  }
+  return (
+    <div className="flex items-center gap-2 border-t border-border px-3 pt-3 text-sm">
+      <div className="min-w-0 flex-1">
+        <p className="truncate" title={me.user}>
+          {me.user}
+        </p>
+        {viewOnly && <p className="text-xs text-muted">View only: ask an admin to change things</p>}
+      </div>
+      {me.canSignOut && (
+        <a href="/auth/logout" className="inline-flex min-h-10 items-center gap-1 rounded-md px-2 text-muted hover:bg-surface-muted hover:text-foreground">
+          <LogOut aria-hidden className="size-4" /> Sign out
+        </a>
+      )}
+    </div>
+  );
+}
 
 function Logo() {
   return (
@@ -31,7 +80,7 @@ function useConnection() {
   useEffect(() => {
     let stop = false;
     const load = () =>
-      fetch("/api/connect/status?tenant=dev", { cache: "no-store" })
+      fetch("/api/connect/status", { cache: "no-store" })
         .then((r) => r.json())
         .then((b) => !stop && setConn(b.connection ?? null))
         .catch(() => {});
@@ -51,7 +100,7 @@ function useAlertCount() {
   useEffect(() => {
     let stop = false;
     const load = () =>
-      fetch("/api/alerts?tenant=dev", { cache: "no-store" })
+      fetch("/api/alerts", { cache: "no-store" })
         .then((r) => r.json())
         .then((b) => {
           // Count what is recent and not dismissed; older history stays on the Alerts page.
@@ -83,6 +132,14 @@ export default function Sidebar({ sample = false }: { sample?: boolean }) {
       </span>
     ) : null;
   const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
+  // The public welcome page shows the name only.
+  if (path === "/welcome") {
+    return (
+      <header className="border-b border-border bg-surface px-4 py-3 lg:hidden">
+        <Logo />
+      </header>
+    );
+  }
   const item = (on: boolean) =>
     `relative flex min-h-10 items-center gap-3 rounded-md px-3 text-sm transition-colors duration-150 ${
       on ? "bg-primary-subtle font-medium text-primary" : "text-muted hover:bg-surface-muted hover:text-foreground"
@@ -129,6 +186,7 @@ export default function Sidebar({ sample = false }: { sample?: boolean }) {
             </Link>
           )}
           {sample && <p className="px-3 text-xs text-muted">Showing sample data</p>}
+          <Account />
         </div>
       </aside>
 
@@ -136,10 +194,13 @@ export default function Sidebar({ sample = false }: { sample?: boolean }) {
       <header className="sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur lg:hidden">
         <div className="flex h-14 items-center justify-between px-4">
           <Logo />
+          <span className="flex items-center">
           <Link href="/connect" className="flex min-h-10 items-center gap-2 rounded-md px-3 text-sm text-muted hover:text-foreground">
             {conn ? <CircleCheck aria-hidden className="size-4 text-success" /> : <PlugZap aria-hidden className="size-4" />}
             {conn ? "Connected" : "Connect"}
           </Link>
+          <Account compact />
+          </span>
         </div>
         <nav aria-label="Main" className="relative flex gap-1 overflow-x-auto px-2 pb-2">
           {NAV.map(({ href, label, icon: Icon }) => (

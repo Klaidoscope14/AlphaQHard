@@ -173,3 +173,24 @@ Source: `persona-ux-rereview.md` (scores 7.5 / 7.5 / 7.5, up from 6.5 / 7 / 5). 
 - Install Rust and Go, then run `cargo test` (proxy, cost, limit) and `go test` (control, account, optimisation). Rounds 4 and 5 changed Rust code that hasn't been compiled here.
 - Deploy proxy, cost service and limit service together: the dashboard works with older services (it falls back where `waiting_calls`, `latency_ms` or `finish_reason` are missing), but **older proxies record budget refusals without a finish reason**, so those show as "Rate limited (429)" until the proxy is updated.
 - Not checked in this pass: a full screen-reader run, every page in light mode, real AWS onboarding.
+
+## Merge with master (Phase 6–8): keep this design, port master's features
+
+Decision (user): keep this branch's persona-reviewed design and pages; rebuild master's new features inside it.
+
+**Backend (both sides kept)**
+- Limit service: `/v1/held` joins master's proxy-facing router and now checks the caller's key like `/v1/rules`: a customer key may only report held calls for its own tenant. API Gateway route added beside `/v1/tests/claim`.
+- Engine keeps master's `turn` lock and saved-state copy, plus the held-call counts.
+- Proxy: `held_url` and master's `finished_tests` both in state; a budget refusal clears the loop info (master) and is still marked `aq_budget_reached` (this branch). `examples/load.rs` gets `held_url`.
+- Cost service: request rows carry `latency_ms` and master's `test_id`, `conversation`, `step`.
+
+**Dashboard**
+- API: master's `relay()` with sign-in and tenant from the session; the sample-data hook moved into it. `/api/costs/requests` is now a relay. Hard-coded `tenant=dev` removed everywhere.
+- Shell: master's top nav replaced by the sidebar, which gains Settings, the signed-in user, "View only" for viewers, sign-out, and a demo banner with "Leave the demo". `/welcome` shows the name only.
+- Theme: master's colour names (ink, paper, mint, amber, red, lavender…) and `.card/.btn/.field/.table/.mono` are drawn from this design's tokens, so master's panels follow light and dark mode. `components/ui.tsx` restyled (sentence-case headings, rounded cards, pill tags).
+- Viewers and demo visitors: hold dialog becomes read-only ("Ask an admin"), Control hides stop/resume/switch/budget edits, spike settings form hidden, Connect shows a short note, dismiss hidden in the demo.
+- Alert bar: master's loop alerts join holds and timeout outcomes, with "Stop this loop…" and a confirm step (admins only).
+- Pages: Overview + Getting started checklist and Cost per conversation; Control + loop guard, releases, change history; Optimise + Saved this month, "Try it on a few calls" and cost tests; Connect gets master's provider choice (Hive / OpenAI / other with address check), ECS services, the stack's exact permissions (no bucket any more) and watched apps; Settings and Welcome from master.
+- Sample-data mode answers master's new endpoints (team, channels, prices, changes, loops, tests, models, savings, conversations, watched apps).
+
+**Checked:** ESLint clean, `tsc` clean, `next build` passes, master's 9 sign-in tests pass against the build, all pages 375 px wide with no overflow (Settings fixed: long select options widened the page). Rust and Go were not compiled here (no toolchain); CI should run them.

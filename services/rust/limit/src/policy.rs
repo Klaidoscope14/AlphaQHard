@@ -21,19 +21,33 @@ pub struct CallDecision {
 /// Settings changes a user can ask for.
 #[derive(Debug, Clone, Copy)]
 pub enum Manage {
+    EditBudget,
     RaiseLimit,
     Stop,
     Resume,
     SwitchModel,
+    EditLoops,
+    StopLoop,
+    RunTest,
+    RollBack,
+    EditPrices,
+    ManageTeam,
 }
 
 impl Manage {
     fn action(self) -> &'static str {
         match self {
+            Manage::EditBudget => "edit_budget",
             Manage::RaiseLimit => "raise_limit",
             Manage::Stop => "stop",
             Manage::Resume => "resume",
             Manage::SwitchModel => "switch_model",
+            Manage::EditLoops => "edit_loops",
+            Manage::StopLoop => "stop_loop",
+            Manage::RunTest => "run_test",
+            Manage::RollBack => "roll_back",
+            Manage::EditPrices => "edit_prices",
+            Manage::ManageTeam => "manage_team",
         }
     }
 }
@@ -135,7 +149,13 @@ mod tests {
         let p = policies();
         assert!(p.may_manage("asha", &["admin"], Manage::RaiseLimit, "support-bot").unwrap());
         assert!(p.may_manage("asha", &["admin"], Manage::SwitchModel, "support-bot").unwrap());
+        assert!(p.may_manage("asha", &["admin"], Manage::EditBudget, "support-bot").unwrap());
+        assert!(!p.may_manage("ravi", &["viewer"], Manage::EditBudget, "support-bot").unwrap());
         assert!(!p.may_manage("ravi", &["viewer"], Manage::RaiseLimit, "support-bot").unwrap());
         assert!(!p.may_manage("ravi", &[], Manage::Stop, "support-bot").unwrap());
+        for what in [Manage::EditLoops, Manage::StopLoop, Manage::RunTest, Manage::RollBack, Manage::EditPrices, Manage::ManageTeam] {
+            assert!(p.may_manage("asha", &["admin"], what, "support-bot").unwrap());
+            assert!(!p.may_manage("ravi", &["viewer"], what, "support-bot").unwrap());
+        }
     }
 }

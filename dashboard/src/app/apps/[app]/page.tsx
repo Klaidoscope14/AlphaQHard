@@ -39,7 +39,7 @@ function AppDetail() {
     setBusy(true);
     setActError(null);
     try {
-      await postJSON("/api/control/manage", { tenant: "dev", app, ...body });
+      await postJSON("/api/control/manage", { app, ...body });
     } catch (e) {
       setActError(e instanceof Error ? e.message : "failed");
     } finally {
@@ -51,9 +51,9 @@ function AppDetail() {
     let stop = false;
     async function load() {
       const [s, f, a] = await Promise.all([
-        fetch("/api/limits/state?tenant=dev", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
-        fetch("/api/costs/forecast?tenant=dev", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
-        fetch("/api/ai/anomaly?tenant=dev", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+        fetch("/api/limits/state", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+        fetch("/api/costs/forecast", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+        fetch("/api/ai/anomaly", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
       ]);
       if (stop) return;
       setView(((s.apps ?? []) as AppView[]).find((x) => x.app === app) ?? null);

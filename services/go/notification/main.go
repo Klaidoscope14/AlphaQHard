@@ -1,6 +1,5 @@
-// Notification service: stores alerts from other services and serves them to
-// the dashboard. Email, Slack and Teams come later; for now alerts appear on
-// the dashboard only.
+// Notification service: stores alerts from other services, serves them to the
+// dashboard, and sends the important ones to Slack and email (channels.go).
 package main
 
 import (
@@ -13,14 +12,20 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Klaidoscope14/AlphaQHard/services/go/kit"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/google/uuid"
 )
 
-const table = "alerts"
+const (
+	table = "alerts"
+	// DynamoDB deletes alerts after this long.
+	keepDays = 30
+)
 
 // Alert is one message for the owner. Extra fields (decision_id,
 // suggestion, ...) are kept as sent.
@@ -39,6 +44,7 @@ type Alert struct {
 type server struct {
 	db     *dynamodb.Client
 	apiKey string
+	out    *outbox
 }
 
 func env(k, d string) string {
@@ -69,7 +75,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func (s *server) authed(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-api-key") != s.apiKey {
+		if !kit.SameKey(r.Header.Get("x-api-key"), s.apiKey) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "bad api key"})
 			return
 		}
@@ -90,6 +96,7 @@ func (s *server) save(ctx context.Context, a Alert) error {
 			"pk":   &types.AttributeValueMemberS{Value: a.Tenant},
 			"sk":   &types.AttributeValueMemberS{Value: sortKey(a)},
 			"data": &types.AttributeValueMemberS{Value: string(data)},
+			"ttl":  &types.AttributeValueMemberN{Value: strconv.FormatInt(a.TsMs/1000+keepDays*86400, 10)},
 		},
 	})
 	return err
@@ -127,6 +134,7 @@ func (s *server) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("alert", "tenant", a.Tenant, "app", a.App, "level", a.Level, "kind", a.Kind, "message", a.Message)
+	s.out.send(a)
 	writeJSON(w, http.StatusOK, a)
 }
 
@@ -209,22 +217,40 @@ func env2(v, d string) string {
 }
 
 func main() {
+	listen := env("NOTIFY_LISTEN", "127.0.0.1:8085")
+	kit.HealthcheckIfAsked(listen)
+	ctx, stop := kit.StopContext()
+	defer stop()
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
-	db, err := newDB(context.Background())
+	db, err := newDB(ctx)
 	if err != nil {
 		slog.Error("aws config", "err", err)
 		os.Exit(1)
 	}
 	s := &server{db: db, apiKey: env("AQ_API_KEY", "dev-key")}
+	s.out = &outbox{channels: s.channels, slack: slackClient(), appURL: env("APP_URL", "http://127.0.0.1:3000"), wait: time.Second}
+	// Email goes through Amazon SNS, so it is off on a developer's machine.
+	if prefix := os.Getenv("ALERT_TOPIC_PREFIX"); prefix != "" {
+		cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(env("AWS_REGION", "ap-south-1")))
+		if err != nil {
+			slog.Error("aws config", "err", err)
+			os.Exit(1)
+		}
+		s.out.mail = snsMail{api: sns.NewFromConfig(cfg), prefix: prefix}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("POST /internal/alerts", s.authed(s.create))
 	mux.HandleFunc("GET /v1/alerts", s.authed(s.list))
 	mux.HandleFunc("POST /v1/alerts/dismiss", s.authed(s.dismiss))
-	listen := env("NOTIFY_LISTEN", "127.0.0.1:8085")
+	mux.HandleFunc("GET /v1/channels", s.authed(s.listChannels))
+	mux.HandleFunc("PUT /v1/channels", s.authed(s.putChannel))
+	mux.HandleFunc("DELETE /v1/channels", s.authed(s.deleteChannel))
+	mux.HandleFunc("POST /v1/channels/test", s.authed(s.testChannel))
 	slog.Info("notification service started", "listen", listen)
-	if err := http.ListenAndServe(listen, mux); err != nil {
+	if err := kit.Serve(ctx, listen, mux); err != nil {
 		slog.Error("server stopped", "err", err)
 		os.Exit(1)
 	}
+	s.out.finish(8 * time.Second) // messages on their way
 }

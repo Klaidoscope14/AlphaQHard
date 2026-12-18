@@ -18,6 +18,7 @@ type Request struct {
 	Priced       bool    `json:"priced"`
 	Status       int     `json:"status"`
 	FinishReason *string `json:"finish_reason"`
+	TestID       *string `json:"test_id"`
 }
 
 // Price is USD per 1 million tokens.
@@ -44,6 +45,7 @@ type Rec struct {
 	MonthlySavingUSD *float64 `json:"monthly_saving_usd"`
 	Basis            string   `json:"basis"`
 	Assumption       string   `json:"assumption,omitempty"`
+	To               string   `json:"to,omitempty"` // model to try, if that is the idea
 }
 
 func (p Prices) find(model string) (string, Price, bool) {
@@ -75,7 +77,7 @@ func recommend(reqs []Request, prices Prices, days float64) []Rec {
 	groups := map[string]*group{}
 	var keys []string
 	for _, r := range reqs {
-		if r.Status >= 400 {
+		if r.Status >= 400 || r.TestID != nil { // copied calls are not the app's own
 			continue
 		}
 		k := r.App + "\x00" + r.Model
@@ -107,7 +109,7 @@ func recommend(reqs []Request, prices Prices, days float64) []Rec {
 				ID: "unpriced:" + k, App: g.app, Model: g.model, Kind: "unpriced",
 				Title:  "Add a price for " + g.model,
 				Detail: fmt.Sprintf("%d requests in this period used a model with no known price, so they are missing from spend, budgets and forecasts.", g.n),
-				Basis:  "Add the model's price per million tokens to config/prices.json.",
+				Basis:  "Add the model's price per million tokens on the Settings page.",
 			})
 			continue
 		}
@@ -124,6 +126,7 @@ func recommend(reqs []Request, prices Prices, days float64) []Rec {
 			saving := (cost(pr, g.in, g.out) - cost(bestPrice, g.in, g.out)) * perMonth
 			recs = append(recs, Rec{
 				ID: "cheaper:" + k, App: g.app, Model: g.model, Kind: "cheaper_model",
+				To:               best,
 				Title:            "Switch to " + best,
 				Detail:           fmt.Sprintf("Same %d requests on %s would have cost less.", g.n, best),
 				MonthlySavingUSD: ptr(saving),

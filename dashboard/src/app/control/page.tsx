@@ -3,6 +3,10 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Pencil, Plus, Repeat, Trash2, Undo2 } from "lucide-react";
+import History from "@/components/History";
+import LoopGuard from "@/components/LoopGuard";
+import { useAdmin } from "@/components/Me";
+import Releases from "@/components/Releases";
 import SpikeSettings from "@/components/SpikeSettings";
 import StatusBadge from "@/components/StatusBadge";
 import { OPEN_HOLD_EVENT } from "@/components/HoldDialog";
@@ -10,7 +14,6 @@ import { openSwitch } from "@/components/SwitchModelDialog";
 import { type AppView, type Budget, type Decision, NUSD, postJSON, waitingText } from "@/lib/types";
 import { duration, modelName, money } from "@/lib/format";
 
-const TENANT = "dev";
 
 const btn = "inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium disabled:opacity-50";
 const primaryBtn = `${btn} bg-primary text-primary-foreground hover:bg-primary-hover`;
@@ -55,6 +58,7 @@ function Countdown({ until }: { until: number }) {
 
 function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onDone: () => void }) {
   const limitUsd = a.limit_nusd / NUSD;
+  const admin = useAdmin();
   const [busy, setBusy] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +68,7 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
     setBusy(true);
     setError(null);
     try {
-      await postJSON("/api/control/manage", { tenant: TENANT, app: a.app, ...body });
+      await postJSON("/api/control/manage", { app: a.app, ...body });
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : "failed");
@@ -110,13 +114,15 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
           <span className="min-w-0 break-all">
             Using <b>{modelName(to)}</b> instead of {modelName(from)}
           </span>
-          <button disabled={busy} onClick={() => manage({ action: "switch_model", from, to: null })} className={ghostBtn}>
-            <Undo2 aria-hidden className="size-4" /> Undo
-          </button>
+          {admin && (
+            <button disabled={busy} onClick={() => manage({ action: "switch_model", from, to: null })} className={ghostBtn}>
+              <Undo2 aria-hidden className="size-4" /> Undo
+            </button>
+          )}
         </div>
       ))}
 
-      {a.suggestion && a.mode !== "holding" && (
+      {admin && a.suggestion && a.mode !== "holding" && (
         <div className="flex flex-col gap-2 rounded-lg border border-warning/30 bg-warning-subtle p-3 text-sm">
           <span>
             Cheaper option: <b className="break-all">{modelName(a.suggestion.to)}</b>
@@ -132,7 +138,9 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
         <div className="flex flex-col gap-2 rounded-lg border border-hold/40 bg-hold-subtle p-3 text-sm">
           <p className="font-medium">
             Budget reached.{" "}
-            {a.waiting_calls !== undefined ? `${waitingText(a.waiting_calls)} for your answer.` : "New AI calls are waiting for your answer."}
+            {a.waiting_calls !== undefined
+              ? `${waitingText(a.waiting_calls)} for ${admin ? "your" : "an admin's"} answer.`
+              : `New AI calls are waiting for ${admin ? "your" : "an admin's"} answer.`}
           </p>
           {a.hold_until_ms && (
             <p>
@@ -142,9 +150,9 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
           )}
           <button
             onClick={() => window.dispatchEvent(new CustomEvent(OPEN_HOLD_EVENT, { detail: decision?.decision_id ?? a.decision_id }))}
-            className={`${primaryBtn} self-start`}
+            className={`${admin ? primaryBtn : ghostBtn} self-start`}
           >
-            Decide
+            {admin ? "Decide" : "See details"}
           </button>
         </div>
       )}
@@ -154,7 +162,7 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
           <span className="text-muted">
             {a.stopped_by_owner ? "Stopped by you. New calls get a budget error." : "Stopped: budget reached. New calls get a budget error."}
           </span>
-          {a.stopped_by_owner && a.spend_bp < 10000 ? (
+          {!admin ? null : a.stopped_by_owner && a.spend_bp < 10000 ? (
             <button disabled={busy} onClick={() => manage({ action: "resume" })} className={ghostBtn}>
               Resume
             </button>
@@ -166,7 +174,7 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
         </div>
       )}
 
-      {a.mode !== "stopped" && a.mode !== "holding" && a.budget && (
+      {admin && a.mode !== "stopped" && a.mode !== "holding" && a.budget && (
         <div className="mt-auto pt-1">
           {confirmStop ? (
             <div role="group" aria-label="Confirm stop" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 p-3 text-sm">
@@ -230,7 +238,6 @@ function BudgetForm({ initial, apps, onSaved, onCancel }: { initial: Budget; app
       await postJSON(
         "/api/limits/budgets",
         {
-          tenant: TENANT,
           budget: { ...b, limit_nusd: Math.round(limit * NUSD), hold_timeout_s: Math.round(mins * 60), suggest_model: b.suggest_model || null },
         },
         "PUT",
@@ -352,6 +359,7 @@ function BudgetForm({ initial, apps, onSaved, onCancel }: { initial: Budget; app
 }
 
 export default function ControlPage() {
+  const admin = useAdmin();
   const [apps, setApps] = useState<AppView[] | null>(null);
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [decisions, setDecisions] = useState<Decision[]>([]);
@@ -362,8 +370,8 @@ export default function ControlPage() {
   const load = useCallback(async () => {
     try {
       const [s, d] = await Promise.all([
-        fetch(`/api/limits/state?tenant=${TENANT}`, { cache: "no-store" }).then((r) => r.json()),
-        fetch(`/api/control/decisions?tenant=${TENANT}`, { cache: "no-store" }).then((r) => r.json()),
+        fetch(`/api/limits/state`, { cache: "no-store" }).then((r) => r.json()),
+        fetch(`/api/control/decisions`, { cache: "no-store" }).then((r) => r.json()),
       ]);
       if (s.error) throw new Error(s.error);
       setApps(s.apps ?? []);
@@ -385,7 +393,7 @@ export default function ControlPage() {
   }, [load]);
 
   async function removeBudget(app: string) {
-    await fetch(`/api/limits/budgets?tenant=${TENANT}&app=${encodeURIComponent(app)}`, { method: "DELETE" });
+    await fetch(`/api/limits/budgets?app=${encodeURIComponent(app)}`, { method: "DELETE" });
     setConfirmDelete(null);
     load();
   }
@@ -402,7 +410,7 @@ export default function ControlPage() {
           <p className="text-sm text-muted">Budgets for each app, and what happens when one runs out.</p>
           {error && <p className="mt-1 text-sm text-critical">Not updating: {error}</p>}
         </div>
-        {!editing && (
+        {admin && !editing && (
           <button onClick={() => setEditing(newBudget)} className={primaryBtn}>
             <Plus aria-hidden className="size-4" /> New budget
           </button>
@@ -479,7 +487,7 @@ export default function ControlPage() {
                     <td className="py-2 pl-4">{atLimitText(b)}</td>
                     <td className="py-2">{noAnswerText(b)}</td>
                     <td className="py-2 text-right">
-                      {confirmDelete === b.app ? (
+                      {!admin ? null : confirmDelete === b.app ? (
                         <span className="inline-flex items-center gap-2">
                           <span>Delete?</span>
                           <button onClick={() => removeBudget(b.app)} className={`${btn} bg-destructive text-white hover:bg-destructive-hover`}>
@@ -528,7 +536,16 @@ export default function ControlPage() {
         </section>
       )}
 
+      <div className="mt-8">
+        <LoopGuard apps={(apps ?? []).map((a) => a.app)} />
+        <Releases />
+      </div>
+
       <SpikeSettings />
+
+      <div className="mt-8">
+        <History onChange={load} />
+      </div>
     </main>
   );
 }

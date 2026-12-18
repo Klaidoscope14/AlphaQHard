@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts the whole Phase 1 stack on this machine:
+# Starts the whole platform on this machine:
 #   DynamoDB Local :8000, proxy :8080, ingestion :8081, cost :8082,
 #   limit :8083, control :8084, notification :8085, AI :8086,
 #   optimisation :8087, account :8088, dashboard :3000
@@ -11,10 +11,13 @@ mkdir -p .dev/logs
 # Local services talk only to DynamoDB Local, with fake credentials.
 export DYNAMODB_ENDPOINT=http://127.0.0.1:8000
 export AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AWS_REGION=ap-south-1
+# "demo" is the made-up shop visitors see (open /demo on the dashboard).
+export TENANTS="${TENANTS:-dev,demo}" DEMO_TENANT=demo
 export AQ_API_KEY="${AQ_API_KEY:-dev-key}"
 export RUST_LOG="${RUST_LOG:-info}"
 
-docker compose up -d dynamodb
+# Uses a DynamoDB Local that is already running, if there is one.
+curl -s -o /dev/null -m 2 "$DYNAMODB_ENDPOINT" || docker compose up -d dynamodb
 scripts/create-tables.sh
 cargo build -q -p proxy -p ingestion -p cost -p limit
 mkdir -p .dev/bin
@@ -41,8 +44,9 @@ target/debug/limit     >.dev/logs/limit.log 2>&1     & pids+=($!)
  eval "$(aws configure export-credentials --format env 2>/dev/null)"
  exec .dev/bin/optimisation >.dev/logs/optimisation.log 2>&1) & pids+=($!)
 # Account uses your AWS sign-in to borrow customer roles (DynamoDB Local accepts any keys).
-(unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
- eval "$(aws configure export-credentials --format env 2>/dev/null)"
+# Without a sign-in it still runs, but cannot reach customer accounts.
+(CREDS="$(env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY aws configure export-credentials --format env 2>/dev/null || true)"
+ if [ -n "$CREDS" ]; then unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; eval "$CREDS"; fi
  export PLATFORM_ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"
  exec .dev/bin/account >.dev/logs/account.log 2>&1) & pids+=($!)
 target/debug/proxy     >.dev/logs/proxy.log 2>&1     & pids+=($!)

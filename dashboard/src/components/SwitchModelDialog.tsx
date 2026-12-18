@@ -43,7 +43,7 @@ export default function SwitchModelDialog() {
     setBusy(true);
     setError(null);
     try {
-      await postJSON("/api/control/manage", { tenant: "dev", app: d.app, action: "switch_model", from: d.suggestion.from, to: d.suggestion.to });
+      await postJSON("/api/control/manage", { app: d.app, action: "switch_model", from: d.suggestion.from, to: d.suggestion.to });
       d.onDone?.();
       setD(null);
     } catch (e) {

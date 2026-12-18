@@ -8,13 +8,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use aq_types::pricing::Prices;
 use aq_types::{AppMode, AppRule, Rules};
 use aws_sdk_dynamodb::Client;
-use aws_sdk_dynamodb::types::AttributeValue;
+use aq_store::lease::Lease;
+use aq_store::prices::PriceBook;
+use aq_store::tenants::Tenants;
+use aws_sdk_dynamodb::types::{AttributeValue, Put, TransactWriteItem};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 use crate::held::HeldCounts;
+use crate::guard::{Guard, Saved};
 use crate::policy::{Manage, Policies};
 use crate::state::{AppState, Budget, Change, Period, step};
 
@@ -27,7 +31,8 @@ pub struct Settings {
     pub control_url: String,
     pub notify_url: String,
     pub api_key: String,
-    pub tenants: Vec<String>,
+    /// Customer ids that are always checked, besides those in the database.
+    pub tenants: String,
     pub tick: Duration,
 }
 
@@ -42,19 +47,26 @@ pub struct Suggestion {
 }
 
 #[derive(Default)]
-struct Tenant {
-    budgets: BTreeMap<String, Budget>,
-    states: BTreeMap<String, AppState>,
+pub(crate) struct Tenant {
+    pub(crate) budgets: BTreeMap<String, Budget>,
+    pub(crate) states: BTreeMap<String, AppState>,
+    /// Version of each saved state, so two copies never overwrite each other.
+    revs: BTreeMap<String, u64>,
     suggestions: BTreeMap<String, Suggestion>,
+    pub(crate) guard: Guard,
 }
 
 pub struct Engine {
-    db: Client,
+    pub(crate) db: Client,
     http: reqwest::Client,
     policies: Policies,
-    prices: Prices,
+    pub(crate) prices: PriceBook,
+    customers: Tenants,
     pub settings: Settings,
-    tenants: Mutex<HashMap<String, Tenant>>,
+    /// A copy of what is saved, refreshed on every check. DynamoDB is the truth.
+    pub(crate) tenants: Mutex<HashMap<String, Tenant>>,
+    /// Checks and changes in this process take turns.
+    turn: Mutex<()>,
     /// Calls waiting in proxies right now (reported by the proxies).
     held: Mutex<HeldCounts>,
 }
@@ -94,6 +106,10 @@ pub struct ManageRequest {
     pub app: String,
     pub user: String,
     pub roles: Vec<String>,
+    /// Set when this answers a hold. Applied at most once, and only while the
+    /// app is still waiting for this very decision.
+    #[serde(default)]
+    pub decision_id: Option<String>,
     #[serde(flatten)]
     pub action: ManageAction,
 }
@@ -107,6 +123,9 @@ pub struct AppView {
     /// Calls waiting in proxies for a decision right now (0 unless holding).
     pub waiting_calls: u32,
 }
+
+/// New state, what happened, and what the alert needs.
+type Update = (AppState, Vec<Change>, Option<Budget>, Option<Suggestion>);
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -123,29 +142,27 @@ fn saving_pct(old: f64, new: f64) -> Option<i64> {
 impl Engine {
     pub async fn new(db: Client, policies: Policies, prices: Prices, settings: Settings) -> anyhow::Result<Self> {
         let engine = Self {
-            db,
+            customers: Tenants::new(db.clone(), &settings.tenants),
             http: reqwest::Client::builder().timeout(Duration::from_secs(5)).build()?,
             policies,
-            prices,
+            prices: PriceBook::new(db.clone(), prices),
+            db,
             settings,
             tenants: Mutex::new(HashMap::new()),
             held: Mutex::new(HeldCounts::default()),
+            turn: Mutex::new(()),
         };
-        for t in engine.settings.tenants.clone() {
-            let budgets = engine.load::<Budget>(BUDGETS, &t).await?;
-            let states = engine.load::<AppState>(LIMIT_STATE, &t).await?;
-            let mut map = engine.tenants.lock().await;
-            let entry = map.entry(t.clone()).or_default();
-            entry.budgets = budgets.into_iter().map(|b| (b.app.clone(), b)).collect();
-            entry.states = states.into_iter().map(|s| (s.app.clone(), s)).collect();
-            info!(tenant = %t, budgets = entry.budgets.len(), apps = entry.states.len(), "loaded saved limits");
+        for t in engine.customers.list().await {
+            engine.refresh(&t).await?;
+            info!(tenant = %t, "loaded saved limits");
         }
         Ok(engine)
     }
 
     // --- storage: one JSON document per item, keyed by tenant ---
 
-    async fn load<T: for<'de> Deserialize<'de>>(&self, table: &str, tenant: &str) -> anyhow::Result<Vec<T>> {
+    /// Every saved document with its version (0 = saved before versions existed).
+    async fn load<T: for<'de> Deserialize<'de>>(&self, table: &str, tenant: &str) -> anyhow::Result<Vec<(T, u64)>> {
         let mut out = Vec::new();
         let mut next = None;
         loop {
@@ -155,12 +172,14 @@ impl Engine {
                 .table_name(table)
                 .key_condition_expression("pk = :pk")
                 .expression_attribute_values(":pk", AttributeValue::S(tenant.into()))
+                .consistent_read(true)
                 .set_exclusive_start_key(next)
                 .send()
                 .await?;
             for item in page.items() {
+                let rev = item.get("rev").and_then(|v| v.as_n().ok()).and_then(|n| n.parse().ok()).unwrap_or(0);
                 if let Some(Ok(v)) = item.get("data").and_then(|d| d.as_s().ok()).map(|s| serde_json::from_str(s)) {
-                    out.push(v);
+                    out.push((v, rev));
                 }
             }
             next = page.last_evaluated_key().cloned();
@@ -170,30 +189,72 @@ impl Engine {
         }
     }
 
-    async fn save<T: Serialize>(&self, table: &str, tenant: &str, sk: String, value: &T) -> anyhow::Result<()> {
-        self.db
-            .put_item()
-            .table_name(table)
-            .item("pk", AttributeValue::S(tenant.into()))
-            .item("sk", AttributeValue::S(sk))
-            .item("data", AttributeValue::S(serde_json::to_string(value)?))
-            .send()
-            .await?;
+    /// Replaces this copy's view with what is saved.
+    pub(crate) async fn refresh(&self, tenant: &str) -> anyhow::Result<()> {
+        let budgets = self.load::<Budget>(BUDGETS, tenant).await?;
+        let states = self.load::<AppState>(LIMIT_STATE, tenant).await?;
+        let guard = self.load_guard(tenant).await?;
+        let mut map = self.tenants.lock().await;
+        let t = map.entry(tenant.to_string()).or_default();
+        t.budgets = budgets.into_iter().map(|(b, _)| (b.app.clone(), b)).collect();
+        t.revs = states.iter().map(|(s, rev)| (s.app.clone(), *rev)).collect();
+        t.guard = guard;
+        t.states = states.into_iter().map(|(s, _)| (s.app.clone(), s)).collect();
         Ok(())
     }
 
-    async fn save_state(&self, tenant: &str, s: &AppState) {
-        if let Err(e) = self.save(LIMIT_STATE, tenant, format!("APP#{}", s.app), s).await {
-            warn!(error = %e, app = %s.app, "could not save limit state");
+    fn budget_put(tenant: &str, b: &Budget) -> anyhow::Result<Put> {
+        Ok(Put::builder()
+            .table_name(BUDGETS)
+            .item("pk", AttributeValue::S(tenant.into()))
+            .item("sk", AttributeValue::S(format!("BUDGET#{}", b.app)))
+            .item("data", AttributeValue::S(serde_json::to_string(b)?))
+            .build()?)
+    }
+
+    /// Saves a state (and optionally a budget with it, both or neither) if no
+    /// other copy saved this app since we read it. Returns whether it was saved.
+    async fn save_state(&self, tenant: &str, s: &AppState, budget: Option<&Budget>) -> anyhow::Result<bool> {
+        let rev = self.tenants.lock().await.get(tenant).and_then(|t| t.revs.get(&s.app).copied()).unwrap_or(0);
+        let n = |v: u64| AttributeValue::N(v.to_string());
+        let mut put = Put::builder()
+            .table_name(LIMIT_STATE)
+            .item("pk", AttributeValue::S(tenant.into()))
+            .item("sk", AttributeValue::S(format!("APP#{}", s.app)))
+            .item("data", AttributeValue::S(serde_json::to_string(s)?))
+            .item("rev", n(rev + 1));
+        put = if rev == 0 {
+            put.condition_expression("attribute_not_exists(rev)")
+        } else {
+            put.condition_expression("rev = :rev").expression_attribute_values(":rev", n(rev))
+        };
+        let mut write = self.db.transact_write_items().transact_items(TransactWriteItem::builder().put(put.build()?).build());
+        if let Some(b) = budget {
+            write = write.transact_items(TransactWriteItem::builder().put(Self::budget_put(tenant, b)?).build());
+        }
+        match write.send().await {
+            Ok(_) => {
+                let mut map = self.tenants.lock().await;
+                let t = map.entry(tenant.to_string()).or_default();
+                t.revs.insert(s.app.clone(), rev + 1);
+                t.states.insert(s.app.clone(), s.clone());
+                if let Some(b) = budget {
+                    t.budgets.insert(b.app.clone(), b.clone());
+                }
+                Ok(true)
+            }
+            // Someone else saved first, or is saving right now.
+            Err(e) if e.as_service_error().is_some_and(|e| e.is_transaction_canceled_exception()) => Ok(false),
+            Err(e) => Err(anyhow::anyhow!(aws_sdk_dynamodb::error::DisplayErrorContext(e).to_string())),
         }
     }
 
     // --- the loop ---
 
-    pub async fn run(&self) {
+    pub async fn run(&self, lease: Lease) {
         loop {
-            for tenant in &self.settings.tenants {
-                if let Err(e) = self.tick(tenant).await {
+            for tenant in &self.customers.list().await {
+                if let Err(e) = self.tick(tenant, lease.held()).await {
                     warn!(tenant = %tenant, error = %e, "limit check failed");
                 }
             }
@@ -201,8 +262,16 @@ impl Engine {
         }
     }
 
-    /// Re-checks every app of a tenant once.
-    pub async fn tick(&self, tenant: &str) -> anyhow::Result<()> {
+    /// Re-reads what is saved and, if `decide`, re-checks every app once.
+    /// The standby copy only re-reads, so its answers stay fresh.
+    pub async fn tick(&self, tenant: &str, decide: bool) -> anyhow::Result<()> {
+        let _turn = self.turn.lock().await;
+        // First, so rules stay fresh even when the cost service is down.
+        self.refresh(tenant).await?;
+        // Separate from budgets: a problem here must not stop budget checks.
+        if decide && let Err(e) = self.check_guard(tenant).await {
+            warn!(tenant, error = %e, "loop and test check failed; will retry");
+        }
         let url = reqwest::Url::parse_with_params(&format!("{}/v1/spend", self.settings.cost_url), [("tenant", tenant)])?;
         let spend: SpendResp = self
             .http
@@ -214,9 +283,9 @@ impl Engine {
             .json()
             .await?;
         let now = now_ms();
+        let prices = self.prices.of(tenant).await;
 
-        let mut changed: Vec<(AppState, Change, Option<Budget>, Option<Suggestion>)> = Vec::new();
-        let mut to_save: Vec<AppState> = Vec::new();
+        let mut updates: Vec<Update> = Vec::new();
         {
             let mut map = self.tenants.lock().await;
             let t = map.entry(tenant.to_string()).or_default();
@@ -233,11 +302,10 @@ impl Engine {
                 let Some(budget) = budget_for(&t.budgets, &app).cloned() else {
                     // No budget: unrestricted, but keep approved model switches.
                     let s = AppState { mode: AppMode::Normal, hold_until_ms: None, decision_id: None, ..prev.clone() };
-                    if s != prev {
-                        to_save.push(s.clone());
-                    }
-                    t.states.insert(app.clone(), s);
                     t.suggestions.remove(&app);
+                    if s != prev {
+                        updates.push((s, vec![], None, None));
+                    }
                     continue;
                 };
                 let a = by_app.get(app.as_str());
@@ -262,46 +330,31 @@ impl Engine {
                 );
                 let suggestion = a
                     .and_then(|a| a.models_today.first())
-                    .and_then(|m| self.suggest(&m.model, &budget, &next));
+                    .and_then(|m| suggest(&prices, &m.model, &budget, &next));
                 match &suggestion {
                     Some(sug) => t.suggestions.insert(app.clone(), sug.clone()),
                     None => t.suggestions.remove(&app),
                 };
                 if next != prev {
-                    to_save.push(next.clone());
+                    updates.push((next, changes, Some(budget), suggestion));
                 }
-                for c in changes {
-                    changed.push((next.clone(), c, Some(budget.clone()), suggestion.clone()));
-                }
-                t.states.insert(app, next);
             }
         }
-
-        for s in &to_save {
-            self.save_state(tenant, s).await;
+        if !decide {
+            return Ok(());
         }
-        for (s, change, budget, suggestion) in changed {
-            self.announce(tenant, &s, &change, budget.as_ref(), suggestion.as_ref()).await;
+
+        for (s, changes, budget, suggestion) in updates {
+            // Alert only about changes this copy saved, so no alert goes out twice.
+            if !self.save_state(tenant, &s, None).await? {
+                continue; // another copy got there first; the next check starts from its result
+            }
+            for change in changes {
+                self.announce(tenant, &s, &change, budget.as_ref(), suggestion.as_ref()).await;
+            }
         }
         self.register_pending_decisions(tenant).await;
         Ok(())
-    }
-
-    fn suggest(&self, current: &str, budget: &Budget, state: &AppState) -> Option<Suggestion> {
-        if state.model_switch.contains_key(current) {
-            return None; // already switched
-        }
-        let to = budget
-            .suggest_model
-            .clone()
-            .filter(|m| m != current)
-            .or_else(|| self.prices.cheaper_than(current))?;
-        let (old, new) = (self.prices.find(current).map(|p| p.1), self.prices.find(&to).map(|p| p.1));
-        let (input_saving_pct, output_saving_pct) = match (old, new) {
-            (Some(o), Some(n)) => (saving_pct(o.input, n.input), saving_pct(o.output, n.output)),
-            _ => (None, None),
-        };
-        Some(Suggestion { from: current.to_string(), to, input_saving_pct, output_saving_pct })
     }
 
     // --- telling other services ---
@@ -320,7 +373,7 @@ impl Engine {
         }
     }
 
-    async fn alert(&self, tenant: &str, app: &str, level: &str, kind: &str, message: String, extra: serde_json::Value) {
+    pub(crate) async fn alert(&self, tenant: &str, app: &str, level: &str, kind: &str, message: String, extra: serde_json::Value) {
         let mut body = json!({"tenant": tenant, "app": app, "level": level, "kind": kind, "message": message});
         if let (Some(b), Some(e)) = (body.as_object_mut(), extra.as_object()) {
             b.extend(e.clone());
@@ -394,18 +447,10 @@ impl Engine {
                 )
                 .await;
             if ok {
-                let copy = {
-                    let mut map = self.tenants.lock().await;
-                    match map.get_mut(tenant).and_then(|t| t.states.get_mut(&s.app)) {
-                        Some(st) if st.decision_id == s.decision_id => {
-                            st.decision_registered = true;
-                            Some(st.clone())
-                        }
-                        _ => None,
-                    }
-                };
-                if let Some(copy) = copy {
-                    self.save_state(tenant, &copy).await;
+                // If this is not saved, the next check registers it again, which is harmless.
+                let done = AppState { decision_registered: true, ..s };
+                if let Err(e) = self.save_state(tenant, &done, None).await {
+                    warn!(error = %e, app = %done.app, "could not note the registered decision");
                 }
             }
         }
@@ -415,7 +460,8 @@ impl Engine {
 
     pub async fn rules(&self, tenant: &str) -> Rules {
         let map = self.tenants.lock().await;
-        let mut apps = BTreeMap::new();
+        let mut apps: BTreeMap<String, AppRule> = BTreeMap::new();
+        let mut loops = Default::default();
         if let Some(t) = map.get(tenant) {
             for s in t.states.values() {
                 if s.mode == AppMode::Normal && s.model_switch.is_empty() {
@@ -432,14 +478,36 @@ impl Engine {
                 };
                 apps.insert(
                     s.app.clone(),
-                    AppRule { mode: s.mode, hold_until_ms: s.hold_until_ms, model_switch: s.model_switch.clone(), message },
+                    AppRule {
+                        mode: s.mode,
+                        hold_until_ms: s.hold_until_ms,
+                        model_switch: s.model_switch.clone(),
+                        message,
+                        ..Default::default()
+                    },
                 );
             }
+            let (default, own) = t.guard.loop_rules(now_ms());
+            loops = default;
+            for (app, rule) in own {
+                apps.entry(app).or_default().loops = Some(rule);
+            }
+            for (app, test) in t.guard.test_rules() {
+                apps.entry(app).or_default().test = Some(test);
+            }
         }
-        Rules { generated_ms: now_ms(), apps }
+        Rules { generated_ms: now_ms(), apps, loops }
     }
 
+    /// For the dashboard. Reads what is saved first, so people see the effect of
+    /// the button they just pressed, whichever copy answers.
     pub async fn views(&self, tenant: &str) -> (Vec<AppView>, Vec<Budget>) {
+        {
+            let _turn = self.turn.lock().await;
+            if let Err(e) = self.refresh(tenant).await {
+                warn!(error = %e, "could not refresh; showing the last known state");
+            }
+        }
         let map = self.tenants.lock().await;
         let Some(t) = map.get(tenant) else { return (vec![], vec![]) };
         let held = self.held.lock().await;
@@ -464,16 +532,31 @@ impl Engine {
 
     // --- changes ---
 
-    pub async fn put_budget(&self, tenant: &str, b: Budget) -> anyhow::Result<()> {
+    /// May this person do this? A policy error refuses: people can try again.
+    pub fn may(&self, user: &str, roles: &[String], what: Manage, app: &str) -> bool {
+        let roles: Vec<&str> = roles.iter().map(String::as_str).collect();
+        self.policies.may_manage(user, &roles, what, app).unwrap_or(false)
+    }
+
+    async fn own_budget(&self, tenant: &str, app: &str) -> anyhow::Result<Option<Budget>> {
+        Ok(self.load::<Budget>(BUDGETS, tenant).await?.into_iter().map(|(b, _)| b).find(|b| b.app == app))
+    }
+
+    pub async fn put_budget(&self, tenant: &str, user: &str, b: Budget) -> anyhow::Result<()> {
         anyhow::ensure!(!b.app.is_empty() && b.app.len() <= 200, "bad app name");
         anyhow::ensure!((1..=100).contains(&b.warn_pct), "warn_pct must be 1-100");
         anyhow::ensure!((10..=86_400).contains(&b.hold_timeout_s), "hold_timeout_s must be 10-86400");
-        self.save(BUDGETS, tenant, format!("BUDGET#{}", b.app), &b).await?;
-        self.tenants.lock().await.entry(tenant.into()).or_default().budgets.insert(b.app.clone(), b);
+        let before = self.own_budget(tenant, &b.app).await?;
+        let put = Self::budget_put(tenant, &b)?;
+        self.db.put_item().table_name(BUDGETS).set_item(Some(put.item)).send().await?;
+        let app = b.app.clone();
+        self.note(tenant, user, &app, budget_summary(&b), Some(Saved::Budget { budget: before }), Some(Saved::Budget { budget: Some(b) }))
+            .await;
         Ok(())
     }
 
-    pub async fn delete_budget(&self, tenant: &str, app: &str) -> anyhow::Result<()> {
+    pub async fn delete_budget(&self, tenant: &str, user: &str, app: &str) -> anyhow::Result<()> {
+        let before = self.own_budget(tenant, app).await?;
         self.db
             .delete_item()
             .table_name(BUDGETS)
@@ -481,14 +564,16 @@ impl Engine {
             .key("sk", AttributeValue::S(format!("BUDGET#{app}")))
             .send()
             .await?;
-        if let Some(t) = self.tenants.lock().await.get_mut(tenant) {
-            t.budgets.remove(app);
+        if before.is_some() {
+            let summary = format!("Budget for {} deleted", who(app));
+            self.note(tenant, user, app, summary, Some(Saved::Budget { budget: before }), Some(Saved::Budget { budget: None })).await;
         }
         Ok(())
     }
 
     /// Applies an owner's change after Cedar allows it, then re-checks at once.
-    pub async fn manage(&self, req: ManageRequest) -> anyhow::Result<Result<(), String>> {
+    /// `Ok(Ok(false))` means the decision it answers is no longer open.
+    pub async fn manage(&self, req: ManageRequest) -> anyhow::Result<Result<bool, String>> {
         let what = match &req.action {
             ManageAction::RaiseLimit { .. } => Manage::RaiseLimit,
             ManageAction::Stop => Manage::Stop,
@@ -500,52 +585,167 @@ impl Engine {
             return Ok(Err(format!("{} may not {what:?} for {}", req.user, req.app)));
         }
 
-        let mut save_budget = None;
-        let save_state;
-        {
-            let mut map = self.tenants.lock().await;
-            let t = map.entry(req.tenant.clone()).or_default();
-            let state = t
-                .states
-                .entry(req.app.clone())
-                .or_insert_with(|| AppState { app: req.app.clone(), ..Default::default() });
-            match &req.action {
-                ManageAction::RaiseLimit { add_usd } => {
-                    if !(add_usd.is_finite() && *add_usd > 0.0 && *add_usd <= 1e6) {
-                        return Ok(Err("add_usd must be between 0 and 1,000,000".into()));
-                    }
-                    let Some(base) = budget_for(&t.budgets, &req.app).cloned() else {
-                        return Ok(Err(format!("{} has no budget", req.app)));
-                    };
-                    // Raising the default would raise every app; give this app its own budget.
-                    let b = Budget { app: req.app.clone(), limit_nusd: base.limit_nusd + (add_usd * USD) as u64, ..base };
-                    t.budgets.insert(req.app.clone(), b.clone());
-                    state.stopped_by_owner = false;
-                    save_budget = Some(b);
-                }
-                ManageAction::Stop => state.stopped_by_owner = true,
-                ManageAction::Resume => state.stopped_by_owner = false,
-                ManageAction::SwitchModel { from, to } => match to {
-                    Some(to) => {
-                        state.model_switch.insert(from.clone(), to.clone());
-                    }
-                    None => {
-                        state.model_switch.remove(from);
-                    }
-                },
+        let mut history = None;
+        for _ in 0..5 {
+            let _turn = self.turn.lock().await;
+            self.refresh(&req.tenant).await?;
+            let (state, budgets) = {
+                let map = self.tenants.lock().await;
+                let t = &map[&req.tenant]; // refresh always adds it
+                (t.states.get(&req.app).cloned(), t.budgets.clone())
+            };
+            let state = state.unwrap_or_else(|| AppState { app: req.app.clone(), ..Default::default() });
+            if req.decision_id.is_some() && req.decision_id != state.decision_id {
+                return Ok(Ok(false));
             }
-            save_state = Some(state.clone());
+            let before = (state.model_switch.clone(), budgets.get(&req.app).cloned());
+            let (next, budget) = match changed_by(&req.action, &req.app, state, &budgets) {
+                Ok(v) => v,
+                Err(why) => return Ok(Err(why)),
+            };
+            if self.save_state(&req.tenant, &next, budget.as_ref()).await? {
+                history = Some(history_of(&req, before, budget));
+                break;
+            }
         }
-        if let Some(b) = save_budget {
-            self.save(BUDGETS, &req.tenant, format!("BUDGET#{}", b.app), &b).await?;
-        }
-        if let Some(s) = save_state {
-            self.save_state(&req.tenant, &s).await;
-        }
+        let Some((summary, before, after)) = history else {
+            anyhow::bail!("this app's limits are changing right now; try again");
+        };
+        self.note(&req.tenant, &req.user, &req.app, summary, before, after).await;
         info!(tenant = %req.tenant, app = %req.app, user = %req.user, action = ?req.action, "owner change applied");
-        if let Err(e) = self.tick(&req.tenant).await {
-            warn!(error = %e, "re-check after change failed; next tick will retry");
+        if let Err(e) = self.tick(&req.tenant, true).await {
+            warn!(error = %e, "re-check after change failed; next check will retry");
         }
-        Ok(Ok(()))
+        Ok(Ok(true))
+    }
+}
+
+fn who(app: &str) -> &str {
+    if app == "*" { "all other apps" } else { app }
+}
+
+fn budget_summary(b: &Budget) -> String {
+    let period = if b.period == Period::Day { "day" } else { "month" };
+    format!("Budget for {}: ${} a {period}", who(&b.app), b.limit_nusd as f64 / USD)
+}
+
+/// How an owner's change is written down, and how to put it back.
+fn history_of(
+    req: &ManageRequest,
+    (switches, own_budget): (BTreeMap<String, String>, Option<Budget>),
+    raised: Option<Budget>,
+) -> (String, Option<Saved>, Option<Saved>) {
+    let app = &req.app;
+    match &req.action {
+        ManageAction::RaiseLimit { .. } => {
+            let summary = raised.as_ref().map(budget_summary).unwrap_or_default() + " (continued)";
+            (summary, Some(Saved::Budget { budget: own_budget }), Some(Saved::Budget { budget: raised }))
+        }
+        ManageAction::Stop => (format!("Stopped AI calls for {app}"), None, None),
+        ManageAction::Resume => (format!("Resumed AI calls for {app}"), None, None),
+        ManageAction::SwitchModel { from, to } => {
+            let summary = match to {
+                Some(to) => format!("{app}: use {to} instead of {from}"),
+                None => format!("{app}: back to {from}"),
+            };
+            let saved = |to| Some(Saved::Switch { from: from.clone(), to });
+            (summary, saved(switches.get(from).cloned()), saved(to.clone()))
+        }
+    }
+}
+
+fn suggest(prices: &Prices, current: &str, budget: &Budget, state: &AppState) -> Option<Suggestion> {
+    if state.model_switch.contains_key(current) {
+        return None; // already switched
+    }
+    let to = budget
+        .suggest_model
+        .clone()
+        .filter(|m| m != current)
+        .or_else(|| prices.cheaper_than(current))?;
+    let (old, new) = (prices.find(current).map(|p| p.1), prices.find(&to).map(|p| p.1));
+    let (input_saving_pct, output_saving_pct) = match (old, new) {
+        (Some(o), Some(n)) => (saving_pct(o.input, n.input), saving_pct(o.output, n.output)),
+        _ => (None, None),
+    };
+    Some(Suggestion { from: current.to_string(), to, input_saving_pct, output_saving_pct })
+}
+
+/// What an owner's change does to an app's state, and to its budget if any.
+fn changed_by(
+    action: &ManageAction,
+    app: &str,
+    mut state: AppState,
+    budgets: &BTreeMap<String, Budget>,
+) -> Result<(AppState, Option<Budget>), String> {
+    let mut budget = None;
+    match action {
+        ManageAction::RaiseLimit { add_usd } => {
+            if !(add_usd.is_finite() && *add_usd > 0.0 && *add_usd <= 1e6) {
+                return Err("add_usd must be between 0 and 1,000,000".into());
+            }
+            let Some(base) = budget_for(budgets, app).cloned() else {
+                return Err(format!("{app} has no budget"));
+            };
+            // Raising the default would raise every app; give this app its own budget.
+            budget = Some(Budget { app: app.into(), limit_nusd: base.limit_nusd + (add_usd * USD) as u64, ..base });
+            // Start afresh: if the raise was too small, the next check holds
+            // again and asks a new question instead of waiting for nobody.
+            state.stopped_by_owner = false;
+            state.mode = AppMode::Normal;
+            state.decision_id = None;
+            state.decision_registered = false;
+            state.hold_until_ms = None;
+        }
+        ManageAction::Stop => state.stopped_by_owner = true,
+        ManageAction::Resume => state.stopped_by_owner = false,
+        ManageAction::SwitchModel { from, to } => match to {
+            Some(to) => {
+                state.model_switch.insert(from.clone(), to.clone());
+            }
+            None => {
+                state.model_switch.remove(from);
+            }
+        },
+    }
+    Ok((state, budget))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::CallDecision;
+    use crate::state::{AtLimit, OnTimeout};
+
+    #[test]
+    fn a_raise_that_is_too_small_asks_again() {
+        let usd = USD as u64;
+        let b = Budget {
+            app: "bot".into(),
+            period: Period::Day,
+            limit_nusd: usd,
+            warn_pct: 80,
+            at_limit: AtLimit::Hold,
+            hold_timeout_s: 60,
+            on_timeout: OnTimeout::Stop,
+            suggest_model: None,
+        };
+        let held = AppState {
+            app: "bot".into(),
+            mode: AppMode::Holding,
+            decision_id: Some("d1".into()),
+            decision_registered: true,
+            hold_until_ms: Some(9),
+            ..Default::default()
+        };
+        let budgets = BTreeMap::from([("bot".to_string(), b)]);
+        let (s, b) = changed_by(&ManageAction::RaiseLimit { add_usd: 0.5 }, "bot", held, &budgets).unwrap();
+        let b = b.unwrap();
+        assert_eq!(b.limit_nusd, usd * 3 / 2);
+        // Spend is $2, still over the raised $1.50 limit.
+        let (s, changes) = step(&s, &b, 2 * usd, 0, 1, || "d2".into(), |_, _| CallDecision { allowed: false, reasons: vec![] });
+        assert_eq!(s.mode, AppMode::Holding);
+        assert_eq!(s.decision_id.as_deref(), Some("d2"));
+        assert!(matches!(changes[..], [Change::Held { .. }]));
     }
 }

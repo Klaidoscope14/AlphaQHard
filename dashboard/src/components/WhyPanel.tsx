@@ -71,7 +71,7 @@ export default function WhyPanel() {
     try {
       const win = WINDOWS[wi ?? w];
       const at = Date.now();
-      const res = (await postJSON("/api/ai/explain", { tenant: "dev", current_minutes: win.current, baseline_minutes: win.baseline })) as Explanation;
+      const res = (await postJSON("/api/ai/explain", { current_minutes: win.current, baseline_minutes: win.baseline })) as Explanation;
       setAskedAt(at);
       setData(res);
     } catch (e) {
@@ -88,7 +88,7 @@ export default function WhyPanel() {
     window.addEventListener(EXPLAIN_EVENT, onAsk);
     const t = setTimeout(async () => {
       try {
-        const a = await fetch("/api/ai/anomaly?tenant=dev", { cache: "no-store" }).then((r) => r.json());
+        const a = await fetch("/api/ai/anomaly", { cache: "no-store" }).then((r) => r.json());
         const spiking = Object.values((a.apps ?? {}) as Record<string, { assessment?: { status?: string } }>).some(
           (x) => x.assessment?.status === "spike",
         );

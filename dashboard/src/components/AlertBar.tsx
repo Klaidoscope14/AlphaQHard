@@ -1,29 +1,45 @@
 "use client";
 
-// The one banner on every page: something needs a decision now, or a decision
-// was just made for you because nobody answered. Warnings and spikes live on
-// the app cards and in Alerts, so they don't compete with it.
+// The one banner on every page: something needs a decision now (a held app, an
+// agent stuck in a loop), or a decision was just made for you because nobody
+// answered. Warnings, spikes, releases and cost tests live on the app cards and
+// in Alerts, so they don't compete with it.
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { CircleStop, PauseCircle, Play, X } from "lucide-react";
+import { CircleStop, PauseCircle, Play, Repeat, X } from "lucide-react";
 import { type Alert, type Decision, postJSON } from "@/lib/types";
+import { alertText } from "@/lib/format";
 import { OPEN_HOLD_EVENT } from "@/components/HoldDialog";
+import { useAdmin, useMe } from "@/components/Me";
 
 const HOLD_FOR_MS = 30 * 60_000;
 const OUTCOME_FOR_MS = 15 * 60_000;
+const LOOP_FOR_MS = 30 * 60_000;
+
+const primary =
+  "inline-flex min-h-10 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50";
+const secondary = "inline-flex min-h-10 items-center rounded-md border border-border-input px-3 text-sm hover:bg-surface-muted";
 
 export default function AlertBar() {
   const path = usePathname();
+  const admin = useAdmin();
+  const me = useMe();
   const [holds, setHolds] = useState<Alert[]>([]);
+  const [loops, setLoops] = useState<Alert[]>([]);
   const [outcomes, setOutcomes] = useState<{ alert: Alert; decision: Decision | undefined }[]>([]);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const isPublic = path === "/welcome";
 
   const load = useCallback(async () => {
+    if (isPublic) return;
     try {
       const [a, d] = await Promise.all([
-        fetch("/api/alerts?tenant=dev", { cache: "no-store" }).then((r) => r.json()),
-        fetch("/api/control/decisions?tenant=dev", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+        fetch("/api/alerts", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/control/decisions", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
       ]);
       const now = Date.now();
       const all = (a.alerts ?? []) as Alert[]; // newest first
@@ -37,6 +53,10 @@ export default function AlertBar() {
           ? waiting.has(h.extra.decision_id)
           : !all.some((b) => b.app === h.app && b.ts_ms > h.ts_ms && (b.kind === "decision" || b.kind === "released"));
       setHolds(all.filter((x) => x.kind === "limit_hold" && !x.dismissed && now - x.ts_ms < HOLD_FOR_MS && live(x)));
+      // A loop is settled once someone stopped it.
+      const stopped = (l: Alert) =>
+        all.some((b) => b.kind === "loop_stopped" && b.ts_ms > l.ts_ms && b.extra?.loop_id === l.extra?.loop_id);
+      setLoops(all.filter((x) => x.kind === "loop" && !x.dismissed && now - x.ts_ms < LOOP_FOR_MS && !stopped(x)).slice(0, 3));
       // Decisions the timer made: the person needs to know their default ran.
       setOutcomes(
         all
@@ -49,7 +69,7 @@ export default function AlertBar() {
     } catch {
       /* alerts are best-effort */
     }
-  }, []);
+  }, [isPublic]);
 
   useEffect(() => {
     const first = setTimeout(load, 0);
@@ -61,28 +81,87 @@ export default function AlertBar() {
   }, [load]);
 
   async function dismiss(a: Alert) {
-    await postJSON("/api/alerts/dismiss", { tenant: "dev", id: a.id, ts_ms: a.ts_ms }).catch(() => {});
+    await postJSON("/api/alerts/dismiss", { id: a.id, ts_ms: a.ts_ms }).catch(() => {});
     load();
   }
 
+  async function stopLoop(a: Alert) {
+    setBusy(a.id);
+    setError(null);
+    try {
+      await postJSON("/api/loops/stop", { id: a.extra?.loop_id });
+      setConfirming(null);
+      await dismiss(a);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "could not stop it");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   // Connect is a setup page; a decision about running apps doesn't belong on it.
-  if (path.startsWith("/connect")) return null;
-  if (holds.length === 0 && outcomes.length === 0) return null;
+  if (isPublic || path.startsWith("/connect")) return null;
+  if (holds.length === 0 && loops.length === 0 && outcomes.length === 0 && !error) return null;
+
+  const dismissButton = (a: Alert) =>
+    me?.demo ? null : (
+      <button
+        onClick={() => dismiss(a)}
+        aria-label="Dismiss"
+        className="flex size-10 items-center justify-center rounded-md text-muted hover:bg-surface-muted hover:text-foreground"
+      >
+        <X aria-hidden className="size-4" />
+      </button>
+    );
 
   return (
     <div className="flex flex-col gap-2" aria-live="polite">
+      {error && (
+        <p role="alert" className="rounded-lg border border-critical/40 bg-critical-subtle px-3 py-2 text-sm text-critical">
+          That did not work: {error}
+        </p>
+      )}
       {holds.map((a) => (
         <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-hold/40 bg-hold-subtle px-3 py-2 text-sm">
           <PauseCircle aria-hidden className="size-4 shrink-0 text-hold" />
           <span className="min-w-48 flex-1">
-            <b>{a.app}</b> reached its budget. New AI calls are waiting for your answer.
+            <b>{a.app}</b> reached its budget. New AI calls are waiting for {admin ? "your answer" : "an admin to answer"}.
           </span>
           <button
             onClick={() => window.dispatchEvent(new CustomEvent(OPEN_HOLD_EVENT, { detail: a.extra?.decision_id }))}
-            className="min-h-10 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
+            className={admin ? primary : secondary}
           >
-            Decide now
+            {admin ? "Decide now" : "See details"}
           </button>
+        </div>
+      ))}
+      {loops.map((a) => (
+        <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-warning/40 bg-warning-subtle px-3 py-2 text-sm">
+          <Repeat aria-hidden className="size-4 shrink-0 text-warning" />
+          <span className="min-w-48 flex-1">
+            {confirming === a.id
+              ? "Stop this loop? The agent's next repeated call gets an error instead of an answer, so it can't keep spending."
+              : alertText(a.message)}
+          </span>
+          {admin && a.extra?.loop_id && confirming !== a.id && (
+            <button onClick={() => setConfirming(a.id)} className={secondary}>
+              Stop this loop…
+            </button>
+          )}
+          {confirming === a.id && (
+            <>
+              <button onClick={() => stopLoop(a)} disabled={busy === a.id} className={primary}>
+                {busy === a.id ? "Stopping…" : "Stop it"}
+              </button>
+              <button
+                onClick={() => setConfirming(null)}
+                className="min-h-10 px-2 text-sm text-muted underline underline-offset-4 hover:text-foreground"
+              >
+                Cancel
+              </button>
+            </>
+          )}
+          {confirming !== a.id && dismissButton(a)}
         </div>
       ))}
       {outcomes.map(({ alert: a, decision }) => {
@@ -104,21 +183,12 @@ export default function AlertBar() {
               Nobody answered in time, so your default ran: <b>{a.app}</b>{" "}
               {stopped ? "is stopped. Its AI calls now get a budget error." : "continues with a 50% higher limit."}
             </span>
-            {stopped && (
-              <Link
-                href={`/apps/${encodeURIComponent(a.app)}`}
-                className="inline-flex min-h-10 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
-              >
+            {stopped && admin && (
+              <Link href={`/apps/${encodeURIComponent(a.app)}`} className={primary}>
                 Resume…
               </Link>
             )}
-            <button
-              onClick={() => dismiss(a)}
-              aria-label="Dismiss"
-              className="flex size-10 items-center justify-center rounded-md text-muted hover:bg-surface-muted hover:text-foreground"
-            >
-              <X aria-hidden className="size-4" />
-            </button>
+            {dismissButton(a)}
           </div>
         );
       })}

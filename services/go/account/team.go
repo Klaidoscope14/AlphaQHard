@@ -1,0 +1,276 @@
+package main
+
+// The people of one customer. An admin invites teammates; Amazon Cognito
+// emails them a temporary password. The customer someone belongs to is set
+// here, from the admin's own sign-in, and nobody can change it themselves.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/mail"
+	"strings"
+	"time"
+
+	"github.com/Klaidoscope14/AlphaQHard/services/go/kit/tenants"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
+	cognitotypes "github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider/types"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+)
+
+// mostMembers keeps a mistake (or a stolen session) from emailing the world.
+const mostMembers = 50
+
+type Member struct {
+	Email   string `json:"email"`
+	Role    string `json:"role"` // admin | viewer
+	AddedBy string `json:"added_by"`
+	AddedMs int64  `json:"added_ms"`
+}
+
+// people manages sign-ins. Cognito on AWS; tests put a stand-in here.
+type people interface {
+	// Invite returns errTaken if the address already has a sign-in.
+	Invite(ctx context.Context, tenant, email, role string) error
+	SetRole(ctx context.Context, email, role string) error
+	Remove(ctx context.Context, email string) error
+}
+
+var errTaken = errors.New("taken")
+
+type cognitoPeople struct {
+	api  *cognitoidentityprovider.Client
+	pool string
+}
+
+func (c cognitoPeople) Invite(ctx context.Context, tenant, email, role string) error {
+	attr := func(k, v string) cognitotypes.AttributeType {
+		return cognitotypes.AttributeType{Name: aws.String(k), Value: aws.String(v)}
+	}
+	_, err := c.api.AdminCreateUser(ctx, &cognitoidentityprovider.AdminCreateUserInput{
+		UserPoolId: &c.pool, Username: &email,
+		UserAttributes: []cognitotypes.AttributeType{attr("email", email), attr("email_verified", "true"), attr("custom:tenant", tenant)},
+	})
+	var exists *cognitotypes.UsernameExistsException
+	if errors.As(err, &exists) {
+		return errTaken
+	} else if err != nil {
+		return err
+	}
+	if err := c.SetRole(ctx, email, role); err != nil {
+		// Without a role they could sign in and see nothing useful; undo, so inviting again works.
+		_ = c.Remove(ctx, email)
+		return err
+	}
+	return nil
+}
+
+func (c cognitoPeople) SetRole(ctx context.Context, email, role string) error {
+	other := "viewer"
+	if role == "viewer" {
+		other = "admin"
+	}
+	if _, err := c.api.AdminRemoveUserFromGroup(ctx, &cognitoidentityprovider.AdminRemoveUserFromGroupInput{UserPoolId: &c.pool, Username: &email, GroupName: &other}); err != nil {
+		return err
+	}
+	_, err := c.api.AdminAddUserToGroup(ctx, &cognitoidentityprovider.AdminAddUserToGroupInput{UserPoolId: &c.pool, Username: &email, GroupName: &role})
+	return err
+}
+
+func (c cognitoPeople) Remove(ctx context.Context, email string) error {
+	_, err := c.api.AdminDeleteUser(ctx, &cognitoidentityprovider.AdminDeleteUserInput{UserPoolId: &c.pool, Username: &email})
+	var gone *cognitotypes.UserNotFoundException
+	if errors.As(err, &gone) {
+		return nil
+	}
+	return err
+}
+
+// --- storage: table tenants, pk = MEMBERS#<customer>, sk = email ---
+
+func memberKey(tenant, email string) map[string]ddbtypes.AttributeValue {
+	return map[string]ddbtypes.AttributeValue{
+		"pk": &ddbtypes.AttributeValueMemberS{Value: "MEMBERS#" + tenant}, "sk": &ddbtypes.AttributeValueMemberS{Value: email},
+	}
+}
+
+func (s *server) members(ctx context.Context, tenant string) ([]Member, error) {
+	out, err := s.db.Query(ctx, &dynamodb.QueryInput{
+		TableName: aws.String(tenants.Table), KeyConditionExpression: aws.String("pk = :pk"),
+		ExpressionAttributeValues: map[string]ddbtypes.AttributeValue{":pk": &ddbtypes.AttributeValueMemberS{Value: "MEMBERS#" + tenant}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	all := []Member{}
+	for _, it := range out.Items {
+		var m Member
+		if d, ok := it["data"].(*ddbtypes.AttributeValueMemberS); ok && json.Unmarshal([]byte(d.Value), &m) == nil {
+			all = append(all, m)
+		}
+	}
+	return all, nil
+}
+
+func (s *server) saveMember(ctx context.Context, tenant string, m Member) error {
+	data, _ := json.Marshal(m)
+	item := memberKey(tenant, m.Email)
+	item["data"] = &ddbtypes.AttributeValueMemberS{Value: string(data)}
+	_, err := s.db.PutItem(ctx, &dynamodb.PutItemInput{TableName: aws.String(tenants.Table), Item: item})
+	return err
+}
+
+// --- rules, kept apart so they are easy to test ---
+
+func cleanEmail(raw string) (string, bool) {
+	e := strings.ToLower(strings.TrimSpace(raw))
+	a, err := mail.ParseAddress(e)
+	return e, err == nil && a.Address == e && len(e) <= 200
+}
+
+// teamProblem says why a change is not allowed ("" = fine). newRole "" = remove.
+func teamProblem(all []Member, by, email, newRole string) string {
+	admins, known := 0, false
+	wasAdmin := false
+	for _, m := range all {
+		if m.Role == "admin" {
+			admins++
+		}
+		if m.Email == email {
+			known, wasAdmin = true, m.Role == "admin"
+		}
+	}
+	switch {
+	case newRole != "" && newRole != "admin" && newRole != "viewer":
+		return "role must be admin or viewer"
+	case newRole == "" && !known:
+		return "that person is not in your team"
+	case known && email == strings.ToLower(by) && newRole != "admin":
+		return "you cannot remove yourself or give up admin; ask another admin"
+	case wasAdmin && newRole != "admin" && admins <= 1:
+		return "your team needs at least one admin"
+	case !known && len(all) >= mostMembers:
+		return "a team can have up to 50 people"
+	}
+	return ""
+}
+
+// --- API ---
+
+// GET /v1/team?tenant=dev
+func (s *server) listTeam(w http.ResponseWriter, r *http.Request) {
+	all, err := s.members(r.Context(), envOr(r.URL.Query().Get("tenant"), "dev"))
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "storage unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"members": all, "invites_available": s.people != nil})
+}
+
+// mayManageTeam checks the role (Cedar) and that sign-in exists here.
+func (s *server) mayManageTeam(w http.ResponseWriter, r *http.Request) bool {
+	allowed, err := s.may(r, "manage_team", "*")
+	switch {
+	case err != nil:
+		slog.Warn("could not check permission", "err", err)
+		fail(w, http.StatusServiceUnavailable, "could not check your permission; try again")
+	case !allowed:
+		fail(w, http.StatusForbidden, "only admins may do this")
+	case s.people == nil:
+		fail(w, http.StatusConflict, "inviting people works once the platform runs on AWS")
+	default:
+		return true
+	}
+	return false
+}
+
+// PUT /v1/team {tenant, email, role}: invite someone, or change their role.
+func (s *server) putMember(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Tenant, Email, Role string }
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req) != nil {
+		fail(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	email, ok := cleanEmail(req.Email)
+	if !ok || req.Role == "" {
+		fail(w, http.StatusBadRequest, "a valid email address and a role are required")
+		return
+	}
+	if !s.mayManageTeam(w, r) {
+		return
+	}
+	ctx, tenant, by := r.Context(), envOr(req.Tenant, "dev"), r.Header.Get("x-aq-user")
+	all, err := s.members(ctx, tenant)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "storage unavailable")
+		return
+	}
+	if why := teamProblem(all, by, email, req.Role); why != "" {
+		fail(w, http.StatusConflict, why)
+		return
+	}
+	m, known := Member{Email: email, Role: req.Role, AddedBy: by, AddedMs: time.Now().UnixMilli()}, false
+	for _, old := range all {
+		if old.Email == email {
+			m.AddedBy, m.AddedMs, known = old.AddedBy, old.AddedMs, true
+		}
+	}
+	// Only someone already in this team may have their role changed, so an
+	// admin can never touch another customer's people.
+	if known {
+		err = s.people.SetRole(ctx, email, req.Role)
+	} else {
+		err = s.people.Invite(ctx, tenant, email, req.Role)
+	}
+	if errors.Is(err, errTaken) {
+		fail(w, http.StatusConflict, "this address cannot be invited; it may already have an account")
+		return
+	} else if err != nil {
+		slog.Error("could not change the team", "tenant", tenant, "err", err)
+		fail(w, http.StatusBadGateway, "that did not work; try again")
+		return
+	}
+	if err := s.saveMember(ctx, tenant, m); err != nil {
+		fail(w, http.StatusServiceUnavailable, "storage unavailable")
+		return
+	}
+	what := "Invited " + email + " as " + req.Role
+	if known {
+		what = email + " is now " + req.Role
+	}
+	s.writeDown(ctx, tenant, by, "*", what)
+	writeJSON(w, http.StatusOK, m)
+}
+
+// DELETE /v1/team?tenant=dev&email=...
+func (s *server) deleteMember(w http.ResponseWriter, r *http.Request) {
+	if !s.mayManageTeam(w, r) {
+		return
+	}
+	email, _ := cleanEmail(r.URL.Query().Get("email"))
+	ctx, tenant, by := r.Context(), envOr(r.URL.Query().Get("tenant"), "dev"), r.Header.Get("x-aq-user")
+	all, err := s.members(ctx, tenant)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "storage unavailable")
+		return
+	}
+	if why := teamProblem(all, by, email, ""); why != "" {
+		fail(w, http.StatusConflict, why)
+		return
+	}
+	if err := s.people.Remove(ctx, email); err != nil {
+		slog.Error("could not remove a person", "tenant", tenant, "err", err)
+		fail(w, http.StatusBadGateway, "that did not work; try again")
+		return
+	}
+	if _, err := s.db.DeleteItem(ctx, &dynamodb.DeleteItemInput{TableName: aws.String(tenants.Table), Key: memberKey(tenant, email)}); err != nil {
+		fail(w, http.StatusServiceUnavailable, "storage unavailable")
+		return
+	}
+	s.writeDown(ctx, tenant, by, "*", "Removed "+email+" from the team")
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}

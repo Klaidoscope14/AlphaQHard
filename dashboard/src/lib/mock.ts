@@ -17,7 +17,7 @@ type Store = {
   modelSwitch: Record<string, Record<string, string>>;
   decisions: Decision[];
   alerts: Alert[];
-  connection: { account_id: string; region: string; status: "waiting" | "connected"; proxy_base_url?: string } | null;
+  connection: { account_id: string; region: string; provider: string; status: "waiting" | "connected" } | null;
   connected: Set<string>;
   detection: Record<string, { wait_minutes: number; min_usd_per_min: number }>;
 };
@@ -533,23 +533,96 @@ export async function mockResponse(url: string, init: RequestInit = {}): Promise
       return json(gpus());
     case "/v1/connect/status":
       if (s.connection && s.connection.status === "waiting" && Date.now() - s.started > 0) {
-        s.connection = { ...s.connection, status: "connected", proxy_base_url: "https://abc123.lambda-url.ap-south-1.on.aws" };
+        s.connection = { ...s.connection, status: "connected" };
       }
       return json({ connection: s.connection, stack_status: s.connection ? "CREATE_COMPLETE" : null });
     case "/v1/connect/start":
-      s.connection = { account_id: body.account_id, region: body.region, status: "waiting" };
+      s.connection = { account_id: body.account_id, region: "ap-south-1", provider: body.provider ?? "hive", status: "waiting" };
       return json({ connect_url: "https://console.aws.amazon.com/cloudformation/home#/stacks/quickcreate", connection: s.connection });
     case "/v1/discover":
       return json({
         functions: [
-          { name: "gift-shop-python", runtime: "python3.13", language: "Python", score: 0.92, clues: ["OPENAI_API_KEY set", "uses the openai library"], recommended: true, connected: s.connected.has("gift-shop-python") },
-          { name: "gift-shop-java", runtime: "java21", language: "Java", score: 0.71, clues: ["OPENAI_BASE_URL set"], recommended: true, connected: s.connected.has("gift-shop-java") },
-          { name: "image-resizer", runtime: "nodejs22.x", language: "Node.js", score: 0.05, clues: [], recommended: false, connected: s.connected.has("image-resizer") },
+          { name: "gift-shop-python", title: "gift-shop-python", kind: "Lambda", runtime: "python3.13", language: "Python", score: 0.92, clues: ["OPENAI_API_KEY set", "uses the openai library"], recommended: true, connected: s.connected.has("gift-shop-python") },
+          { name: "ecs:shop/gift-shop-java", title: "gift-shop-java (shop cluster)", kind: "ECS", runtime: "container", language: "Java", score: 0.71, clues: ["OPENAI_BASE_URL set"], recommended: true, connected: s.connected.has("ecs:shop/gift-shop-java") },
+          { name: "image-resizer", title: "image-resizer", kind: "Lambda", runtime: "nodejs22.x", language: "Node.js", score: 0.05, clues: [], recommended: false, connected: s.connected.has("image-resizer") },
         ],
       });
     case "/v1/connect/apps":
+      if (method === "GET") {
+        const now = Date.now();
+        return json({
+          apps: [...s.connected].map((f) => ({
+            function: f,
+            title: f.replace(/^ecs:.*\//, ""),
+            kind: f.startsWith("ecs:") ? "ECS" : "Lambda",
+            status: "ok",
+            version: "$LATEST",
+            auto_version: true,
+            checked_ms: now - 60_000,
+            status_since_ms: now - 3_600_000,
+            setting: "OPENAI_BASE_URL",
+            value: "https://abc123.lambda-url.ap-south-1.on.aws/v1",
+          })),
+        });
+      }
+      if (method === "PUT") return json({ ok: true });
       for (const f of body.functions as string[]) s.connected.add(f);
-      return json({ results: (body.functions as string[]).map((f) => ({ function: f, ok: true, base_url: "https://abc123.lambda-url.ap-south-1.on.aws/v1" })) });
+      return json({ results: (body.functions as string[]).map((f) => ({ function: f, ok: true })) });
+    // --- panels added on master (Phase 6–8) ---
+    case "/v1/team":
+      if (method !== "GET") return json({ ok: true });
+      return json({
+        members: [
+          { email: "you@example.com", role: "admin", added_by: "sign-up" },
+          { email: "finance@example.com", role: "viewer", added_by: "you@example.com" },
+        ],
+        invites_available: true,
+      });
+    case "/v1/channels":
+      if (method !== "GET") return json({ ok: true });
+      return json({ channels: [{ kind: "slack", to: "#ai-costs", level: "warning", last_error: "", last_ms: Date.now() - 7_200_000, confirmed: true }], email_available: true });
+    case "/v1/channels/test":
+      return json({ ok: true });
+    case "/v1/prices":
+      if (method !== "GET") return json({ ok: true });
+      return json({
+        prices: {
+          hive: {
+            "deepseek-ai/deepseek-v4.1-1017": { input: 0.27, output: 1.1, cached_input: 0.07 },
+            "deepseek-ai/deepseek-v4.1-flash-1017": { input: 0.08, output: 0.3 },
+          },
+        },
+        own: [],
+      });
+    case "/v1/changes":
+      return json({
+        changes: [
+          { id: "c1", ts_ms: Date.now() - 50 * 60_000, user: "you@example.com", summary: "Budget for support-bot set to $5.00 a day", before: null, undone_by: null },
+        ],
+      });
+    case "/v1/changes/undo":
+      return json({ ok: true });
+    case "/v1/loops":
+      return json({
+        loops: [
+          { id: "l1", app: "support-bot", version: "v7", tool: "find_order", repeats: 9, calls: 41, cost_usd: 0.37, cuts: 0, last_ms: Date.now() - 4 * 60_000, stopped_by: null },
+        ],
+        settings: [{ app: "*", repeats: 5, action: "ask" }],
+      });
+    case "/v1/loops/settings":
+    case "/v1/loops/stop":
+      return json({ ok: true });
+    case "/v1/releases":
+      return json({ apps: {} });
+    case "/v1/tests":
+      if (method === "POST") return json({ ok: true });
+      return json({ tests: [] });
+    case "/v1/models":
+      return json({ models: ["deepseek-ai/deepseek-v4.1-1017", "deepseek-ai/deepseek-v4.1-flash-1017"], apps: { "gift-shop-python": ["deepseek-ai/deepseek-v4.1-1017"] } });
+    case "/v1/savings":
+      return json({ total: { saved_usd: 12.4, switched_calls: 3120, loop_calls_refused: 18 }, apps: {} });
+    case "/v1/conversations":
+      return json({ apps: { "support-bot": { conversations: 214, avg_cost_usd: 0.021, avg_calls: 3.4, max_cost_usd: 0.37, max_calls: 41 } } });
     case "/v1/disconnect/apps":
       for (const f of body.functions as string[]) s.connected.delete(f);
       return json({ ok: true });

@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Klaidoscope14/AlphaQHard/services/go/kit"
+	"github.com/Klaidoscope14/AlphaQHard/services/go/kit/tenants"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -26,11 +28,25 @@ import (
 
 const table = "decisions"
 
-// Until dashboard sign-in exists, owner actions come from this admin user.
-var (
-	dashboardUser  = "dashboard"
-	dashboardRoles = []string{"admin"}
-)
+// actor is who asks for a change. The dashboard checks their sign-in and sends
+// their name and roles; Cedar (in the limit service) decides what they may do.
+type actor struct {
+	user  string
+	roles []string
+}
+
+// The owner's own preset answer, applied when nobody decided in time.
+var presetDefault = actor{user: "timeout", roles: []string{"admin"}}
+
+func actorOf(r *http.Request) actor {
+	a := actor{user: r.Header.Get("x-aq-user")}
+	for _, role := range strings.Split(r.Header.Get("x-aq-roles"), ",") {
+		if role = strings.TrimSpace(role); role != "" {
+			a.roles = append(a.roles, role)
+		}
+	}
+	return a
+}
 
 type server struct {
 	db        *dynamodb.Client
@@ -38,7 +54,10 @@ type server struct {
 	apiKey    string
 	limitURL  string
 	notifyURL string
-	tenants   []string
+	tenants   *tenants.List
+	// Used by the runTimeouts loop only.
+	customerIDs []string
+	customersAt time.Time
 }
 
 func env(k, d string) string {
@@ -56,7 +75,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func (s *server) authed(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-api-key") != s.apiKey {
+		if !kit.SameKey(r.Header.Get("x-api-key"), s.apiKey) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "bad api key"})
 			return
 		}
@@ -84,17 +103,28 @@ func (s *server) post(ctx context.Context, url string, body any) (int, string, e
 }
 
 // manage asks the limit service to apply a change (it checks Cedar first).
-func (s *server) manage(ctx context.Context, body map[string]any) error {
-	body["user"] = dashboardUser
-	body["roles"] = dashboardRoles
+// It returns false if the change answered a decision that is no longer open.
+func (s *server) manage(ctx context.Context, who actor, body map[string]any) (bool, error) {
+	body["user"] = who.user
+	body["roles"] = append([]string{}, who.roles...)
 	status, text, err := s.post(ctx, s.limitURL+"/internal/manage", body)
-	if err != nil {
-		return fmt.Errorf("limit service unreachable: %w", err)
+	switch {
+	case err != nil:
+		return false, fmt.Errorf("limit service unreachable: %w", err)
+	case status == http.StatusForbidden:
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal([]byte(text), &e)
+		return false, fmt.Errorf("%w: %s", errNotAllowed, e.Error)
+	case status != http.StatusOK:
+		return false, fmt.Errorf("limit service refused (%d): %s", status, strings.TrimSpace(text))
 	}
-	if status != http.StatusOK {
-		return fmt.Errorf("limit service refused (%d): %s", status, strings.TrimSpace(text))
-	}
-	return nil
+	out := struct {
+		Applied bool `json:"applied"`
+	}{Applied: true}
+	_ = json.Unmarshal([]byte(text), &out)
+	return out.Applied, nil
 }
 
 func (s *server) alert(ctx context.Context, tenant, app, level, kind, message string) {
@@ -113,18 +143,21 @@ func key(tenant, id string) map[string]types.AttributeValue {
 	}
 }
 
-func (s *server) put(ctx context.Context, d Decision, onlyIfNew bool) error {
+func item(d Decision) map[string]types.AttributeValue {
 	data, _ := json.Marshal(d)
-	in := &dynamodb.PutItemInput{
-		TableName: aws.String(table),
-		Item: map[string]types.AttributeValue{
-			"pk":          &types.AttributeValueMemberS{Value: d.Tenant},
-			"sk":          &types.AttributeValueMemberS{Value: "DEC#" + d.ID},
-			"status":      &types.AttributeValueMemberS{Value: d.Status},
-			"deadline_ms": &types.AttributeValueMemberN{Value: strconv.FormatInt(d.DeadlineMs, 10)},
-			"data":        &types.AttributeValueMemberS{Value: string(data)},
-		},
+	it := key(d.Tenant, d.ID)
+	it["status"] = &types.AttributeValueMemberS{Value: d.Status}
+	it["claimed_ms"] = &types.AttributeValueMemberN{Value: strconv.FormatInt(d.ClaimedMs, 10)}
+	it["data"] = &types.AttributeValueMemberS{Value: string(data)}
+	if d.Status != Waiting && d.Status != Applying {
+		// DynamoDB deletes finished decisions after this.
+		it["ttl"] = &types.AttributeValueMemberN{Value: strconv.FormatInt(d.CreatedMs/1000+keepDays*86400, 10)}
 	}
+	return it
+}
+
+func (s *server) put(ctx context.Context, d Decision, onlyIfNew bool) error {
+	in := &dynamodb.PutItemInput{TableName: aws.String(table), Item: item(d)}
 	if onlyIfNew {
 		in.ConditionExpression = aws.String("attribute_not_exists(pk)")
 	}
@@ -148,18 +181,24 @@ func (s *server) get(ctx context.Context, tenant, id string) (Decision, error) {
 var (
 	errNotFound = errors.New("no such decision")
 	errDecided  = errors.New("decision already made")
+
+	errNotAllowed = errors.New("not allowed")
 )
 
-// claim moves a decision from waiting to the given status, only if it is
-// still waiting, so the owner and the timeout can never both act.
-func (s *server) claim(ctx context.Context, tenant, id, to string) error {
-	_, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
-		TableName:                 aws.String(table),
-		Key:                       key(tenant, id),
-		UpdateExpression:          aws.String("SET #s = :to"),
-		ConditionExpression:       aws.String("#s = :waiting"),
-		ExpressionAttributeNames:  map[string]string{"#s": "status"},
-		ExpressionAttributeValues: map[string]types.AttributeValue{":to": &types.AttributeValueMemberS{Value: to}, ":waiting": &types.AttributeValueMemberS{Value: Waiting}},
+// claim marks a decision as being applied, with the choice. It succeeds only if
+// the decision is still waiting, or the copy that was applying it has died, so
+// the owner and the timeout can never both act.
+func (s *server) claim(ctx context.Context, d Decision) error {
+	_, err := s.db.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName:                aws.String(table),
+		Item:                     item(d),
+		ConditionExpression:      aws.String("#s = :waiting OR (#s = :applying AND claimed_ms <= :dead)"),
+		ExpressionAttributeNames: map[string]string{"#s": "status"},
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":waiting":  &types.AttributeValueMemberS{Value: Waiting},
+			":applying": &types.AttributeValueMemberS{Value: Applying},
+			":dead":     &types.AttributeValueMemberN{Value: strconv.FormatInt(d.ClaimedMs-abandonedAfterMs, 10)},
+		},
 	})
 	var cond *types.ConditionalCheckFailedException
 	if errors.As(err, &cond) {
@@ -169,28 +208,30 @@ func (s *server) claim(ctx context.Context, tenant, id, to string) error {
 }
 
 func (s *server) list(ctx context.Context, tenant string) ([]Decision, error) {
-	out, err := s.db.Query(ctx, &dynamodb.QueryInput{
+	ds := []Decision{}
+	for p := dynamodb.NewQueryPaginator(s.db, &dynamodb.QueryInput{
 		TableName:                 aws.String(table),
 		KeyConditionExpression:    aws.String("pk = :pk AND begins_with(sk, :p)"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{":pk": &types.AttributeValueMemberS{Value: tenant}, ":p": &types.AttributeValueMemberS{Value: "DEC#"}},
-	})
-	if err != nil {
-		return nil, err
-	}
-	ds := make([]Decision, 0, len(out.Items))
-	for _, it := range out.Items {
-		if data, ok := it["data"].(*types.AttributeValueMemberS); ok {
-			var d Decision
-			if json.Unmarshal([]byte(data.Value), &d) == nil {
-				ds = append(ds, d)
+	}); p.HasMorePages(); {
+		out, err := p.NextPage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, it := range out.Items {
+			if data, ok := it["data"].(*types.AttributeValueMemberS); ok {
+				var d Decision
+				if json.Unmarshal([]byte(data.Value), &d) == nil {
+					ds = append(ds, d)
+				}
 			}
 		}
 	}
 	return ds, nil
 }
 
-// resolve carries out a decision: continue (raise the limit by addUSD) or stop.
-func (s *server) resolve(ctx context.Context, tenant, id, status string, addUSD float64, by string) (Decision, error) {
+// resolve records a choice (Continued or Stopped) and carries it out.
+func (s *server) resolve(ctx context.Context, who actor, tenant, id, choice string, addUSD float64) (Decision, error) {
 	d, err := s.get(ctx, tenant, id)
 	if err != nil {
 		return d, err
@@ -198,29 +239,47 @@ func (s *server) resolve(ctx context.Context, tenant, id, status string, addUSD 
 	if d.Status != Waiting {
 		return d, errDecided
 	}
-	if err := s.claim(ctx, tenant, id, status); err != nil {
+	d.Choice, d.AddedUSD, d.ResolvedBy = choice, addUSD, who.user
+	return s.apply(ctx, who, d)
+}
+
+// apply carries out d.Choice. Safe to run again after a crash: the limit
+// service acts on each decision at most once.
+func (s *server) apply(ctx context.Context, who actor, d Decision) (Decision, error) {
+	d.Status, d.ClaimedMs = Applying, time.Now().UnixMilli()
+	if err := s.claim(ctx, d); err != nil {
 		return d, err
 	}
-	body := map[string]any{"tenant": tenant, "app": d.App, "action": "stop"}
-	if status == Continued {
-		body = map[string]any{"tenant": tenant, "app": d.App, "action": "raise_limit", "add_usd": addUSD}
+	// From here the work must finish even if the browser goes away.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	body := map[string]any{"tenant": d.Tenant, "app": d.App, "action": "stop", "decision_id": d.ID}
+	if d.Choice == Continued {
+		body["action"], body["add_usd"] = "raise_limit", d.AddedUSD
 	}
-	if err := s.manage(ctx, body); err != nil {
+	applied, err := s.manage(ctx, who, body)
+	if err != nil {
 		// Put it back so the owner (or the timeout) can try again.
-		d.Status = Waiting
-		_ = s.put(ctx, d, false)
+		d.Status, d.Choice, d.AddedUSD, d.ResolvedBy, d.ClaimedMs = Waiting, "", 0, "", 0
+		if e := s.put(ctx, d, false); e != nil {
+			slog.Warn("could not reopen decision; it is retried later", "id", d.ID, "err", e)
+		}
 		return d, err
 	}
-	d.Status, d.ResolvedMs, d.ResolvedBy, d.AddedUSD = status, time.Now().UnixMilli(), by, addUSD
+	d.Status, d.ResolvedMs = d.Choice, time.Now().UnixMilli()
+	if !applied {
+		d.Status, d.AddedUSD = Lapsed, 0
+	}
 	if err := s.put(ctx, d, false); err != nil {
-		slog.Warn("decision applied but not saved", "id", id, "err", err)
+		slog.Warn("decision applied but not saved; it is retried later", "id", d.ID, "err", err)
 	}
-	msg := fmt.Sprintf("%s: AI calls stopped (%s).", d.App, by)
-	if status == Continued {
-		msg = fmt.Sprintf("%s: limit raised by $%.6f, held calls released (%s).", d.App, addUSD, by)
+	switch d.Status {
+	case Continued:
+		s.alert(ctx, d.Tenant, d.App, "info", "decision", fmt.Sprintf("%s: limit raised by $%.6f (%s).", d.App, d.AddedUSD, d.ResolvedBy))
+	case Stopped:
+		s.alert(ctx, d.Tenant, d.App, "info", "decision", fmt.Sprintf("%s: AI calls stopped (%s).", d.App, d.ResolvedBy))
 	}
-	s.alert(ctx, tenant, d.App, "info", "decision", msg)
-	slog.Info("decision resolved", "tenant", tenant, "app", d.App, "status", status, "by", by, "add_usd", addUSD)
+	slog.Info("decision resolved", "tenant", d.Tenant, "app", d.App, "status", d.Status, "by", d.ResolvedBy, "add_usd", d.AddedUSD)
 	return d, nil
 }
 
@@ -270,12 +329,14 @@ func (s *server) resolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "action must be continue (with add_usd > 0) or stop"})
 		return
 	}
-	d, err := s.resolve(r.Context(), envOr(req.Tenant, "dev"), req.DecisionID, status, req.AddUSD, dashboardUser)
+	d, err := s.resolve(r.Context(), actorOf(r), envOr(req.Tenant, "dev"), req.DecisionID, status, req.AddUSD)
 	switch {
 	case errors.Is(err, errNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 	case errors.Is(err, errDecided):
 		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "decision": d})
+	case errors.Is(err, errNotAllowed):
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 	case err != nil:
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 	default:
@@ -299,8 +360,13 @@ func (s *server) manageApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req["tenant"] = envOr(tenant, "dev")
-	if err := s.manage(r.Context(), req); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+	delete(req, "decision_id") // only /v1/decisions/resolve answers decisions
+	if _, err := s.manage(r.Context(), actorOf(r), req); err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, errNotAllowed) {
+			status = http.StatusForbidden
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 	if action == "switch_model" {
@@ -321,23 +387,36 @@ func envOr(v, d string) string {
 	return v
 }
 
+// customers is the customer list, reread every 15 seconds.
+func (s *server) customers(ctx context.Context) []string {
+	if time.Since(s.customersAt) > 15*time.Second {
+		s.customerIDs, s.customersAt = s.tenants.Get(ctx), time.Now()
+	}
+	return s.customerIDs
+}
+
 // runTimeouts applies each owner's default when a decision passes its deadline.
 func (s *server) runTimeouts(ctx context.Context, every time.Duration) {
 	for {
 		now := time.Now().UnixMilli()
-		for _, t := range s.tenants {
+		for _, t := range s.customers(ctx) {
 			ds, err := s.list(ctx, t)
 			if err != nil {
 				slog.Warn("could not check deadlines", "err", err)
 				continue
 			}
 			for _, d := range ds {
-				if !expired(d, now) {
-					continue
+				var err error
+				switch {
+				case expired(d, now):
+					choice, add := defaultAction(d)
+					_, err = s.resolve(ctx, presetDefault, t, d.ID, choice, add)
+				case abandoned(d, now):
+					// Already allowed when it was first chosen.
+					_, err = s.apply(ctx, actor{user: d.ResolvedBy, roles: []string{"admin"}}, d)
 				}
-				status, add := defaultAction(d)
-				if _, err := s.resolve(ctx, t, d.ID, status, add, "timeout"); err != nil && !errors.Is(err, errDecided) {
-					slog.Warn("could not apply default", "id", d.ID, "err", err)
+				if err != nil && !errors.Is(err, errDecided) {
+					slog.Warn("could not finish decision", "id", d.ID, "err", err)
 				}
 			}
 		}
@@ -350,8 +429,11 @@ func (s *server) runTimeouts(ctx context.Context, every time.Duration) {
 }
 
 func main() {
+	listen := env("CONTROL_LISTEN", "127.0.0.1:8084")
+	kit.HealthcheckIfAsked(listen)
+	ctx, stop := kit.StopContext()
+	defer stop()
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
-	ctx := context.Background()
 	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(env("AWS_REGION", "ap-south-1")))
 	if err != nil {
 		slog.Error("aws config", "err", err)
@@ -369,7 +451,7 @@ func main() {
 		apiKey:    env("AQ_API_KEY", "dev-key"),
 		limitURL:  env("LIMIT_URL", "http://127.0.0.1:8083"),
 		notifyURL: env("NOTIFY_URL", "http://127.0.0.1:8085"),
-		tenants:   strings.Split(env("TENANTS", "dev"), ","),
+		tenants:   tenants.New(db, env("TENANTS", "dev")),
 	}
 	go s.runTimeouts(ctx, 2*time.Second)
 
@@ -379,9 +461,8 @@ func main() {
 	mux.HandleFunc("GET /v1/decisions", s.authed(s.listDecisions))
 	mux.HandleFunc("POST /v1/decisions/resolve", s.authed(s.resolveDecision))
 	mux.HandleFunc("POST /v1/manage", s.authed(s.manageApp))
-	listen := env("CONTROL_LISTEN", "127.0.0.1:8084")
 	slog.Info("control service started", "listen", listen)
-	if err := http.ListenAndServe(listen, mux); err != nil {
+	if err := kit.Serve(ctx, listen, mux); err != nil {
 		slog.Error("server stopped", "err", err)
 		os.Exit(1)
 	}

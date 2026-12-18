@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import SpikePanel from "@/components/SpikePanel";
 import WhyPanel from "@/components/WhyPanel";
 import AppsStrip from "@/components/AppsStrip";
+import Checklist from "@/components/Checklist";
+import Conversations from "@/components/Conversations";
 import { clock, count, money } from "@/lib/format";
 import Link from "next/link";
 import { ChevronDown, Download } from "lucide-react";
@@ -206,16 +208,16 @@ export default function ObservePage() {
     let stop = false;
     async function load() {
       try {
-        const res = await fetch("/api/costs?tenant=dev", { cache: "no-store" });
+        const res = await fetch("/api/costs", { cache: "no-store" });
         const body = await res.json();
         if (stop) return;
         if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
         setData(body);
         setError(null);
-        const f = await fetch("/api/costs/forecast?tenant=dev", { cache: "no-store" }).then((r) => r.json());
+        const f = await fetch("/api/costs/forecast", { cache: "no-store" }).then((r) => r.json());
         if (!stop && f.total) setForecast(f.total);
         if (!stop && f.apps) setAppForecasts(f.apps);
-        const an = await fetch("/api/ai/anomaly?tenant=dev", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+        const an = await fetch("/api/ai/anomaly", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
         type Det = { checked_ms: number; assessment: { status: string; run_length: number; ratio: number } };
         const hit = Object.entries((an?.apps ?? {}) as Record<string, Det>).find(([, d]) => d.assessment.status === "spike");
         if (!stop)
@@ -266,6 +268,9 @@ export default function ObservePage() {
 
       {data && (
         <>
+          <div className="mb-6 empty:hidden">
+            <Checklist hasCalls={data.recent.length > 0} />
+          </div>
           <AppsStrip />
 
           <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -366,6 +371,7 @@ export default function ObservePage() {
 
           <WhyPanel />
           <SpikePanel />
+          <Conversations />
 
           <div className="mt-6 grid gap-4 md:grid-cols-2">
             <Breakdown title="By model (today)" rows={data.by_model} />

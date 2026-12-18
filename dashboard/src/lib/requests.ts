@@ -48,7 +48,7 @@ export function useRequests(windowKey: WindowKey, refreshMs = 10_000, fixed?: Fi
       try {
         const to = fixed ? fixed.to : Date.now();
         const from = fixed ? fixed.from : to - ms;
-        const r = await fetch(`/api/costs/requests?tenant=dev&from_ms=${from}&to_ms=${to}&limit=${MAX_ROWS}`, { cache: "no-store" });
+        const r = await fetch(`/api/costs/requests?from_ms=${from}&to_ms=${to}&limit=${MAX_ROWS}`, { cache: "no-store" });
         const b = await r.json();
         if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
         if (stop) return;

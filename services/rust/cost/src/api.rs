@@ -31,6 +31,8 @@ pub fn router(state: ApiState) -> Router {
         // Internal: for the AI/ML layer.
         .route("/v1/series", get(crate::analytics::series))
         .route("/v1/requests", get(crate::analytics::requests))
+        .route("/v1/test-result", get(crate::trials::result))
+        .route("/v1/savings", get(crate::analytics::savings))
         .route("/v1/forecast", get(crate::analytics::forecast))
         .layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| {
             let key = key.clone();

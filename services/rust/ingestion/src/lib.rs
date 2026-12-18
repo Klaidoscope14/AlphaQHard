@@ -1,8 +1,7 @@
 //! Ingestion service: accepts batches of usage events from proxies, checks
 //! them, and stores each one exactly once in the `usage_events` table.
 
-use std::sync::Arc;
-
+use aq_store::keys::{Caller, KeyRing};
 use aq_types::{EventBatch, IngestResult, UsageEvent};
 use aws_sdk_dynamodb::Client;
 use aws_sdk_dynamodb::error::SdkError;
@@ -23,7 +22,7 @@ const MAX_TOKENS: u64 = 50_000_000;
 #[derive(Clone)]
 pub struct AppState {
     pub db: Client,
-    pub api_key: Arc<String>,
+    pub keys: KeyRing,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -50,6 +49,15 @@ pub fn problem(ev: &UsageEvent) -> Option<&'static str> {
     if ev.usage.input_tokens > MAX_TOKENS || ev.usage.output_tokens > MAX_TOKENS {
         return Some("token count out of range");
     }
+    // These become parts of database keys, or are shown to the owner.
+    let odd = |v: &str, max: usize| v.is_empty() || v.len() > max || v.contains('#');
+    if ev.loop_info.as_ref().is_some_and(|l| odd(&l.id, 64) || l.tool.len() > 400)
+        || ev.test.as_ref().is_some_and(|t| odd(&t.id, 64) || odd(&t.copy_of, 64))
+        || ev.conversation.as_ref().is_some_and(|c| odd(&c.id, 64))
+        || ev.switched_from.as_ref().is_some_and(|m| odd(m, 200))
+    {
+        return Some("bad loop, test or conversation details");
+    }
     if ev.ts_ms == 0 {
         return Some("missing timestamp");
     }
@@ -57,9 +65,13 @@ pub fn problem(ev: &UsageEvent) -> Option<&'static str> {
 }
 
 async fn ingest(State(state): State<AppState>, headers: HeaderMap, Json(batch): Json<EventBatch>) -> Response {
-    let key_ok = headers.get("x-api-key").and_then(|v| v.to_str().ok()) == Some(state.api_key.as_str());
-    if !key_ok {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "bad api key"}))).into_response();
+    let caller = state.keys.identify(headers.get("x-api-key").and_then(|v| v.to_str().ok())).await;
+    match caller {
+        Caller::Unknown => return (StatusCode::UNAUTHORIZED, Json(json!({"error": "bad api key"}))).into_response(),
+        Caller::Unavailable => {
+            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "try again"}))).into_response();
+        }
+        Caller::Internal | Caller::Tenant(_) => {}
     }
     if batch.events.len() > MAX_BATCH {
         return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "batch too large"}))).into_response();
@@ -67,7 +79,9 @@ async fn ingest(State(state): State<AppState>, headers: HeaderMap, Json(batch): 
 
     let mut result = IngestResult::default();
     for ev in &batch.events {
-        if let Some(why) = problem(ev) {
+        // A customer's key can only report that customer's usage.
+        let why = problem(ev).or((!caller.may_act_for(&ev.tenant_id)).then_some("key belongs to another customer"));
+        if let Some(why) = why {
             warn!(event_id = %ev.event_id, why, "rejected event");
             result.rejected += 1;
             continue;
@@ -116,7 +130,7 @@ mod tests {
             status: 200,
             streamed: false,
             ts_ms: 1,
-            finish_reason: None,
+            ..Default::default()
         }
     }
 

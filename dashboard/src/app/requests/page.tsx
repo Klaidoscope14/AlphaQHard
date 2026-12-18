@@ -47,7 +47,7 @@ function RequestsLog() {
   useEffect(() => {
     let stop = false;
     const load = () =>
-      fetch("/api/limits/state?tenant=dev", { cache: "no-store" })
+      fetch("/api/limits/state", { cache: "no-store" })
         .then((r) => r.json())
         .then(
           (s) =>

@@ -52,8 +52,8 @@ export default function AlertsPage() {
   const load = useCallback(async () => {
     try {
       const [b, d] = await Promise.all([
-        fetch("/api/alerts?tenant=dev", { cache: "no-store" }).then((r) => r.json()),
-        fetch("/api/control/decisions?tenant=dev", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+        fetch("/api/alerts", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/control/decisions", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
       ]);
       setAlerts(b.alerts ?? []);
       setWaiting(new Set(((d.decisions ?? []) as Decision[]).filter((x) => x.status === "waiting").map((x) => x.app)));
@@ -72,7 +72,7 @@ export default function AlertsPage() {
   }, [load]);
 
   async function dismiss(a: Alert) {
-    await postJSON("/api/alerts/dismiss", { tenant: "dev", id: a.id, ts_ms: a.ts_ms }).catch(() => {});
+    await postJSON("/api/alerts/dismiss", { id: a.id, ts_ms: a.ts_ms }).catch(() => {});
     load();
   }
 

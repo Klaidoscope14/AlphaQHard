@@ -17,7 +17,7 @@ use crate::api::{
     ApiState, days_from_civil, minute_rows, month_start_minute, now_ms, num, text, usd, year_month_from_days,
 };
 
-fn unavailable(what: &str, e: impl std::fmt::Display) -> Response {
+pub(crate) fn unavailable(what: &str, e: impl std::fmt::Display) -> Response {
     warn!(error = %e, "{what} failed");
     (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": format!("{what} unavailable")}))).into_response()
 }
@@ -73,6 +73,8 @@ pub struct RequestsQuery {
     from_ms: u64,
     to_ms: u64,
     limit: Option<usize>,
+    /// If there are more than `limit`, keep the newest instead of the oldest.
+    newest: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -91,12 +93,16 @@ struct Req {
     finish_reason: Option<String>,
     /// Time from the proxy receiving the call to the end of the answer.
     latency_ms: u64,
+    test_id: Option<String>,
+    conversation: Option<String>,
+    step: u64,
 }
 
-/// GET /v1/requests?tenant=dev&from_ms=..&to_ms=..&limit=5000 — oldest first.
+/// GET /v1/requests?tenant=dev&from_ms=..&to_ms=..&limit=5000[&newest=true] — oldest first.
 pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQuery>) -> Response {
     let tenant = q.tenant.unwrap_or_else(|| "dev".into());
     let limit = q.limit.unwrap_or(5000).min(20_000);
+    let newest = q.newest.unwrap_or(false);
     let mut out: Vec<Req> = Vec::new();
     let mut next: Option<HashMap<String, AttributeValue>> = None;
     loop {
@@ -108,6 +114,7 @@ pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQue
             .expression_attribute_values(":pk", AttributeValue::S(tenant.clone()))
             .expression_attribute_values(":a", AttributeValue::S(format!("{:013}", q.from_ms)))
             .expression_attribute_values(":b", AttributeValue::S(format!("{:013}~", q.to_ms)))
+            .scan_index_forward(!newest)
             .set_exclusive_start_key(next)
             .send()
             .await;
@@ -115,7 +122,8 @@ pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQue
             Ok(p) => p,
             Err(e) => return unavailable("requests", aws_sdk_dynamodb::error::DisplayErrorContext(e)),
         };
-        for it in page.items() {
+        // Calls that arrived a moment ago have no cost yet; they follow next time.
+        for it in page.items().iter().filter(|it| it.contains_key("costed")) {
             out.push(Req {
                 ts_ms: num(it, "ts_ms"),
                 app: text(it, "app"),
@@ -130,6 +138,9 @@ pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQue
                 status: num(it, "status"),
                 finish_reason: it.get("finish_reason").and_then(|v| v.as_s().ok()).cloned(),
                 latency_ms: num(it, "latency_ms"),
+                test_id: it.get("test_id").and_then(|v| v.as_s().ok()).cloned(),
+                conversation: it.get("conversation").and_then(|v| v.as_s().ok()).cloned(),
+                step: num(it, "step"),
             });
         }
         next = page.last_evaluated_key().cloned();
@@ -138,7 +149,58 @@ pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQue
         }
     }
     out.truncate(limit);
+    if newest {
+        out.reverse();
+    }
     Json(json!({"requests": out, "truncated": out.len() >= limit})).into_response()
+}
+
+// ---------- savings this month ----------
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+struct Saved {
+    /// Cost of the same tokens on the model the app asked for, minus what was
+    /// paid. Negative if a switch made things dearer.
+    saved_usd: f64,
+    /// Calls that used a model the owner switched to.
+    switched_calls: u64,
+    /// Calls refused because an agent was stuck. What they would have cost is
+    /// not known, so it is not counted as saved.
+    loop_calls_refused: u64,
+}
+
+fn signed(item: &HashMap<String, AttributeValue>, k: &str) -> i64 {
+    item.get(k).and_then(|v| v.as_n().ok()).and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+fn add_savings(rows: &[HashMap<String, AttributeValue>]) -> (Saved, BTreeMap<String, Saved>) {
+    let (mut total, mut apps) = (Saved::default(), BTreeMap::<String, Saved>::new());
+    for row in rows {
+        let (nusd, calls, cuts) = (signed(row, "saved_nusd"), num(row, "switched"), num(row, "loop_cuts"));
+        if nusd == 0 && calls == 0 && cuts == 0 {
+            continue;
+        }
+        for s in [&mut total, apps.entry(text(row, "app")).or_default()] {
+            s.saved_usd += nusd as f64 / 1e9;
+            s.switched_calls += calls;
+            s.loop_calls_refused += cuts;
+        }
+    }
+    (total, apps)
+}
+
+/// GET /v1/savings?tenant=dev — since the start of the month.
+pub async fn savings(State(state): State<ApiState>, Query(p): Query<crate::api::Params>) -> Response {
+    let tenant = p.tenant.unwrap_or_else(|| "dev".into());
+    let now_min = (now_ms() / 60_000) as i64;
+    let from = month_start_minute(now_min, state.tz_offset_min);
+    match minute_rows(&state.db, &tenant, from, now_min).await {
+        Ok(rows) => {
+            let (total, apps) = add_savings(&rows);
+            Json(json!({"since_ms": from * 60_000, "total": total, "apps": apps})).into_response()
+        }
+        Err(e) => unavailable("savings", e),
+    }
 }
 
 // ---------- month-end forecast ----------
@@ -228,6 +290,24 @@ mod tests {
         let f = forecast_from(500_000_000, 500_000_000, 720, 29 * 1440 + 720);
         assert!((f.daily_rate_usd - 1.0).abs() < 1e-9);
         assert!((f.month_end_usd - 30.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn savings_can_be_negative_and_are_per_app() {
+        let row = |app: &str, saved: &str, calls: u64, cuts: u64| {
+            HashMap::from([
+                ("app".to_string(), AttributeValue::S(app.into())),
+                ("saved_nusd".to_string(), AttributeValue::N(saved.into())),
+                ("switched".to_string(), AttributeValue::N(calls.to_string())),
+                ("loop_cuts".to_string(), AttributeValue::N(cuts.to_string())),
+            ])
+        };
+        // Rows written before savings existed have none of the fields.
+        let old = HashMap::from([("app".to_string(), AttributeValue::S("old".into()))]);
+        let (total, apps) = add_savings(&[row("a", "3000000000", 2, 0), row("a", "-1000000000", 1, 0), row("b", "0", 0, 4), old]);
+        assert_eq!(apps["a"], Saved { saved_usd: 2.0, switched_calls: 3, loop_calls_refused: 0 });
+        assert_eq!(total, Saved { saved_usd: 2.0, switched_calls: 3, loop_calls_refused: 4 });
+        assert_eq!(apps.len(), 2);
     }
 
     #[test]

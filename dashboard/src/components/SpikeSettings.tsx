@@ -5,10 +5,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { type AppView, postJSON } from "@/lib/types";
 import { money } from "@/lib/format";
+import { useAdmin } from "@/components/Me";
 
 type Setting = { wait_minutes: number; min_usd_per_min: number };
 
 export default function SpikeSettings() {
+  const admin = useAdmin();
   const [defaults, setDefaults] = useState<Setting | null>(null);
   const [apps, setApps] = useState<Record<string, Setting>>({});
   const [form, setForm] = useState({ app: "*", wait_minutes: 5, min_usd_per_min: 0.00005 });
@@ -16,12 +18,12 @@ export default function SpikeSettings() {
   const [known, setKnown] = useState<string[]>([]);
 
   const load = useCallback(async () => {
-    const r = await fetch("/api/ai/settings?tenant=dev", { cache: "no-store" });
+    const r = await fetch("/api/ai/settings", { cache: "no-store" });
     if (!r.ok) return;
     const b = await r.json();
     setDefaults(b.defaults);
     setApps(b.apps ?? {});
-    const st = await fetch("/api/limits/state?tenant=dev", { cache: "no-store" })
+    const st = await fetch("/api/limits/state", { cache: "no-store" })
       .then((x) => x.json())
       .catch(() => ({}));
     setKnown(((st.apps ?? []) as AppView[]).map((a) => a.app));
@@ -35,7 +37,7 @@ export default function SpikeSettings() {
     e.preventDefault();
     setMsg(null);
     try {
-      await postJSON("/api/ai/settings", { tenant: "dev", ...form }, "PUT");
+      await postJSON("/api/ai/settings", { ...form }, "PUT");
       setMsg(`Saved for ${form.app === "*" ? "every app" : form.app}.`);
       load();
     } catch (err) {
@@ -62,6 +64,10 @@ export default function SpikeSettings() {
           ))}
         </ul>
       )}
+      {!admin && Object.keys(apps).length === 0 && (
+        <p className="text-sm text-muted">Every app uses the default{defaults ? ` of ${defaults.wait_minutes} minutes` : ""}.</p>
+      )}
+      {admin && (
       <form onSubmit={save} className="flex flex-col gap-3 text-sm">
         <p className="leading-loose">
           For{" "}
@@ -116,6 +122,7 @@ export default function SpikeSettings() {
           {defaults && <span className="text-muted">Default: {defaults.wait_minutes} minutes.</span>}
         </div>
       </form>
+      )}
     </details>
   );
 }

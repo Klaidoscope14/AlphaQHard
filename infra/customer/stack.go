@@ -2,16 +2,14 @@
 // account. It creates:
 //   - our proxy, as a Lambda function with a URL (answers stream back);
 //   - a permission role our platform may borrow, only with this customer's
-//     external ID, to find AI apps and change their AI address setting;
-//   - a small bucket for sample requests (pre-launch cost checks, later).
+//     external ID, to find AI apps, change their AI address setting, and (when
+//     an admin asks) go back to an earlier version;
 //
 // Apps point their OPENAI_BASE_URL at the ProxyBaseUrl output (the Connect
 // wizard does this for them).
 package customer
 
 import (
-	"os"
-
 	"github.com/aws/aws-cdk-go/awscdk/v2"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awsiam"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awslambda"
@@ -21,13 +19,9 @@ import (
 	"github.com/aws/jsii-runtime-go"
 )
 
-// ProxyCodeDir is where scripts/build-lambdas.sh puts the proxy's Lambda build.
-func ProxyCodeDir() string {
-	if d := os.Getenv("PROXY_LAMBDA_DIR"); d != "" {
-		return d
-	}
-	return "../target/lambda/proxy"
-}
+// CodeKey is where scripts/deploy.sh puts the proxy's code in CodeBucket. The
+// stack runs in other people's accounts, so it cannot use our own CDK bucket.
+const CodeKey = "proxy/bootstrap.zip"
 
 func param(stack awscdk.Stack, id, description string, noEcho bool, def *string) awscdk.CfnParameter {
 	return awscdk.NewCfnParameter(stack, jsii.String(id), &awscdk.CfnParameterProps{
@@ -46,10 +40,12 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	externalID := param(stack, "ExternalId", "Secret that only our platform knows; required to use the role.", true, nil)
 	platformAcc := param(stack, "PlatformAccountId", "Our AWS account id, which may borrow the role.", false, nil)
 	platformAPI := param(stack, "PlatformApiUrl", "Our platform's API address (usage and rules).", false, nil)
-	platformKey := param(stack, "PlatformApiKey", "Key the proxy uses to send usage numbers to our platform.", true, nil)
+	platformKey := param(stack, "PlatformApiKey", "Your own key: the proxy sends usage numbers and fetches your rules with it.", true, nil)
 	proxySecret := param(stack, "ProxySecret", "Secret part of the proxy address, so strangers cannot use it.", true, nil)
 	upstream := param(stack, "UpstreamBaseUrl", "Your AI provider's OpenAI-compatible base URL.", false,
 		jsii.String("https://api-cdn.thehive.ai/api/v3"))
+	provider := param(stack, "Provider", "Your AI provider's name, used to look up prices.", false, jsii.String("hive"))
+	codeBucket := param(stack, "CodeBucket", "Our public bucket with the proxy's code (same region as this stack).", false, nil)
 
 	// --- the proxy ---
 	logs := awslogs.NewLogGroup(stack, jsii.String("ProxyLogs"), &awslogs.LogGroupProps{
@@ -62,14 +58,14 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 		Runtime:      awslambda.Runtime_PROVIDED_AL2023(),
 		Architecture: awslambda.Architecture_ARM_64(),
 		Handler:      jsii.String("bootstrap"),
-		Code:         awslambda.Code_FromAsset(jsii.String(ProxyCodeDir()), nil),
+		Code:         awslambda.Code_FromBucketV2(awss3.Bucket_FromBucketName(stack, jsii.String("Code"), codeBucket.ValueAsString()), jsii.String(CodeKey), nil),
 		MemorySize:   jsii.Number(256),
 		// Requests can be held while the owner decides (up to MAX_HOLD_S), plus the answer.
 		Timeout:  awscdk.Duration_Minutes(jsii.Number(6)),
 		LogGroup: logs,
 		Environment: &map[string]*string{
 			"UPSTREAM_BASE_URL": upstream.ValueAsString(),
-			"PROVIDER":          jsii.String("hive"),
+			"PROVIDER":          provider.ValueAsString(),
 			"INGEST_URL":        awscdk.Fn_Join(jsii.String(""), &[]*string{platformAPI.ValueAsString(), jsii.String("/v1/events")}),
 			"RULES_URL":         awscdk.Fn_Join(jsii.String(""), &[]*string{platformAPI.ValueAsString(), jsii.String("/v1/rules")}),
 			"AQ_API_KEY":        platformKey.ValueAsString(),
@@ -97,15 +93,30 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	role.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 		Sid: jsii.String("FindAiApps"),
 		Actions: jsii.Strings(
-			"lambda:ListFunctions", "lambda:GetFunctionConfiguration",
+			"lambda:ListFunctions", "lambda:GetFunctionConfiguration", "lambda:ListAliases", "lambda:ListVersionsByFunction",
+			"ecs:ListClusters", "ecs:ListServices", "ecs:DescribeServices", "ecs:DescribeTaskDefinition", "ecs:ListTaskDefinitions",
 			"iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:GetRolePolicy",
 		),
 		Resources: jsii.Strings("*"),
 	}))
 	role.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
-		Sid:       jsii.String("PointAppsAtProxy"),
-		Actions:   jsii.Strings("lambda:UpdateFunctionConfiguration"),
+		// Change an app's AI address, or go back to an earlier version of it. A
+		// Lambda alias and an ECS service need a new version for a new setting.
+		// We cannot upload code: there is no permission for that here.
+		Sid: jsii.String("PointAppsAtProxyAndRollBack"),
+		Actions: jsii.Strings(
+			"lambda:UpdateFunctionConfiguration", "lambda:PublishVersion", "lambda:UpdateAlias",
+			"ecs:RegisterTaskDefinition", "ecs:TagResource", "ecs:UpdateService",
+		),
 		Resources: jsii.Strings("*"),
+	}))
+	role.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+		// A new ECS revision keeps the roles the service already has; AWS asks
+		// for this permission to hand them over, and only to ECS containers.
+		Sid:        jsii.String("KeepContainerRoles"),
+		Actions:    jsii.Strings("iam:PassRole"),
+		Resources:  jsii.Strings("*"),
+		Conditions: &map[string]interface{}{"StringEquals": map[string]interface{}{"iam:PassedToService": "ecs-tasks.amazonaws.com"}},
 	}))
 	role.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 		Sid:       jsii.String("ReadThisStack"),
@@ -117,15 +128,6 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 		Actions:   jsii.Strings("servicequotas:GetServiceQuota", "pricing:GetProducts"),
 		Resources: jsii.Strings("*"),
 	}))
-
-	// --- sample requests bucket ---
-	awss3.NewBucket(stack, jsii.String("Samples"), &awss3.BucketProps{
-		Encryption:        awss3.BucketEncryption_S3_MANAGED,
-		BlockPublicAccess: awss3.BlockPublicAccess_BLOCK_ALL(),
-		EnforceSSL:        jsii.Bool(true),
-		RemovalPolicy:     awscdk.RemovalPolicy_DESTROY,
-		LifecycleRules:    &[]*awss3.LifecycleRule{{Expiration: awscdk.Duration_Days(jsii.Number(30))}},
-	})
 
 	// The function URL ends with "/"; apps use <url>s/<secret> as their base.
 	awscdk.NewCfnOutput(stack, jsii.String("ProxyBaseUrl"), &awscdk.CfnOutputProps{

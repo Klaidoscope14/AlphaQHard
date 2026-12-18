@@ -10,8 +10,43 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Version label of the copied calls a cost test makes. They are real spending,
+/// but not part of any release.
+pub const TEST_VERSION: &str = "cost-test";
+
+/// An agent repeating itself: same tool, same input, same result.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoopInfo {
+    /// Fingerprint of the conversation and the repeated step.
+    pub id: String,
+    /// Name of the repeated tool (several if the loop has several steps).
+    pub tool: String,
+    /// How many times in a row, so far.
+    pub repeats: u32,
+    /// Whether this call was refused because of it.
+    #[serde(default)]
+    pub cut: bool,
+}
+
+/// Where a call sits in its conversation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationInfo {
+    /// Fingerprint of the app, the user and the first question.
+    pub id: String,
+    /// Answers the conversation already had: 0 on its first call.
+    pub step: u32,
+}
+
+/// Marks a call the proxy copied for a cost test.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestInfo {
+    pub id: String,
+    /// Event id of the app's own call that was copied.
+    pub copy_of: String,
+}
+
 /// One AI request, as counted by the proxy.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct UsageEvent {
     /// Unique per request; used to ignore duplicates.
     pub event_id: String,
@@ -41,6 +76,17 @@ pub struct UsageEvent {
     /// Why the answer ended, as the provider reported it ("stop", "length", ...).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish_reason: Option<String>,
+    /// Set from the second time an agent does exactly the same thing.
+    #[serde(default, rename = "loop", skip_serializing_if = "Option::is_none")]
+    pub loop_info: Option<LoopInfo>,
+    /// Set on calls copied for a cost test.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test: Option<TestInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<ConversationInfo>,
+    /// The model the app asked for, if the owner's switch replaced it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switched_from: Option<String>,
 }
 
 /// Token counts reported by the provider.
@@ -106,6 +152,46 @@ pub enum AppMode {
     Stopped,
 }
 
+/// Repeats that count as a loop, unless the owner chose another number.
+pub const LOOP_REPEATS: u32 = 5;
+
+/// What to do about agents stuck in a loop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoopRule {
+    /// Repeats that count as a loop.
+    pub at: u32,
+    /// Refuse every loop (the owner chose "stop automatically").
+    #[serde(default)]
+    pub cut_all: bool,
+    /// Loops the owner chose to stop, by fingerprint.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cut: Vec<String>,
+}
+
+impl Default for LoopRule {
+    fn default() -> Self {
+        Self { at: LOOP_REPEATS, cut_all: false, cut: vec![] }
+    }
+}
+
+impl LoopRule {
+    pub fn refuses(&self, l: &LoopInfo) -> bool {
+        l.repeats >= self.at && (self.cut_all || self.cut.contains(&l.id))
+    }
+}
+
+/// A running cost test: copy some calls to another model and measure them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestRule {
+    pub id: String,
+    /// Copy only calls to this model.
+    pub from: String,
+    pub model: String,
+    /// Also try a lower answer limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u64>,
+}
+
 /// Rules the proxy applies to one app.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppRule {
@@ -119,6 +205,11 @@ pub struct AppRule {
     /// Short explanation for apps whose calls are held or refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// `None`: the customer's default applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loops: Option<LoopRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test: Option<TestRule>,
 }
 
 /// Everything the proxy needs, fetched from the limit service every few seconds.
@@ -127,6 +218,18 @@ pub struct AppRule {
 pub struct Rules {
     pub generated_ms: u64,
     pub apps: BTreeMap<String, AppRule>,
+    /// Loop rule for apps without their own.
+    #[serde(default)]
+    pub loops: LoopRule,
+}
+
+impl Rules {
+    /// The rule for one app, with the customer's defaults filled in.
+    pub fn for_app(&self, app: &str) -> AppRule {
+        let mut rule = self.apps.get(app).cloned().unwrap_or_default();
+        rule.loops.get_or_insert_with(|| self.loops.clone());
+        rule
+    }
 }
 
 #[cfg(test)]

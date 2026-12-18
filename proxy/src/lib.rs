@@ -7,20 +7,23 @@
 //! use is `https://<proxy>/s/<secret>/a/<app>/<version>/v1`: the secret keeps
 //! strangers out, and the app and version label requests with no code change.
 
+pub mod conversation;
 pub mod events;
 pub mod held;
 pub mod lambda;
+pub mod loops;
 pub mod rules;
 pub mod sse;
+pub mod trial;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use aq_types::{AppMode, AppRule, Usage, UsageEvent};
+use aq_types::{AppMode, AppRule, ConversationInfo, LoopInfo, Usage, UsageEvent};
 use axum::body::{Body, Bytes};
 use std::collections::HashMap;
 
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -50,6 +53,10 @@ const HOLD_GRACE: Duration = Duration::from_secs(15);
 /// While holding, look again at least this often, so the held-calls count
 /// keeps being reported (the limit service forgets counts after ~15 s).
 const HOLD_HEARTBEAT: Duration = Duration::from_secs(5);
+/// Largest request accepted (prompts with images can be several MB).
+const MAX_BODY: usize = 10 * 1024 * 1024;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const SILENCE_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Settings, read from environment variables.
 #[derive(Debug, Clone)]
@@ -112,11 +119,21 @@ pub struct AppState {
     events: EventSender,
     rules: RulesHandle,
     held: HeldCalls,
+    finished_tests: trial::Finished,
 }
 
 /// Builds the proxy's routes; in server mode also starts its background tasks.
 pub fn build(cfg: Config) -> Router {
+    build_with_sender(cfg).0
+}
+
+/// Like `build`, plus the usage sender's task (server mode), so shutdown can
+/// wait until queued usage is sent.
+pub fn build_with_sender(cfg: Config) -> (Router, Option<tokio::task::JoinHandle<()>>) {
     let http = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        // Longest silence allowed; answers may stream for as long as they like.
+        .read_timeout(SILENCE_TIMEOUT)
         .pool_idle_timeout(Duration::from_secs(90))
         .build()
         .expect("http client");
@@ -126,10 +143,11 @@ pub fn build(cfg: Config) -> Router {
         tenant_id: cfg.tenant_id.clone(),
         interval: cfg.rules_interval,
     };
-    let (events, rules) = if cfg.lambda {
+    let (events, rules, sender) = if cfg.lambda {
         (
             events::direct(http.clone(), cfg.ingest_url.clone(), cfg.api_key.clone()),
             rules::lazy(http.clone(), rules_settings),
+            None,
         )
     } else {
         let flush = FlushSettings {
@@ -138,11 +156,12 @@ pub fn build(cfg: Config) -> Router {
             interval: cfg.flush_interval,
             batch_size: cfg.batch_size,
         };
-        (events::start(http.clone(), flush), rules::start(http.clone(), rules_settings))
+        let (events, task) = events::start(http.clone(), flush);
+        (events, rules::start(http.clone(), rules_settings), Some(task))
     };
     let open_routes = cfg.proxy_secret.is_none();
     let held = HeldCalls::new(http.clone(), cfg.held_url.clone(), cfg.api_key.clone(), cfg.tenant_id.clone());
-    let state = AppState { cfg: Arc::new(cfg), http, events, rules, held };
+    let state = AppState { cfg: Arc::new(cfg), http, events, rules, finished_tests: Default::default(), held };
     // OpenAI clients add /chat/completions to whatever base URL they are given.
     let mut router = Router::new()
         .route("/s/{secret}/v1/chat/completions", post(chat_via_path))
@@ -152,7 +171,7 @@ pub fn build(cfg: Config) -> Router {
         // Private network or laptop only: no secret needed.
         router = router.route("/v1/chat/completions", post(chat)).route("/chat/completions", post(chat));
     }
-    router.with_state(state)
+    (router.layer(DefaultBodyLimit::max(MAX_BODY)).with_state(state), sender)
 }
 
 /// Checks the secret in the path and turns path labels into label headers.
@@ -191,6 +210,12 @@ struct Pending {
     end_user: Option<String>,
     model: String,
     streamed: bool,
+    event_id: String,
+    loop_info: Option<LoopInfo>,
+    conversation: Option<ConversationInfo>,
+    switched_from: Option<String>,
+    /// A copied call for a cost test, if one is running.
+    copy: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Pending {
@@ -203,7 +228,7 @@ impl Pending {
             warn!(model = %self.model, "provider answer had no token usage");
         }
         self.state.events.send(UsageEvent {
-            event_id: uuid::Uuid::new_v4().to_string(),
+            event_id: self.event_id,
             tenant_id: self.state.cfg.tenant_id.clone(),
             app: self.app,
             version: self.version,
@@ -216,8 +241,17 @@ impl Pending {
             streamed: self.streamed,
             ts_ms: self.ts_ms,
             finish_reason,
+            loop_info: self.loop_info,
+            test: None,
+            conversation: self.conversation,
+            switched_from: self.switched_from,
         })
         .await;
+        // Lambda stops between requests, so the copy must end within this one.
+        // Elsewhere it finishes by itself.
+        if let Some(copy) = self.copy.filter(|_| self.state.cfg.lambda) {
+            let _ = copy.await;
+        }
     }
 }
 
@@ -238,32 +272,57 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
     let label = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
     let app = label(HDR_APP).unwrap_or_else(|| state.cfg.default_app.clone());
 
+    let salt = state.cfg.proxy_secret.as_deref().unwrap_or(&state.cfg.tenant_id);
+    let mut pending = Pending {
+        version: label(HDR_VERSION).unwrap_or_else(|| state.cfg.default_version.clone()),
+        end_user: label(HDR_USER),
+        app: app.clone(),
+        state: state.clone(),
+        started,
+        ts_ms,
+        model: model.clone(),
+        streamed,
+        event_id: uuid::Uuid::new_v4().to_string(),
+        loop_info: parsed.as_ref().and_then(|v| loops::find(v, salt)),
+        conversation: None,
+        switched_from: None,
+        copy: None,
+    };
+
+    pending.conversation =
+        parsed.as_ref().and_then(|v| conversation::find(v, salt, &app, pending.end_user.as_deref()));
+
     // Apply the owner's rules: wait while held, refuse when stopped.
     let rule = match wait_for_go(&state, &app, started).await {
         Ok(rule) => rule,
         Err(message) => {
-            let p = Pending {
-                version: label(HDR_VERSION).unwrap_or_else(|| state.cfg.default_version.clone()),
-                end_user: label(HDR_USER),
-                app,
-                state: state.clone(),
-                started,
-                ts_ms,
-                model,
-                streamed,
-            };
+            // The budget stopped it, not the loop guard.
+            pending.loop_info = None;
             // Marked so the log can tell it from a provider's own 429 (rate limit).
-            p.record_with(429, None, Some(BUDGET_REFUSED.to_string())).await;
+            pending.record_with(429, None, Some(BUDGET_REFUSED.to_string())).await;
             return budget_refusal(&message);
         }
     };
+    if let Some(l) = pending.loop_info.as_mut().filter(|l| rule.loops.as_ref().is_some_and(|r| r.refuses(l))) {
+        l.cut = true;
+        let answer = loop_refusal(l);
+        pending.record(400, None).await;
+        return answer;
+    }
 
     // Owner-approved model switch.
     let mut switched = None;
     if let (Some(to), Some(v)) = (rule.model_switch.get(&model), parsed.as_mut()) {
         v["model"] = json!(to);
         switched = Some(format!("{model} -> {to}"));
+        pending.switched_from = Some(model.clone());
         model = to.clone();
+    }
+    pending.model = model;
+    if let (Some(test), Some(v)) = (&rule.test, parsed.as_ref()) {
+        let original =
+            trial::Original { event_id: pending.event_id.clone(), app, end_user: pending.end_user.clone() };
+        pending.copy = trial::start(&state, test, v, &headers, original);
     }
 
     let out_body = match parsed.as_mut() {
@@ -275,17 +334,6 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
             Bytes::from(serde_json::to_vec(v).unwrap_or_else(|_| body.to_vec()))
         }
         _ => body,
-    };
-
-    let pending = Pending {
-        app,
-        version: label(HDR_VERSION).unwrap_or_else(|| state.cfg.default_version.clone()),
-        end_user: label(HDR_USER),
-        state: state.clone(),
-        started,
-        ts_ms,
-        model,
-        streamed,
     };
 
     let url = format!("{}/chat/completions", state.cfg.upstream_base.trim_end_matches('/'));
@@ -330,8 +378,20 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         let parsed = serde_json::from_slice::<Value>(&bytes).ok();
         let usage = parsed.as_ref().and_then(|v| v.get("usage").and_then(Usage::from_openai));
         let reason = parsed.as_ref().and_then(sse::finish_reason);
-        pending.record_with(status.as_u16(), usage, reason).await;
-        let mut resp = Response::new(Body::from(bytes));
+        let body = if state.cfg.lambda && pending.copy.is_some() {
+            // Hand over the answer first, then finish measuring the copy.
+            let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(1);
+            tokio::spawn(async move {
+                let _ = tx.send(Ok(bytes)).await;
+                pending.record_with(status.as_u16(), usage, reason).await;
+                drop(tx);
+            });
+            Body::from_stream(ReceiverStream::new(rx))
+        } else {
+            pending.record_with(status.as_u16(), usage, reason).await;
+            Body::from(bytes)
+        };
+        let mut resp = Response::new(body);
         *resp.status_mut() = status;
         *resp.headers_mut() = resp_headers;
         resp
@@ -411,6 +471,21 @@ fn budget_refusal(message: &str) -> Response {
     (
         StatusCode::TOO_MANY_REQUESTS,
         Json(json!({"error": {"message": message, "type": "budget_limit", "code": "aq_budget_reached"}})),
+    )
+        .into_response()
+}
+
+/// Error for a call that is part of a loop. Code 400 and the header keep OpenAI
+/// SDKs from trying again by themselves.
+fn loop_refusal(l: &LoopInfo) -> Response {
+    let message = format!(
+        "stopped: this agent called {} {} times in a row with the same input and got the same result",
+        l.tool, l.repeats
+    );
+    (
+        StatusCode::BAD_REQUEST,
+        [("x-should-retry", "false")],
+        Json(json!({"error": {"message": message, "type": "agent_loop", "code": "aq_loop_stopped"}})),
     )
         .into_response()
 }
