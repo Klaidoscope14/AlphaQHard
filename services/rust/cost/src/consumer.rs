@@ -3,7 +3,9 @@
 //!
 //! Each event is applied exactly once: the event is marked "costed" in the
 //! same transaction that adds it to the totals, so re-reading the stream
-//! (e.g. after a restart) changes nothing.
+//! (e.g. after a restart) changes nothing. Events are counted up to about 96
+//! to a transaction (see `batch`); a batch with an event already counted is
+//! refused whole and counted again one event at a time.
 //!
 //! Only the copy holding the lease reads. It saves how far it got in each
 //! shard, so a restart or takeover continues there instead of re-reading a day.
@@ -20,6 +22,8 @@ use aws_sdk_dynamodbstreams::types::{AttributeValue as StreamValue, OperationTyp
 use tracing::{debug, info, warn};
 
 use aq_store::prices::PriceBook;
+
+use crate::batch::{self, Batch, Priced};
 
 /// Loops are forgotten this long after their last call.
 const LOOP_KEEP_DAYS: u64 = 7;
@@ -149,6 +153,7 @@ impl Consumer {
             let Some(current) = iterator.clone() else { continue };
             match self.streams.get_records().shard_iterator(current).limit(1000).send().await {
                 Ok(out) => {
+                    let mut events = Vec::new();
                     for record in out.records() {
                         if record.event_name() != Some(&OperationType::Insert) {
                             continue;
@@ -158,8 +163,9 @@ impl Consumer {
                             warn!("stream record is not a usage event");
                             continue;
                         };
-                        self.apply(&ev).await?;
+                        events.push(ev);
                     }
+                    self.apply_all(&events).await?;
                     if let Some(last) = out.records().last().and_then(|r| r.dynamodb()) {
                         if let Some(seq) = last.sequence_number() {
                             self.save_position(id, seq).await?;
@@ -184,82 +190,102 @@ impl Consumer {
         Ok(lag_s)
     }
 
+    /// Prices events and adds them to the totals, each once, in batches.
+    pub async fn apply_all(&self, events: &[UsageEvent]) -> anyhow::Result<()> {
+        let mut books = HashMap::new();
+        for ev in events {
+            if !books.contains_key(&ev.tenant_id) {
+                books.insert(ev.tenant_id.clone(), self.prices.of(&ev.tenant_id).await);
+            }
+        }
+        for b in batch::split(events, |e| batch::price(&books[&e.tenant_id], e)) {
+            if self.write(&b).await? == Applied::AlreadyCounted {
+                // Read again after a restart or takeover: find which are new.
+                debug!(events = b.events.len(), "batch partly counted before; counting one by one");
+                for (ev, _) in &b.events {
+                    self.apply(ev).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Prices one event and adds it to the totals, once.
     pub async fn apply(&self, ev: &UsageEvent) -> anyhow::Result<Applied> {
         let prices = self.prices.of(&ev.tenant_id).await;
-        let cost = prices.cost_nusd(&ev.provider, &ev.model, &ev.usage);
-        // What the same tokens would have cost on the model the app asked for.
-        let saved: i128 = match (cost, &ev.switched_from) {
-            (Some(now), Some(from)) => prices.cost_nusd(&ev.provider, from, &ev.usage).map_or(0, |was| was as i128 - now as i128),
-            _ => 0,
-        };
-        let cut = ev.loop_info.as_ref().is_some_and(|l| l.cut);
+        let mut b = Batch::default();
+        b.add(ev, batch::price(&prices, ev));
+        self.write(&b).await
+    }
+
+    /// One transaction: every event marked counted, and every total added.
+    async fn write(&self, b: &Batch<'_>) -> anyhow::Result<Applied> {
         let n = |v: u64| AttributeValue::N(v.to_string());
         let s = |v: &str| AttributeValue::S(v.to_string());
-        let minute = ev.ts_ms / 60_000;
-
-        let mark_event = Update::builder()
-            .table_name(aq_store::USAGE_EVENTS)
-            .key("pk", s(&ev.tenant_id))
-            .key("sk", s(&aq_store::event_sort_key(ev)))
-            // Placeholder names avoid clashes with DynamoDB's reserved words.
-            .update_expression("SET #cost = :c, #priced = :p, #costed = :t")
-            .condition_expression("attribute_exists(pk) AND attribute_not_exists(#costed)")
-            .expression_attribute_names("#cost", "cost_nusd")
-            .expression_attribute_names("#priced", "priced")
-            .expression_attribute_names("#costed", "costed")
-            .expression_attribute_values(":c", n(cost.unwrap_or(0)))
-            .expression_attribute_values(":p", AttributeValue::Bool(cost.is_some()))
-            .expression_attribute_values(":t", AttributeValue::Bool(true))
-            .build()?;
-        let add_to_minute = Update::builder()
-            .table_name(aq_store::COST_BY_MINUTE)
-            .key("pk", s(&ev.tenant_id))
-            .key("sk", s(&format!("MIN#{minute:010}#{}#{}#{}", ev.app, ev.version, ev.model)))
-            .update_expression(
-                "ADD #cost :c, #req :one, #in :in, #out :out, #unpriced :up, #saved :saved, #sw :sw, #cuts :cuts \
-                 SET #app = :app, #ver = :ver, #model = :model, #minute = :min",
-            )
-            .expression_attribute_names("#cost", "cost_nusd")
-            .expression_attribute_names("#req", "requests")
-            .expression_attribute_names("#in", "input_tokens")
-            .expression_attribute_names("#out", "output_tokens")
-            .expression_attribute_names("#unpriced", "unpriced")
-            .expression_attribute_names("#app", "app")
-            .expression_attribute_names("#ver", "version")
-            .expression_attribute_names("#model", "model")
-            .expression_attribute_names("#minute", "minute")
-            .expression_attribute_names("#saved", "saved_nusd")
-            .expression_attribute_names("#sw", "switched")
-            .expression_attribute_names("#cuts", "loop_cuts")
-            .expression_attribute_values(":saved", AttributeValue::N(saved.to_string()))
-            .expression_attribute_values(":sw", n(u64::from(ev.switched_from.is_some() && ev.status < 400)))
-            .expression_attribute_values(":cuts", n(u64::from(cut)))
-            .expression_attribute_values(":c", n(cost.unwrap_or(0)))
-            .expression_attribute_values(":one", n(1))
-            .expression_attribute_values(":in", n(ev.usage.input_tokens))
-            .expression_attribute_values(":out", n(ev.usage.output_tokens))
-            .expression_attribute_values(":up", n(u64::from(cost.is_none())))
-            .expression_attribute_values(":app", s(&ev.app))
-            .expression_attribute_values(":ver", s(&ev.version))
-            .expression_attribute_values(":model", s(&ev.model))
-            .expression_attribute_values(":min", n(minute))
-            .build()?;
-
-        let mut write = self
-            .db
-            .transact_write_items()
-            .transact_items(TransactWriteItem::builder().update(mark_event).build())
-            .transact_items(TransactWriteItem::builder().update(add_to_minute).build());
-        if let Some(l) = &ev.loop_info {
+        let mut items = Vec::with_capacity(b.items());
+        for (ev, p) in &b.events {
+            let Priced { cost, .. } = *p;
+            let mark = Update::builder()
+                .table_name(aq_store::USAGE_EVENTS)
+                .key("pk", s(&ev.tenant_id))
+                .key("sk", s(&aq_store::event_sort_key(ev)))
+                // Placeholder names avoid clashes with DynamoDB's reserved words.
+                .update_expression("SET #cost = :c, #priced = :p, #costed = :t")
+                .condition_expression("attribute_exists(pk) AND attribute_not_exists(#costed)")
+                .expression_attribute_names("#cost", "cost_nusd")
+                .expression_attribute_names("#priced", "priced")
+                .expression_attribute_names("#costed", "costed")
+                .expression_attribute_values(":c", n(cost.unwrap_or(0)))
+                .expression_attribute_values(":p", AttributeValue::Bool(cost.is_some()))
+                .expression_attribute_values(":t", AttributeValue::Bool(true))
+                .build()?;
+            items.push(TransactWriteItem::builder().update(mark).build());
+        }
+        for ((tenant, sk), m) in &b.minutes {
+            let update = Update::builder()
+                .table_name(aq_store::COST_BY_MINUTE)
+                .key("pk", s(tenant))
+                .key("sk", s(sk))
+                .update_expression(
+                    "ADD #cost :c, #req :req, #in :in, #out :out, #unpriced :up, #saved :saved, #sw :sw, #cuts :cuts \
+                     SET #app = :app, #ver = :ver, #model = :model, #minute = :min",
+                )
+                .expression_attribute_names("#cost", "cost_nusd")
+                .expression_attribute_names("#req", "requests")
+                .expression_attribute_names("#in", "input_tokens")
+                .expression_attribute_names("#out", "output_tokens")
+                .expression_attribute_names("#unpriced", "unpriced")
+                .expression_attribute_names("#app", "app")
+                .expression_attribute_names("#ver", "version")
+                .expression_attribute_names("#model", "model")
+                .expression_attribute_names("#minute", "minute")
+                .expression_attribute_names("#saved", "saved_nusd")
+                .expression_attribute_names("#sw", "switched")
+                .expression_attribute_names("#cuts", "loop_cuts")
+                .expression_attribute_values(":saved", AttributeValue::N(m.saved.to_string()))
+                .expression_attribute_values(":sw", n(m.switched))
+                .expression_attribute_values(":cuts", n(m.cuts))
+                .expression_attribute_values(":c", n(m.cost))
+                .expression_attribute_values(":req", n(m.requests))
+                .expression_attribute_values(":in", n(m.input))
+                .expression_attribute_values(":out", n(m.output))
+                .expression_attribute_values(":up", n(m.unpriced))
+                .expression_attribute_values(":app", s(&m.app))
+                .expression_attribute_values(":ver", s(&m.version))
+                .expression_attribute_values(":model", s(&m.model))
+                .expression_attribute_values(":min", n(m.minute))
+                .build()?;
+            items.push(TransactWriteItem::builder().update(update).build());
+        }
+        for ((tenant, sk), l) in &b.loops {
             // What an agent has spent repeating itself.
             let update = Update::builder()
                 .table_name(aq_store::LOOPS)
-                .key("pk", s(&ev.tenant_id))
-                .key("sk", s(&format!("LOOP#{}", l.id)))
+                .key("pk", s(tenant))
+                .key("sk", s(sk))
                 .update_expression(
                     "SET #app = :app, #ver = :ver, #tool = :tool, #rep = :rep, #last = :ts, #ttl = :ttl, \
-                     #first = if_not_exists(#first, :ts) ADD #cost :c, #calls :calls, #cuts :cuts",
+                     #first = if_not_exists(#first, :first) ADD #cost :c, #calls :calls, #cuts :cuts",
                 )
                 .expression_attribute_names("#app", "app")
                 .expression_attribute_names("#ver", "version")
@@ -271,40 +297,42 @@ impl Consumer {
                 .expression_attribute_names("#cost", "cost_nusd")
                 .expression_attribute_names("#calls", "calls")
                 .expression_attribute_names("#cuts", "cuts")
-                .expression_attribute_values(":app", s(&ev.app))
-                .expression_attribute_values(":ver", s(&ev.version))
+                .expression_attribute_values(":app", s(&l.app))
+                .expression_attribute_values(":ver", s(&l.version))
                 .expression_attribute_values(":tool", s(&l.tool))
                 .expression_attribute_values(":rep", n(l.repeats.into()))
-                .expression_attribute_values(":ts", n(ev.ts_ms))
-                .expression_attribute_values(":ttl", n(ev.ts_ms / 1000 + LOOP_KEEP_DAYS * 86_400))
-                .expression_attribute_values(":c", n(cost.unwrap_or(0)))
-                .expression_attribute_values(":calls", n(u64::from(!l.cut)))
-                .expression_attribute_values(":cuts", n(u64::from(l.cut)))
+                .expression_attribute_values(":ts", n(l.last_ms))
+                .expression_attribute_values(":first", n(l.first_ms))
+                .expression_attribute_values(":ttl", n(l.last_ms / 1000 + LOOP_KEEP_DAYS * 86_400))
+                .expression_attribute_values(":c", n(l.cost))
+                .expression_attribute_values(":calls", n(l.calls))
+                .expression_attribute_values(":cuts", n(l.cuts))
                 .build()?;
-            write = write.transact_items(TransactWriteItem::builder().update(update).build());
+            items.push(TransactWriteItem::builder().update(update).build());
         }
-        if let Some(t) = &ev.test {
+        for ((tenant, sk), t) in &b.tests {
             let update = Update::builder()
                 .table_name(aq_store::COST_TESTS)
-                .key("pk", s(&ev.tenant_id))
-                .key("sk", s(&format!("TEST#{}", t.id)))
-                .update_expression("ADD #spent :c, #done :one")
+                .key("pk", s(tenant))
+                .key("sk", s(sk))
+                .update_expression("ADD #spent :c, #done :done")
                 .expression_attribute_names("#spent", "spent_nusd")
                 .expression_attribute_names("#done", "finished")
-                .expression_attribute_values(":c", n(cost.unwrap_or(0)))
-                .expression_attribute_values(":one", n(1))
+                .expression_attribute_values(":c", n(t.spent))
+                .expression_attribute_values(":done", n(t.finished))
                 .build()?;
-            write = write.transact_items(TransactWriteItem::builder().update(update).build());
+            items.push(TransactWriteItem::builder().update(update).build());
         }
-        let result = write.send().await;
+        let result = self.db.transact_write_items().set_transact_items(Some(items)).send().await;
         match result {
             Ok(_) => {
-                info!(model = %ev.model, cost_nusd = cost.unwrap_or(0), priced = cost.is_some(), "event costed");
+                let cost: u64 = b.events.iter().map(|(_, p)| p.cost.unwrap_or(0)).sum();
+                info!(events = b.events.len(), rows = b.minutes.len(), cost_nusd = cost, "events costed");
                 Ok(Applied::Added)
             }
             Err(SdkError::ServiceError(e))
                 if matches!(e.err(), TransactWriteItemsError::TransactionCanceledException(c)
-                    if c.cancellation_reasons().first().and_then(|r| r.code()) == Some("ConditionalCheckFailed")) =>
+                    if c.cancellation_reasons().iter().any(|r| r.code() == Some("ConditionalCheckFailed"))) =>
             {
                 Ok(Applied::AlreadyCounted)
             }

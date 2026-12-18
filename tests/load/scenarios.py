@@ -141,7 +141,7 @@ def totals(events: list[dict]) -> dict[tuple[str, str, int], list[int]]:
         k = (e["tenant_id"], e["app"], e["ts_ms"] // 60_000)
         row = out.setdefault(k, [0, 0])
         row[0] += 1
-        row[1] += cost_nusd(e["model"], e["input_tokens"], e["output_tokens"])
+        row[1] += cost_nusd(e["model"], e["input_tokens"], e["output_tokens"], e.get("cached_tokens", 0))
     return out
 
 
