@@ -46,7 +46,7 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	externalID := param(stack, "ExternalId", "Secret that only our platform knows; required to use the role.", true, nil)
 	platformAcc := param(stack, "PlatformAccountId", "Our AWS account id, which may borrow the role.", false, nil)
 	platformAPI := param(stack, "PlatformApiUrl", "Our platform's API address (usage and rules).", false, nil)
-	platformKey := param(stack, "PlatformApiKey", "Key the proxy uses to send usage numbers to our platform.", true, nil)
+	platformKey := param(stack, "PlatformApiKey", "Your own key: the proxy sends usage numbers and fetches your rules with it.", true, nil)
 	proxySecret := param(stack, "ProxySecret", "Secret part of the proxy address, so strangers cannot use it.", true, nil)
 	upstream := param(stack, "UpstreamBaseUrl", "Your AI provider's OpenAI-compatible base URL.", false,
 		jsii.String("https://api-cdn.thehive.ai/api/v3"))

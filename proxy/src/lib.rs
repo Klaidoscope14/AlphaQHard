@@ -19,7 +19,7 @@ use aq_types::{AppMode, AppRule, Usage, UsageEvent};
 use axum::body::{Body, Bytes};
 use std::collections::HashMap;
 
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -43,6 +43,10 @@ const HDR_OVERHEAD: &str = "x-aq-overhead-us";
 const HDR_SWITCHED: &str = "x-aq-model-switched";
 /// How long past the hold deadline to wait for the owner's default to apply.
 const HOLD_GRACE: Duration = Duration::from_secs(15);
+/// Largest request accepted (prompts with images can be several MB).
+const MAX_BODY: usize = 10 * 1024 * 1024;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const SILENCE_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Settings, read from environment variables.
 #[derive(Debug, Clone)]
@@ -104,7 +108,16 @@ pub struct AppState {
 
 /// Builds the proxy's routes; in server mode also starts its background tasks.
 pub fn build(cfg: Config) -> Router {
+    build_with_sender(cfg).0
+}
+
+/// Like `build`, plus the usage sender's task (server mode), so shutdown can
+/// wait until queued usage is sent.
+pub fn build_with_sender(cfg: Config) -> (Router, Option<tokio::task::JoinHandle<()>>) {
     let http = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        // Longest silence allowed; answers may stream for as long as they like.
+        .read_timeout(SILENCE_TIMEOUT)
         .pool_idle_timeout(Duration::from_secs(90))
         .build()
         .expect("http client");
@@ -114,10 +127,11 @@ pub fn build(cfg: Config) -> Router {
         tenant_id: cfg.tenant_id.clone(),
         interval: cfg.rules_interval,
     };
-    let (events, rules) = if cfg.lambda {
+    let (events, rules, sender) = if cfg.lambda {
         (
             events::direct(http.clone(), cfg.ingest_url.clone(), cfg.api_key.clone()),
             rules::lazy(http.clone(), rules_settings),
+            None,
         )
     } else {
         let flush = FlushSettings {
@@ -126,7 +140,8 @@ pub fn build(cfg: Config) -> Router {
             interval: cfg.flush_interval,
             batch_size: cfg.batch_size,
         };
-        (events::start(http.clone(), flush), rules::start(http.clone(), rules_settings))
+        let (events, task) = events::start(http.clone(), flush);
+        (events, rules::start(http.clone(), rules_settings), Some(task))
     };
     let open_routes = cfg.proxy_secret.is_none();
     let state = AppState { cfg: Arc::new(cfg), http, events, rules };
@@ -139,7 +154,7 @@ pub fn build(cfg: Config) -> Router {
         // Private network or laptop only: no secret needed.
         router = router.route("/v1/chat/completions", post(chat)).route("/chat/completions", post(chat));
     }
-    router.with_state(state)
+    (router.layer(DefaultBodyLimit::max(MAX_BODY)).with_state(state), sender)
 }
 
 /// Checks the secret in the path and turns path labels into label headers.

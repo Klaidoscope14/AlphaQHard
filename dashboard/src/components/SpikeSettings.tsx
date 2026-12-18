@@ -3,6 +3,8 @@
 // How long a rise must last before the spike detector alerts, per app.
 
 import { useCallback, useEffect, useState } from "react";
+import { useAdmin } from "@/components/Me";
+import { Section } from "@/components/ui";
 import { postJSON } from "@/lib/types";
 
 type Setting = { wait_minutes: number; min_usd_per_min: number };
@@ -14,7 +16,7 @@ export default function SpikeSettings() {
   const [msg, setMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const r = await fetch("/api/ai/settings?tenant=dev", { cache: "no-store" });
+    const r = await fetch("/api/ai/settings", { cache: "no-store" });
     if (!r.ok) return;
     const b = await r.json();
     setDefaults(b.defaults);
@@ -29,7 +31,7 @@ export default function SpikeSettings() {
     e.preventDefault();
     setMsg(null);
     try {
-      await postJSON("/api/ai/settings", { tenant: "dev", ...form }, "PUT");
+      await postJSON("/api/ai/settings", { ...form }, "PUT");
       setMsg("Saved");
       load();
     } catch (err) {
@@ -37,15 +39,18 @@ export default function SpikeSettings() {
     }
   }
 
-  const field = "rounded border border-zinc-300 bg-transparent px-2 py-1 dark:border-zinc-700";
+  const admin = useAdmin();
   return (
-    <section className="mt-8 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-      <h2 className="mb-1 font-medium">Spike alerts</h2>
-      <p className="mb-3 text-sm text-zinc-500">
-        Alert when spending very probably changed (Bayesian change-point detection) and has stayed above its expected range for
-        this many minutes.
+    <Section
+      label="Spike alerts"
+      intro={
+        <>
+          Alert when spending has very probably changed and has stayed above its expected range for this many minutes.
         {defaults && ` Default: ${defaults.wait_minutes} minutes.`}
-      </p>
+        </>
+      }
+    >
+      <div className="card">
       {Object.keys(apps).length > 0 && (
         <ul className="mb-3 text-sm">
           {Object.entries(apps).map(([app, s]) => (
@@ -55,24 +60,26 @@ export default function SpikeSettings() {
           ))}
         </ul>
       )}
-      <form onSubmit={save} className="flex flex-wrap items-end gap-3 text-sm">
+      {admin && <form onSubmit={save} className="flex flex-wrap items-end gap-3 text-sm">
         <label className="flex flex-col gap-1">
           App (* = every app)
-          <input className={field} value={form.app} onChange={(e) => setForm({ ...form, app: e.target.value })} required />
+          <input className="field" value={form.app} onChange={(e) => setForm({ ...form, app: e.target.value })} required />
         </label>
         <label className="flex flex-col gap-1">
           Wait (minutes)
-          <input className={field} type="number" min={1} max={60} value={form.wait_minutes} onChange={(e) => setForm({ ...form, wait_minutes: Number(e.target.value) })} />
+          <input className="field" type="number" min={1} max={60} value={form.wait_minutes} onChange={(e) => setForm({ ...form, wait_minutes: Number(e.target.value) })} />
         </label>
         <label className="flex flex-col gap-1">
           Ignore below ($/min)
-          <input className={field} type="number" min={0} step="any" value={form.min_usd_per_min} onChange={(e) => setForm({ ...form, min_usd_per_min: Number(e.target.value) })} />
+          <input className="field" type="number" min={0} step="any" value={form.min_usd_per_min} onChange={(e) => setForm({ ...form, min_usd_per_min: Number(e.target.value) })} />
         </label>
-        <button type="submit" className="rounded bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700">
+        <button type="submit" className="btn btn-main">
           Save
         </button>
-        {msg && <span className="text-zinc-500">{msg}</span>}
-      </form>
-    </section>
+        {msg && <span className="text-muted">{msg}</span>}
+      </form>}
+      {!admin && Object.keys(apps).length === 0 && <p className="text-sm text-muted">Every app uses the default.</p>}
+      </div>
+    </Section>
   );
 }

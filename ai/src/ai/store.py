@@ -14,7 +14,7 @@ SETTINGS = "detection_settings"
 _client = None
 
 
-def _db():
+def db():
     """Created on first use, so importing this module needs no AWS credentials."""
     global _client
     if _client is None:
@@ -27,14 +27,18 @@ def _db():
 
 
 def put(table: str, tenant: str, key: str, data: dict) -> None:
-    _db().put_item(TableName=table, Item={"pk": {"S": tenant}, "sk": {"S": key}, "data": {"S": json.dumps(data)}})
+    db().put_item(TableName=table, Item={"pk": {"S": tenant}, "sk": {"S": key}, "data": {"S": json.dumps(data)}})
+
+
+def delete(table: str, tenant: str, key: str) -> None:
+    db().delete_item(TableName=table, Key={"pk": {"S": tenant}, "sk": {"S": key}})
 
 
 def all_items(table: str, tenant: str) -> dict[str, dict]:
     out, start = {}, None
     while True:
         kw = {"ExclusiveStartKey": start} if start else {}
-        page = _db().query(
+        page = db().query(
             TableName=table,
             KeyConditionExpression="pk = :pk",
             ExpressionAttributeValues={":pk": {"S": tenant}},

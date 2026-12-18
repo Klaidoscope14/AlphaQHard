@@ -1,7 +1,8 @@
 # Builds one Go service (SERVICE = control | notification | optimisation | account).
-FROM golang:1.26-bookworm AS build
+FROM golang:1.26.12-bookworm AS build
 ARG SERVICE
 WORKDIR /src
+COPY services/go/kit /kit
 COPY services/go/${SERVICE} ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /service .
 

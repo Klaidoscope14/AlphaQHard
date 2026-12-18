@@ -312,7 +312,7 @@ Guards: the agent's tools are read-only; every number in its answer is checked a
 
 | Phase | Focus | Main work |
 |---|---|---|
-| **6. Production-safe** | Reliability | 2+ proxy copies, fail-open, automated tests, security review, drift detection |
+| **6. Production-safe** (built 18 Dec, not yet deployed) | Reliability and security | Per-customer keys, Cognito sign-in with roles, two copies with leases, health checks and clean shutdown, drift detection with Reconnect, alarms, backups, CI with audits, end-to-end and load tests, redesigned dashboard, threat model (`docs/threat-model.md`) |
 | **7. Complete the features** | Full PRD | Loop detector, pre-launch check, code rollback, ECS/EKS discovery, SageMaker forecast, Kinesis + Athena + OpenSearch, GPU "Launch for me" |
 | **8. First customers** | Proof people pay | 3–5 trial companies, pricing tests, onboarding feedback |
 | **9. Scale** | Enterprise | More regions, Slack/Teams apps, on-premise edition (EKS Anywhere), compliance (e.g. SOC 2) |

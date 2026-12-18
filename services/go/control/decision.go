@@ -13,7 +13,7 @@ type Decision struct {
 	ID         string  `json:"decision_id"`
 	Tenant     string  `json:"tenant"`
 	App        string  `json:"app"`
-	Status     string  `json:"status"` // waiting | continued | stopped
+	Status     string  `json:"status"` // waiting | applying | continued | stopped | lapsed
 	CreatedMs  int64   `json:"created_ms"`
 	DeadlineMs int64   `json:"deadline_ms"`
 	OnTimeout  string  `json:"on_timeout"` // stop | continue
@@ -22,12 +22,23 @@ type Decision struct {
 	ResolvedMs int64   `json:"resolved_ms,omitempty"`
 	ResolvedBy string  `json:"resolved_by,omitempty"` // a user, or "timeout"
 	AddedUSD   float64 `json:"added_usd,omitempty"`
+	// While applying: what was chosen and when, so another copy can finish
+	// the job if this one dies halfway.
+	Choice    string `json:"choice,omitempty"`
+	ClaimedMs int64  `json:"claimed_ms,omitempty"`
 }
 
 const (
 	Waiting   = "waiting"
+	Applying  = "applying"
 	Continued = "continued"
 	Stopped   = "stopped"
+	// Lapsed: the hold ended by itself (e.g. a new day's budget began).
+	Lapsed = "lapsed"
+
+	// A choice still being applied after this long belonged to a copy that died.
+	abandonedAfterMs = 30_000
+	keepDays         = 90
 )
 
 // timeoutAddUSD is how much a timed-out "continue" raises the limit by:
@@ -48,4 +59,9 @@ func defaultAction(d Decision) (status string, addUSD float64) {
 		return Continued, timeoutAddUSD(d.LimitUSD)
 	}
 	return Stopped, 0
+}
+
+// abandoned reports whether whoever was applying this decision has died.
+func abandoned(d Decision, nowMs int64) bool {
+	return d.Status == Applying && nowMs >= d.ClaimedMs+abandonedAfterMs
 }

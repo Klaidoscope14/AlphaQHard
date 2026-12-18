@@ -4,6 +4,7 @@
 // expected range (shaded band) and the last hour of spend per minute.
 
 import { useEffect, useState } from "react";
+import { Section, Tag } from "@/components/ui";
 import { usd } from "@/lib/types";
 
 type Assessment = {
@@ -35,7 +36,7 @@ function Chart({ d }: { d: AppDetection }) {
   const high = y(d.assessment.expected_high_usd_per_min);
   return (
     <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="h-16 w-full" role="img" aria-label="Spend per minute with expected range">
-      <rect x={0} y={high} width={w} height={Math.max(low - high, 1)} className="fill-emerald-500/20" />
+      <rect x={0} y={high} width={w} height={Math.max(low - high, 1)} className="fill-mint" />
       {d.usd_per_min.map((v, i) => (
         <rect
           key={i}
@@ -43,7 +44,7 @@ function Chart({ d }: { d: AppDetection }) {
           y={y(v)}
           width={Math.max(bar - 1, 0.5)}
           height={h - y(v)}
-          className={v > d.assessment.expected_high_usd_per_min ? "fill-red-500" : "fill-blue-600"}
+          className={v > d.assessment.expected_high_usd_per_min ? "fill-red-strong" : "fill-mint-strong"}
         />
       ))}
     </svg>
@@ -57,7 +58,7 @@ export default function SpikePanel() {
     let stop = false;
     async function load() {
       try {
-        const res = await fetch("/api/ai/anomaly?tenant=dev", { cache: "no-store" });
+        const res = await fetch("/api/ai/anomaly", { cache: "no-store" });
         const body = await res.json();
         if (!stop && res.ok) setApps(body.apps ?? {});
       } catch {
@@ -75,32 +76,18 @@ export default function SpikePanel() {
   const entries = Object.entries(apps);
   if (entries.length === 0) return null;
   return (
-    <section className="mt-6 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-      <h2 className="font-medium">Spike detector</h2>
-      <p className="mb-3 text-xs text-zinc-500">
-        Bayesian change-point detection on spend per minute. Shaded band: expected range. Red bars: above it.
-      </p>
-      <div className="grid gap-4 md:grid-cols-2">
+    <Section label="Spike detector" intro="Learns each app's normal spending. Green band: expected range. Red bars: above it.">
+      <div className="grid gap-3 md:grid-cols-2">
         {entries.map(([app, d]) => {
           const a = d.assessment;
           return (
-            <div key={app} className="rounded-md border border-zinc-100 p-3 dark:border-zinc-900">
+            <div key={app} className="card">
               <div className="flex items-center justify-between text-sm">
-                <span className="font-medium break-all">{app}</span>
-                <span
-                  className={`rounded px-2 py-0.5 text-xs font-medium ${
-                    a.status === "spike"
-                      ? "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300"
-                      : a.status === "learning"
-                        ? "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-                        : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
-                  }`}
-                >
-                  {a.status === "spike" ? "Spike" : a.status === "learning" ? "Learning normal pattern" : "Normal"}
-                </span>
+                <h3 className="text-lg tracking-tight break-all">{app}</h3>
+                <Tag tone={a.status === "spike" ? "red" : a.status === "learning" ? "plain" : "mint"}>{a.status === "spike" ? "Spike" : a.status === "learning" ? "Learning normal pattern" : "Normal"}</Tag>
               </div>
               <Chart d={d} />
-              <p className="mt-1 text-xs text-zinc-500 tabular-nums">
+              <p className="mt-1 text-xs text-muted tabular-nums">
                 {(a.change_probability * 100).toFixed(0)}% probability spending changed in the last 30 min · last{" "}
                 {d.settings.wait_minutes} min {usd(a.recent_usd_per_min ?? a.current_usd_per_min)}/min vs expected {usd(a.expected_low_usd_per_min)}–{usd(a.expected_high_usd_per_min)} ·
                 alerts after {d.settings.wait_minutes} min
@@ -109,6 +96,6 @@ export default function SpikePanel() {
           );
         })}
       </div>
-    </section>
+    </Section>
   );
 }

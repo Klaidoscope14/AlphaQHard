@@ -4,11 +4,16 @@
 #   2. deploys PlatformStack (our services) and DemoAppsStack (sample customer apps)
 #   3. publishes the customer stack template for the one-click Connect link
 # Container images are built with Finch (set CDK_DOCKER=docker to use Docker).
+#
+#   ALERT_EMAIL=you@example.com   who hears about platform problems (required)
+#   COPIES=1                      one copy of each service instead of two (cheaper demo)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 KEY="${HIVE_API_KEY:-$(grep -E '^HIVE_API_KEY=' .env 2>/dev/null | cut -d= -f2- | tr -d '"')}"
 [ -n "$KEY" ] || { echo "HIVE_API_KEY missing (put it in .env)" >&2; exit 1; }
+[ -n "${ALERT_EMAIL:-}" ] || { echo "Set ALERT_EMAIL=you@example.com (gets an email if the platform has a problem)" >&2; exit 1; }
+export COPIES="${COPIES:-2}"
 export CDK_DOCKER="${CDK_DOCKER:-finch}"
 REGION="${AWS_REGION:-ap-south-1}"
 
@@ -17,6 +22,7 @@ scripts/build-lambdas.sh
 cd infra
 cdk deploy PlatformStack DemoAppsStack \
   --parameters "PlatformStack:HiveApiKey=$KEY" \
+  --parameters "PlatformStack:AlertEmail=$ALERT_EMAIL" \
   --parameters "DemoAppsStack:HiveApiKey=$KEY" \
   --require-approval never --outputs-file cdk-outputs.json
 
@@ -32,5 +38,6 @@ o = json.load(open("cdk-outputs.json"))["PlatformStack"]
 print("\nDeployed.")
 print("  Dashboard:     ", o["DashboardUrl"])
 print("  Agent runtime: ", o["AgentRuntimeArn"])
-print("Open the dashboard, press 'Connect AWS', and use this same account as the customer.")
+print("Next: scripts/add-user.sh you@example.com admin   (creates your sign-in)")
+print("Then open the dashboard, press 'Connect AWS', and use this same account as the customer.")
 PY

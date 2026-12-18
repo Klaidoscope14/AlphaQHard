@@ -21,6 +21,7 @@ pub struct CallDecision {
 /// Settings changes a user can ask for.
 #[derive(Debug, Clone, Copy)]
 pub enum Manage {
+    EditBudget,
     RaiseLimit,
     Stop,
     Resume,
@@ -30,6 +31,7 @@ pub enum Manage {
 impl Manage {
     fn action(self) -> &'static str {
         match self {
+            Manage::EditBudget => "edit_budget",
             Manage::RaiseLimit => "raise_limit",
             Manage::Stop => "stop",
             Manage::Resume => "resume",
@@ -135,6 +137,8 @@ mod tests {
         let p = policies();
         assert!(p.may_manage("asha", &["admin"], Manage::RaiseLimit, "support-bot").unwrap());
         assert!(p.may_manage("asha", &["admin"], Manage::SwitchModel, "support-bot").unwrap());
+        assert!(p.may_manage("asha", &["admin"], Manage::EditBudget, "support-bot").unwrap());
+        assert!(!p.may_manage("ravi", &["viewer"], Manage::EditBudget, "support-bot").unwrap());
         assert!(!p.may_manage("ravi", &["viewer"], Manage::RaiseLimit, "support-bot").unwrap());
         assert!(!p.may_manage("ravi", &[], Manage::Stop, "support-bot").unwrap());
     }

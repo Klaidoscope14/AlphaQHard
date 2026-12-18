@@ -1,26 +1,170 @@
 @import "tailwindcss";
 
+/*
+ * The look: white paper on a faint dotted grid, square corners, thin lines,
+ * large light headings, black buttons, small monospace labels, and soft
+ * mint / lavender accents. Colours mean something: mint = fine, amber = look,
+ * red = stopped or over budget.
+ */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --paper: #ffffff;
+  --wash: #f2f4ef;
+  --line: #dde0d9;
+  --dot: #d3d7ce;
+  --ink: #0b0b0b;
+  --muted: #5d615b;
+  --mint: #c9f2c4;
+  --mint-ink: #14532d;
+  --mint-strong: #2f8f3e;
+  --lavender: #e6dcf8;
+  --lavender-ink: #43277a;
+  --lavender-strong: #8b68cf;
+  --amber: #fbe7b8;
+  --amber-ink: #704400;
+  --amber-strong: #d18a00;
+  --red: #fbd8d2;
+  --red-ink: #931a0b;
+  --red-strong: #d0321c;
+  color-scheme: light dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --paper: #0d0e0d;
+    --wash: #181a17;
+    --line: #2c2f2a;
+    --dot: #262925;
+    --ink: #f3f5f0;
+    --muted: #a0a49c;
+    --mint: #17351b;
+    --mint-ink: #aeeaa8;
+    --mint-strong: #5cc46a;
+    --lavender: #2a2140;
+    --lavender-ink: #d3c2f5;
+    --lavender-strong: #a98be8;
+    --amber: #3a2a08;
+    --amber-ink: #f6cf7c;
+    --amber-strong: #e0a32e;
+    --red: #421710;
+    --red-ink: #ffb3a6;
+    --red-strong: #f0604a;
   }
 }
 
+@theme inline {
+  --color-paper: var(--paper);
+  --color-wash: var(--wash);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-mint: var(--mint);
+  --color-mint-ink: var(--mint-ink);
+  --color-mint-strong: var(--mint-strong);
+  --color-lavender: var(--lavender);
+  --color-lavender-ink: var(--lavender-ink);
+  --color-lavender-strong: var(--lavender-strong);
+  --color-amber: var(--amber);
+  --color-amber-ink: var(--amber-ink);
+  --color-amber-strong: var(--amber-strong);
+  --color-red: var(--red);
+  --color-red-ink: var(--red-ink);
+  --color-red-strong: var(--red-strong);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--paper);
+  background-image: radial-gradient(var(--dot) 0.8px, transparent 0.8px);
+  background-size: 7px 7px;
+  color: var(--ink);
+  font-family: var(--font-geist-sans), Arial, sans-serif;
+}
+
+:focus-visible {
+  outline: 2px solid var(--lavender-strong);
+  outline-offset: 2px;
+}
+
+@layer components {
+  .card {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    padding: 1.25rem;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.25rem;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    color: var(--ink);
+    padding: 0.45rem 0.75rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    white-space: nowrap;
+    transition: background-color 120ms;
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--wash);
+  }
+  .btn:disabled {
+    opacity: 0.4;
+  }
+  .btn-main {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--paper);
+  }
+  .btn-main:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ink) 82%, var(--paper));
+  }
+  .btn-main::after {
+    content: "";
+    border-left: 5px solid currentColor;
+    border-block: 4px solid transparent;
+  }
+  .btn-danger {
+    border-color: var(--red-strong);
+    color: var(--red-ink);
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: var(--red);
+  }
+  .field {
+    border: 1px solid var(--line);
+    background: var(--paper);
+    color: var(--ink);
+    padding: 0.4rem 0.6rem;
+    font-size: 0.875rem;
+  }
+  .mono {
+    font-family: var(--font-geist-mono), monospace;
+    font-size: 0.6875rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .table {
+    width: 100%;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .table th {
+    padding: 0 0.5rem 0.5rem 0;
+    text-align: left;
+    font-family: var(--font-geist-mono), monospace;
+    font-size: 0.6875rem;
+    font-weight: 400;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .table td {
+    padding: 0.5rem 0.5rem 0.5rem 0;
+    border-top: 1px solid var(--line);
+  }
+  .table :is(th, td):last-child {
+    padding-right: 0;
+  }
 }

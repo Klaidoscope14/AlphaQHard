@@ -5,6 +5,11 @@ root-cause explanation) and once when it ends."""
 from __future__ import annotations
 
 import math
+import os
+import pathlib
+import signal
+import sys
+import tempfile
 import time
 import traceback
 from dataclasses import asdict
@@ -12,8 +17,13 @@ from dataclasses import asdict
 from . import clients, config, store
 from .agent import explain
 from .changepoint import assess
+from .lease import Lease
 
 HISTORY_MINUTES = 120
+# Touched after every round, so the container health check can see a stuck loop.
+HEARTBEAT = pathlib.Path(tempfile.gettempdir()) / "aq-detector-heartbeat"
+# An explanation can take a minute or two per new spike.
+STUCK_AFTER_S = 600
 
 
 def settings_for(tenant: str) -> dict[str, dict]:
@@ -56,6 +66,13 @@ def check_tenant(tenant: str) -> None:
     all_settings = settings_for(tenant)
     now_ms = int(time.time() * 1000)
 
+    # Apps with no spend at all any more: nothing left to assess or show.
+    for app, old in states.items():
+        if app not in series["apps"]:
+            if old.get("status") == "spike":
+                clients.alert(tenant, app, "info", "spike_over", f"{app}: spending has stopped.")
+            store.delete(store.STATE, tenant, f"APP#{app}")
+
     for app, usd in series["apps"].items():
         if app == config.AGENT_APP:
             continue  # don't alert on our own investigations
@@ -94,11 +111,32 @@ def check_tenant(tenant: str) -> None:
 
 
 def run() -> None:
-    print(f"spike detector started; checking every {config.DETECT_EVERY_S:.0f}s for tenants {config.TENANTS}")
+    print(f"spike detector started; checking every {config.DETECT_EVERY_S:.0f}s for tenants {config.TENANTS}", flush=True)
+    lease = Lease("spike-detector")
+    lease.keep()
+
+    def stop(*_) -> None:
+        lease.release()
+        sys.stdout.flush()
+        os._exit(0)  # don't wait for an explanation in progress
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    lease.try_once()
     while True:
         for tenant in config.TENANTS:
+            if not lease.held:
+                break  # the other copy is doing it
             try:
                 check_tenant(tenant)
             except Exception:
                 traceback.print_exc()
+        HEARTBEAT.touch()
         time.sleep(config.DETECT_EVERY_S)
+
+
+def alive() -> bool:
+    try:
+        return time.time() - HEARTBEAT.stat().st_mtime < STUCK_AFTER_S
+    except FileNotFoundError:
+        return False

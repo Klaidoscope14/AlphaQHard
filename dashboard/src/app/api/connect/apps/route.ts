@@ -1,6 +1,5 @@
-import type { NextRequest } from "next/server";
-import { SERVICES, forward } from "@/lib/backend";
+import { SERVICES, relay } from "@/lib/backend";
 
-export async function POST(request: NextRequest) {
-  return forward(`${SERVICES.account}/v1/connect/apps`, { method: "POST", body: await request.text() }, 60_000);
-}
+export const GET = relay("GET", `${SERVICES.account}/v1/connect/apps`, { admin: true, query: ["check"], timeoutMs: 60_000 });
+export const POST = relay("POST", `${SERVICES.account}/v1/connect/apps`, { admin: true, timeoutMs: 60_000 });
+export const PUT = relay("PUT", `${SERVICES.account}/v1/connect/apps`, { admin: true });

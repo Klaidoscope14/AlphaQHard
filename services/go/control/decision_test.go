@@ -33,3 +33,14 @@ func TestExpired(t *testing.T) {
 		t.Fatal("resolved decisions never expire")
 	}
 }
+
+func TestAbandoned(t *testing.T) {
+	d := Decision{Status: Applying, ClaimedMs: 1000}
+	if abandoned(d, 30_999) || !abandoned(d, 31_000) {
+		t.Fatal("boundary wrong")
+	}
+	d.Status = Continued
+	if abandoned(d, 99_999) {
+		t.Fatal("finished decisions are never abandoned")
+	}
+}

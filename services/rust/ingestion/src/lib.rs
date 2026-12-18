@@ -1,8 +1,7 @@
 //! Ingestion service: accepts batches of usage events from proxies, checks
 //! them, and stores each one exactly once in the `usage_events` table.
 
-use std::sync::Arc;
-
+use aq_store::keys::{Caller, KeyRing};
 use aq_types::{EventBatch, IngestResult, UsageEvent};
 use aws_sdk_dynamodb::Client;
 use aws_sdk_dynamodb::error::SdkError;
@@ -23,7 +22,7 @@ const MAX_TOKENS: u64 = 50_000_000;
 #[derive(Clone)]
 pub struct AppState {
     pub db: Client,
-    pub api_key: Arc<String>,
+    pub keys: KeyRing,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -57,9 +56,13 @@ pub fn problem(ev: &UsageEvent) -> Option<&'static str> {
 }
 
 async fn ingest(State(state): State<AppState>, headers: HeaderMap, Json(batch): Json<EventBatch>) -> Response {
-    let key_ok = headers.get("x-api-key").and_then(|v| v.to_str().ok()) == Some(state.api_key.as_str());
-    if !key_ok {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "bad api key"}))).into_response();
+    let caller = state.keys.identify(headers.get("x-api-key").and_then(|v| v.to_str().ok())).await;
+    match caller {
+        Caller::Unknown => return (StatusCode::UNAUTHORIZED, Json(json!({"error": "bad api key"}))).into_response(),
+        Caller::Unavailable => {
+            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "try again"}))).into_response();
+        }
+        Caller::Internal | Caller::Tenant(_) => {}
     }
     if batch.events.len() > MAX_BATCH {
         return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({"error": "batch too large"}))).into_response();
@@ -67,7 +70,9 @@ async fn ingest(State(state): State<AppState>, headers: HeaderMap, Json(batch): 
 
     let mut result = IngestResult::default();
     for ev in &batch.events {
-        if let Some(why) = problem(ev) {
+        // A customer's key can only report that customer's usage.
+        let why = problem(ev).or((!caller.may_act_for(&ev.tenant_id)).then_some("key belongs to another customer"));
+        if let Some(why) = why {
             warn!(event_id = %ev.event_id, why, "rejected event");
             result.rejected += 1;
             continue;

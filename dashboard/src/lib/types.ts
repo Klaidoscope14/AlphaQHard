@@ -39,7 +39,8 @@ export type AppView = {
 export type Decision = {
   decision_id: string;
   app: string;
-  status: "waiting" | "continued" | "stopped";
+  status: "waiting" | "applying" | "continued" | "stopped" | "lapsed";
+  resolved_ms?: number;
   deadline_ms: number;
   on_timeout: "stop" | "continue";
   limit_usd: number;
@@ -64,6 +65,7 @@ export const NUSD = 1e9;
 export function usd(v: number): string {
   if (v === 0) return "$0.00";
   if (Math.abs(v) < 0.01) return `$${v.toFixed(6)}`;
+  if (Math.abs(v) < 1) return `$${v.toFixed(3)}`;
   return `$${v.toFixed(2)}`;
 }
 

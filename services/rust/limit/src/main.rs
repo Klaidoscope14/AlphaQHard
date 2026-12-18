@@ -1,10 +1,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use aq_store::{keys::KeyRing, lease::Lease, runtime};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let listen = std::env::var("LIMIT_LISTEN").unwrap_or_else(|_| "127.0.0.1:8083".into());
+    runtime::healthcheck_if_asked(&listen);
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
@@ -21,15 +24,20 @@ async fn main() -> anyhow::Result<()> {
         tenants: var("TENANTS", "dev").split(',').map(|s| s.trim().to_string()).collect(),
         tick: Duration::from_millis(var("LIMIT_TICK_MS", "2000").parse().unwrap_or(2000)),
     };
-    let engine = Arc::new(limit::engine::Engine::new(aq_store::dynamodb().await, policies, prices, settings).await?);
+    let db = aq_store::dynamodb().await;
+    let keys = KeyRing::new(db.clone(), &settings.api_key);
+    // One copy does the regular checks; every copy answers requests.
+    let lease = Lease::new(db.clone(), "limit-checks");
+    lease.keep();
+    let engine = Arc::new(limit::engine::Engine::new(db, policies, prices, settings).await?);
     tokio::spawn({
-        let e = engine.clone();
-        async move { e.run().await }
+        let (e, l) = (engine.clone(), lease.clone());
+        async move { e.run(l).await }
     });
 
-    let listen = var("LIMIT_LISTEN", "127.0.0.1:8083");
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     tracing::info!(%listen, %policy_file, "limit service started");
-    axum::serve(listener, limit::api::router(engine)).await?;
+    axum::serve(listener, limit::api::router(engine, keys)).with_graceful_shutdown(runtime::stop_signal()).await?;
+    lease.release().await;
     Ok(())
 }

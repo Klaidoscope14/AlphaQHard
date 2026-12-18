@@ -19,10 +19,11 @@ when { context.spend_bp >= 10000 };
 forbid (principal, action == Action::"call_model", resource)
 when { context.stopped_by_owner };
 
-// Only admins may raise a limit, stop an app, resume it or switch its model.
+// Only admins may change budgets, raise a limit, stop an app, resume it or
+// switch its model. Everyone else who can sign in may only look.
 @id("admins-manage-budgets")
 permit (
   principal in Role::"admin",
-  action in [Action::"raise_limit", Action::"stop", Action::"resume", Action::"switch_model"],
+  action in [Action::"edit_budget", Action::"raise_limit", Action::"stop", Action::"resume", Action::"switch_model"],
   resource
 );

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Creates the Phase 1 tables in DynamoDB Local (or wherever DYNAMODB_ENDPOINT
+# Creates the tables in DynamoDB Local (or wherever DYNAMODB_ENDPOINT
 # points). Safe to run again: existing tables are left alone.
 set -euo pipefail
 
@@ -32,3 +32,5 @@ create alerts
 create detection_state
 create detection_settings
 create connections
+create api_keys
+create leases

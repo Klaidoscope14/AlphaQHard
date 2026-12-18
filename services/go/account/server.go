@@ -6,6 +6,8 @@ package main
 //   GET  /v1/connect/status  has the customer's stack finished? (we try its role)
 //   GET  /v1/discover        Lambda functions in their account, scored for AI clues
 //   POST /v1/connect/apps    point the ticked apps' AI address at the proxy
+//   GET  /v1/connect/apps    connected apps, and whether a deploy disconnected one
+//   PUT  /v1/connect/apps    keep an app's version label up to date (opt-in)
 //   POST /v1/disconnect/apps put their own address back
 //
 // We only ever act inside the customer's account through the role their
@@ -24,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Klaidoscope14/AlphaQHard/services/go/kit"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
@@ -48,6 +51,13 @@ type Connection struct {
 	Status       string `json:"status"` // waiting | connected
 	ProxyBaseURL string `json:"proxy_base_url,omitempty"`
 	CreatedMs    int64  `json:"created_ms"`
+	// Hash of the customer's API key, to revoke it if they connect afresh.
+	KeyHash string `json:"key_hash,omitempty"`
+}
+
+// public is what the dashboard may show: no secrets.
+func (c Connection) public() map[string]any {
+	return map[string]any{"account_id": c.AccountID, "region": c.Region, "status": c.Status, "created_ms": c.CreatedMs}
 }
 
 // stored is Connection plus the secret, for the table only.
@@ -64,6 +74,8 @@ type server struct {
 	platformAPI string
 	templateURL string
 	upstream    string
+	notifyURL   string
+	http        *http.Client
 }
 
 func env(k, d string) string {
@@ -85,7 +97,7 @@ func fail(w http.ResponseWriter, status int, msg string) {
 
 func (s *server) authed(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-api-key") != s.apiKey {
+		if !kit.SameKey(r.Header.Get("x-api-key"), s.apiKey) {
 			fail(w, http.StatusUnauthorized, "bad api key")
 			return
 		}
@@ -153,22 +165,60 @@ func (s *server) customerConfig(c Connection) aws.Config {
 
 // --- handlers ---
 
-// POST /v1/connect/start {tenant, account_id, region}
+// POST /v1/connect/start {tenant, account_id, region, replace}
+//
+// Asking again for the same account gives the same link, so a stack that is
+// already being created keeps working. Moving to another account needs
+// replace=true once connected, and revokes the old key.
 func (s *server) start(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Tenant    string `json:"tenant"`
 		AccountID string `json:"account_id"`
 		Region    string `json:"region"`
+		Replace   bool   `json:"replace"`
 	}
 	if json.NewDecoder(r.Body).Decode(&req) != nil || !ValidAccountID(req.AccountID) {
 		fail(w, http.StatusBadRequest, "account_id must be the 12-digit AWS account ID")
 		return
 	}
-	tenant := envOr(req.Tenant, "dev")
 	region := envOr(req.Region, "ap-south-1")
-	c := Connection{Tenant: tenant, AccountID: req.AccountID, Region: region, ExternalID: uuid.NewString(), Status: "waiting", CreatedMs: time.Now().UnixMilli()}
-	secret := randomHex(16)
-	if err := s.save(r.Context(), c, secret); err != nil {
+	if !ValidRegion(region) {
+		fail(w, http.StatusBadRequest, "unknown region")
+		return
+	}
+	ctx, tenant := r.Context(), envOr(req.Tenant, "dev")
+	c, secret, err := s.load(ctx, tenant)
+	if err != nil && !errors.Is(err, errNoConnection) {
+		fail(w, http.StatusServiceUnavailable, "storage unavailable")
+		return
+	}
+	if err == nil && c.Status == "connected" && !req.Replace {
+		fail(w, http.StatusConflict, "an AWS account is already connected")
+		return
+	}
+	if err != nil || c.AccountID != req.AccountID || c.Region != region || req.Replace {
+		if c.KeyHash != "" {
+			if err := s.revokeKey(ctx, c.KeyHash); err != nil {
+				fail(w, http.StatusServiceUnavailable, "storage unavailable")
+				return
+			}
+		}
+		// Apps in the old account are no longer ours to watch.
+		if old, err := s.apps(ctx, tenant); err == nil {
+			for _, a := range old {
+				_ = s.forgetApp(ctx, tenant, a.Function)
+			}
+		}
+		c = Connection{Tenant: tenant, AccountID: req.AccountID, Region: region, ExternalID: uuid.NewString(), Status: "waiting", CreatedMs: time.Now().UnixMilli()}
+		secret = randomHex(16)
+	}
+	key := customerKey(s.apiKey, tenant, c.ExternalID)
+	c.KeyHash = hashKey(key)
+	if err := s.allowKey(ctx, c.KeyHash, tenant); err != nil {
+		fail(w, http.StatusServiceUnavailable, "storage unavailable")
+		return
+	}
+	if err := s.save(ctx, c, secret); err != nil {
 		fail(w, http.StatusServiceUnavailable, "storage unavailable")
 		return
 	}
@@ -177,11 +227,11 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		"ExternalId":        c.ExternalID,
 		"PlatformAccountId": s.platformAcc,
 		"PlatformApiUrl":    s.platformAPI,
-		"PlatformApiKey":    s.apiKey,
+		"PlatformApiKey":    key,
 		"ProxySecret":       secret,
 		"UpstreamBaseUrl":   s.upstream,
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"connection": c, "connect_url": link, "stack_name": StackName(tenant)})
+	writeJSON(w, http.StatusOK, map[string]any{"connection": c.public(), "connect_url": link, "stack_name": StackName(tenant)})
 }
 
 // GET /v1/connect/status?tenant=dev
@@ -199,7 +249,7 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	out, err := cfn.DescribeStacks(ctx, &cloudformation.DescribeStacksInput{StackName: aws.String(StackName(c.Tenant))})
 	if err != nil || len(out.Stacks) == 0 {
 		// The role does not exist yet (stack still creating) or was never created.
-		writeJSON(w, http.StatusOK, map[string]any{"connection": c, "detail": "waiting for the stack in your AWS account"})
+		writeJSON(w, http.StatusOK, map[string]any{"connection": c.public(), "detail": "waiting for the stack in your AWS account"})
 		return
 	}
 	st := out.Stacks[0]
@@ -212,7 +262,7 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		c.Status = "connected"
 		_ = s.save(ctx, c, secret)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"connection": c, "stack_status": st.StackStatus})
+	writeJSON(w, http.StatusOK, map[string]any{"connection": c.public(), "stack_status": st.StackStatus})
 }
 
 // connected loads a tenant's connection and checks the stack is ready.
@@ -317,8 +367,14 @@ func (s *server) change(w http.ResponseWriter, r *http.Request, connect bool) {
 	type result struct {
 		Function string `json:"function"`
 		OK       bool   `json:"ok"`
-		BaseURL  string `json:"base_url,omitempty"`
 		Error    string `json:"error,omitempty"`
+	}
+	// Reconnecting keeps the app's own choice about version labels.
+	auto := map[string]bool{}
+	if known, err := s.apps(ctx, c.Tenant); err == nil {
+		for _, a := range known {
+			auto[a.Function] = a.AutoVersion
+		}
 	}
 	var results []result
 	for _, fn := range req.Functions {
@@ -331,24 +387,43 @@ func (s *server) change(w http.ResponseWriter, r *http.Request, connect bool) {
 		if got.Environment != nil && got.Environment.Variables != nil {
 			vars = got.Environment.Variables
 		}
+		version := CodeVersion(aws.ToString(got.CodeSha256))
 		next := DisconnectEnv(vars)
 		if connect {
-			next = ConnectEnv(vars, c.ProxyBaseURL, fn, CodeVersion(aws.ToString(got.CodeSha256)))
+			next = ConnectEnv(vars, c.ProxyBaseURL, fn, version)
 		}
 		// Lambda replaces the whole set of settings, so we send them all back
 		// unchanged except ours. Values are used here only and never stored or logged.
-		_, err = lc.UpdateFunctionConfiguration(ctx, &lambda.UpdateFunctionConfigurationInput{
-			FunctionName: aws.String(fn),
-			Environment:  &lambdatypes.Environment{Variables: next},
-		})
-		if err != nil {
+		if err := setEnv(ctx, lc, got, next); err != nil {
 			results = append(results, result{Function: fn, Error: err.Error()})
 			continue
 		}
-		results = append(results, result{Function: fn, OK: true, BaseURL: next[BaseURLVar]})
+		// Remember connected apps, so we notice when a deploy disconnects one.
+		if connect {
+			now := time.Now().UnixMilli()
+			app := App{Function: fn, Status: AppOK, Version: version, AutoVersion: auto[fn], CheckedMs: now, StatusSinceMs: now}
+			_, err = s.saveApp(ctx, c.Tenant, app, "")
+		} else {
+			err = s.forgetApp(ctx, c.Tenant, fn)
+		}
+		if err != nil {
+			slog.Error("app changed but not remembered; it will not be watched", "function", fn, "err", err)
+		}
+		results = append(results, result{Function: fn, OK: true})
 		slog.Info("app setting changed", "tenant", c.Tenant, "function", fn, "connected", connect)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+}
+
+// setEnv replaces a function's settings, but only if nothing else (such as a
+// deploy) changed the function since we read it.
+func setEnv(ctx context.Context, lc *lambda.Client, read *lambda.GetFunctionConfigurationOutput, vars map[string]string) error {
+	_, err := lc.UpdateFunctionConfiguration(ctx, &lambda.UpdateFunctionConfigurationInput{
+		FunctionName: read.FunctionName,
+		RevisionId:   read.RevisionId,
+		Environment:  &lambdatypes.Environment{Variables: vars},
+	})
+	return err
 }
 
 func envOr(v, d string) string {
@@ -359,8 +434,11 @@ func envOr(v, d string) string {
 }
 
 func serve() {
+	listen := env("ACCOUNT_LISTEN", "127.0.0.1:8088")
+	kit.HealthcheckIfAsked(listen)
+	ctx, stop := kit.StopContext()
+	defer stop()
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
-	ctx := context.Background()
 	region := env("AWS_REGION", "ap-south-1")
 	awsCfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
 	if err != nil {
@@ -382,17 +460,21 @@ func serve() {
 		platformAPI: env("PLATFORM_API_URL", "http://127.0.0.1:8090"),
 		templateURL: env("CUSTOMER_TEMPLATE_URL", "https://example.invalid/customer-stack.json"),
 		upstream:    env("UPSTREAM_BASE_URL", "https://api-cdn.thehive.ai/api/v3"),
+		notifyURL:   env("NOTIFY_URL", "http://127.0.0.1:8085"),
+		http:        &http.Client{Timeout: 5 * time.Second},
 	}
+	go s.watchDrift(ctx, strings.Split(env("TENANTS", "dev"), ","), 5*time.Minute)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("POST /v1/connect/start", s.authed(s.start))
 	mux.HandleFunc("GET /v1/connect/status", s.authed(s.status))
 	mux.HandleFunc("GET /v1/discover", s.authed(s.discover))
+	mux.HandleFunc("GET /v1/connect/apps", s.authed(s.listApps))
+	mux.HandleFunc("PUT /v1/connect/apps", s.authed(s.setAutoVersion))
 	mux.HandleFunc("POST /v1/connect/apps", s.authed(func(w http.ResponseWriter, r *http.Request) { s.change(w, r, true) }))
 	mux.HandleFunc("POST /v1/disconnect/apps", s.authed(func(w http.ResponseWriter, r *http.Request) { s.change(w, r, false) }))
-	listen := env("ACCOUNT_LISTEN", "127.0.0.1:8088")
 	slog.Info("account service started", "listen", listen)
-	if err := http.ListenAndServe(listen, mux); err != nil {
+	if err := kit.Serve(ctx, listen, mux); err != nil {
 		slog.Error("server stopped", "err", err)
 		os.Exit(1)
 	}

@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"os"
 	"time"
+
+	"github.com/Klaidoscope14/AlphaQHard/services/go/kit"
 )
 
 type server struct {
@@ -36,7 +38,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func (s *server) authed(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-api-key") != s.apiKey {
+		if !kit.SameKey(r.Header.Get("x-api-key"), s.apiKey) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "bad api key"})
 			return
 		}
@@ -144,6 +146,10 @@ func envOr(v, d string) string {
 }
 
 func main() {
+	listen := env("OPTIMISE_LISTEN", "127.0.0.1:8087")
+	kit.HealthcheckIfAsked(listen)
+	ctx, stop := kit.StopContext()
+	defer stop()
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	s := &server{
 		http:       &http.Client{Timeout: 15 * time.Second},
@@ -156,9 +162,8 @@ func main() {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /v1/recommendations", s.authed(s.recommendations))
 	mux.HandleFunc("GET /v1/gpus", s.authed(s.gpuCards))
-	listen := env("OPTIMISE_LISTEN", "127.0.0.1:8087")
 	slog.Info("optimisation service started", "listen", listen)
-	if err := http.ListenAndServe(listen, mux); err != nil {
+	if err := kit.Serve(ctx, listen, mux); err != nil {
 		slog.Error("server stopped", "err", err)
 		os.Exit(1)
 	}

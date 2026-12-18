@@ -3,6 +3,10 @@
 //! Set `DYNAMODB_ENDPOINT` (e.g. http://127.0.0.1:8000) to use DynamoDB Local;
 //! leave it unset to use real DynamoDB in `AWS_REGION` (default ap-south-1).
 
+pub mod keys;
+pub mod lease;
+pub mod runtime;
+
 use std::collections::HashMap;
 
 use aq_types::{Usage, UsageEvent};
@@ -14,6 +18,10 @@ pub const USAGE_EVENTS: &str = "usage_events";
 /// Per-minute cost totals. Key: `pk` = tenant id,
 /// `sk` = `MIN#{minute:010}#{app}#{version}#{model}`.
 pub const COST_BY_MINUTE: &str = "cost_by_minute";
+
+/// Raw usage events are deleted by DynamoDB after this long; the per-minute
+/// totals are kept.
+const EVENT_KEEP_DAYS: u64 = 90;
 
 async fn sdk_config() -> aws_config::SdkConfig {
     let region = std::env::var("AWS_REGION").unwrap_or_else(|_| "ap-south-1".into());
@@ -62,6 +70,7 @@ pub fn event_to_item(ev: &UsageEvent) -> HashMap<String, AttributeValue> {
         ("status".into(), n(ev.status as u64)),
         ("streamed".into(), AttributeValue::Bool(ev.streamed)),
         ("ts_ms".into(), n(ev.ts_ms)),
+        ("ttl".into(), n(ev.ts_ms / 1000 + EVENT_KEEP_DAYS * 86_400)),
     ]);
     if let Some(u) = &ev.end_user {
         item.insert("end_user".into(), s(u));

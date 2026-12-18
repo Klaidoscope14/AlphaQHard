@@ -2,6 +2,8 @@ module github.com/Klaidoscope14/AlphaQHard/services/go/account
 
 go 1.26.3
 
+toolchain go1.26.12
+
 require (
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.34.2
@@ -15,6 +17,7 @@ require (
 )
 
 require (
+	github.com/Klaidoscope14/AlphaQHard/services/go/kit v0.0.0
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.1 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.16 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.19 // indirect
@@ -26,5 +29,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/signin v1.16.2 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sso v1.41.2 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.2 // indirect
-	github.com/aws/smithy-go v1.31.2 // indirect
+	github.com/aws/smithy-go v1.31.2
 )
+
+replace github.com/Klaidoscope14/AlphaQHard/services/go/kit => ../kit

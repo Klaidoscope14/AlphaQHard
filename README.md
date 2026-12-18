@@ -53,11 +53,22 @@ Apps get an OpenAI-style `429` with code `aq_budget_reached` when a call is refu
 
 `make deploy` (not run automatically; it costs money) builds the Lambda packages and container images (with Finch), deploys **PlatformStack** and **DemoAppsStack**, and publishes the customer template. `make destroy` removes everything.
 
-- **PlatformStack:** 10 ECS Fargate services (ARM64, public subnets, no NAT), 9 DynamoDB tables, API Gateway HTTP API reaching the services through a VPC link and Cloud Map, Secrets Manager, and the root-cause agent on **Bedrock AgentCore Runtime**.
+- **PlatformStack:** 10 services on ECS Fargate (ARM64, two copies of the key ones), 11 DynamoDB tables, API Gateway reaching the services through a VPC link and an internal load balancer, Cognito sign-in, Secrets Manager, CloudWatch alarms emailed to `ALERT_EMAIL`, and the root-cause agent on **Bedrock AgentCore Runtime**.
 - **Customer stack** (the one-click link from **Connect AWS** on the dashboard): our proxy as a Lambda function with a streaming function URL, a role our platform can borrow only with the customer's external ID, and a sample bucket. Apps are connected by changing one setting: `OPENAI_BASE_URL` → `https://<proxy>/s/<secret>/a/<app>/<version>/v1`. **Disconnect** puts their own value back.
 - **DemoAppsStack:** sample customer apps: `gift-shop-python` (Python), `gift-shop-java` (Java 21, Amazon Corretto) and `image-resizer` (no AI; should stay unticked).
 
 Limitation: the customer template points at code stored in our account, so for now the "customer" must be the same AWS account (fine for the demo).
+
+## Safe to run (Phase 6)
+
+- **Keys:** every customer's proxy has its own API key, stored hashed, that works only for that customer.
+- **Sign-in:** Amazon Cognito. Roles: `admin` (may change things) and `viewer`. Add people with `scripts/add-user.sh`. On your own machine there is no sign-in.
+- **Two copies** of each key service. Leases and conditional writes keep jobs from being done twice; a takeover takes about 15 seconds.
+- **Drift detection:** connected apps are rechecked every 5 minutes. If a deploy disconnects one, you get an alert, a Reconnect button and the line to add to your CDK, Terraform or SAM code.
+- **Checks:** `make test`, `make e2e` (whole platform with a fake AI provider, kills the active copies), `make load` (time the proxy adds), `make audit`. CI runs all but the load test on every push.
+- [Threat model](docs/threat-model.md): what could go wrong, and what is still open.
+
+To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheaper demo.
 
 ## Getting started
 

@@ -4,6 +4,7 @@
 // breakdown (with likely ranges) underneath. Works even if the AI is down.
 
 import { useState } from "react";
+import { Section } from "@/components/ui";
 import { postJSON, usd } from "@/lib/types";
 
 type Segment = {
@@ -54,7 +55,7 @@ export default function WhyPanel() {
     setError(null);
     try {
       const win = WINDOWS[w];
-      setData(await postJSON("/api/ai/explain", { tenant: "dev", current_minutes: win.current, baseline_minutes: win.baseline }));
+      setData(await postJSON("/api/ai/explain", { current_minutes: win.current, baseline_minutes: win.baseline }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "could not explain");
     } finally {
@@ -63,13 +64,13 @@ export default function WhyPanel() {
   }
 
   return (
-    <section className="mt-6 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
+    <Section label="Why did cost change?" intro="An AI agent looks into it. Every number it gives is checked against your data.">
+    <div className="card">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="font-medium">Why did cost change?</h2>
         <select
           value={w}
           onChange={(e) => setW(Number(e.target.value))}
-          className="rounded border border-zinc-300 bg-transparent px-2 py-1 text-sm dark:border-zinc-700"
+          className="field"
         >
           {WINDOWS.map((x, i) => (
             <option key={x.label} value={i}>
@@ -80,53 +81,53 @@ export default function WhyPanel() {
         <button
           onClick={ask}
           disabled={busy}
-          className="rounded bg-blue-600 px-3 py-1 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          className="btn btn-main"
         >
           {busy ? "Investigating…" : "Explain"}
         </button>
-        {error && <span className="text-sm text-red-600">{error}</span>}
+        {error && <span className="text-sm text-red-ink">{error}</span>}
       </div>
 
       {data && (
         <div className="mt-4 space-y-4 text-sm">
           {data.ai_summary ? (
-            <div className="rounded-md bg-blue-50 p-3 dark:bg-blue-950">
-              <div className="mb-1 text-xs font-medium uppercase tracking-wide text-blue-700 dark:text-blue-300">
+            <div className="bg-lavender p-4 text-lavender-ink">
+              <div className="mono mb-2">
                 AI summary · every number checked against the data
               </div>
               <p className="whitespace-pre-line">{data.ai_summary}</p>
-              <p className="mt-2 text-xs text-zinc-500">Looked at: {data.tool_calls.join(", ") || "—"}</p>
+              <p className="mt-2 text-xs">Looked at: {data.tool_calls.join(", ") || "—"}</p>
             </div>
           ) : (
-            <p className="text-xs text-zinc-500">{data.ai_note}</p>
+            <p className="text-xs text-muted">{data.ai_note}</p>
           )}
 
           <div>
-            <div className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Calculated</div>
+            <div className="mono mb-1 text-muted">Calculated</div>
             <p>{data.calculated_summary}</p>
           </div>
 
           {data.breakdown.segments.length > 0 && (
-            <table className="w-full tabular-nums">
-              <thead className="text-left text-zinc-500">
+            <table className="table">
+              <thead>
                 <tr>
-                  <th className="pb-2 font-normal">App / version</th>
-                  <th className="pb-2 text-right font-normal">Before $/min</th>
-                  <th className="pb-2 text-right font-normal">Now $/min</th>
-                  <th className="pb-2 text-right font-normal">Share of change (likely range)</th>
-                  <th className="pb-2 text-right font-normal">Requests/min</th>
+                  <th>App / version</th>
+                  <th className="!text-right">Before $/min</th>
+                  <th className="!text-right">Now $/min</th>
+                  <th className="!text-right">Share of change (likely range)</th>
+                  <th className="!text-right">Requests/min</th>
                 </tr>
               </thead>
               <tbody>
                 {data.breakdown.segments.map((s) => (
-                  <tr key={s.label} className="border-t border-zinc-100 dark:border-zinc-900">
-                    <td className="py-1.5">{s.label}</td>
-                    <td className="py-1.5 text-right">{usd(s.baseline_usd_per_min)}</td>
-                    <td className="py-1.5 text-right">{usd(s.current_usd_per_min)}</td>
-                    <td className="py-1.5 text-right">
+                  <tr key={s.label}>
+                    <td>{s.label}</td>
+                    <td className="!text-right">{usd(s.baseline_usd_per_min)}</td>
+                    <td className="!text-right">{usd(s.current_usd_per_min)}</td>
+                    <td className="!text-right">
                       {s.share_of_change_pct.toFixed(1)}% ({s.share_low_pct.toFixed(1)}–{s.share_high_pct.toFixed(1)}%)
                     </td>
-                    <td className="py-1.5 text-right">
+                    <td className="!text-right">
                       {s.baseline_requests_per_min.toFixed(2)} → {s.current_requests_per_min.toFixed(2)}
                     </td>
                   </tr>
@@ -136,6 +137,7 @@ export default function WhyPanel() {
           )}
         </div>
       )}
-    </section>
+    </div>
+    </Section>
   );
 }

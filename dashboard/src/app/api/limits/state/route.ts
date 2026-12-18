@@ -1,7 +1,3 @@
-import type { NextRequest } from "next/server";
-import { SERVICES, forward } from "@/lib/backend";
+import { SERVICES, relay } from "@/lib/backend";
 
-export async function GET(request: NextRequest) {
-  const tenant = request.nextUrl.searchParams.get("tenant") ?? "dev";
-  return forward(`${SERVICES.limit}/v1/state?tenant=${encodeURIComponent(tenant)}`);
-}
+export const GET = relay("GET", `${SERVICES.limit}/v1/state`);

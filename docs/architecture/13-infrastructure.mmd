@@ -5,7 +5,7 @@ flowchart TB
     subgraph EDGE["Front door"]
       direction LR
       A1["CloudFront + WAF"]
-      A2["API Gateway"]
+      A2["API Gateway<br/>+ internal load balancer"]
       A3["Cognito"]
       A4["Amplify Hosting"]
       A5["Lightsail<br/>status page"]

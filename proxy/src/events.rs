@@ -62,10 +62,11 @@ pub struct FlushSettings {
 }
 
 /// Starts the background sender and returns the handle used to queue events.
-pub fn start(http: reqwest::Client, settings: FlushSettings) -> EventSender {
+/// The task ends, after sending what is queued, once every handle is dropped.
+pub fn start(http: reqwest::Client, settings: FlushSettings) -> (EventSender, tokio::task::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel(MAX_BACKLOG);
-    tokio::spawn(run(rx, http, settings));
-    EventSender::Queue(tx)
+    let task = tokio::spawn(run(rx, http, settings));
+    (EventSender::Queue(tx), task)
 }
 
 async fn run(mut rx: mpsc::Receiver<UsageEvent>, http: reqwest::Client, s: FlushSettings) {

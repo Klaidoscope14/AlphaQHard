@@ -19,6 +19,15 @@ import (
 
 const region = "ap-south-1"
 
+// account is the AWS account to deploy to. Without an AWS sign-in (CI only
+// generates the templates) any valid number will do.
+func account() string {
+	if a := os.Getenv("CDK_DEFAULT_ACCOUNT"); a != "" {
+		return a
+	}
+	return "000000000000"
+}
+
 func main() {
 	defer jsii.Close()
 
@@ -27,7 +36,7 @@ func main() {
 
 	platform.NewStack(app, "PlatformStack", &awscdk.StackProps{
 		Env: &awscdk.Environment{
-			Account: jsii.String(os.Getenv("CDK_DEFAULT_ACCOUNT")),
+			Account: jsii.String(account()),
 			Region:  jsii.String(region),
 		},
 		Description: jsii.String("AI cost platform: our services"),
@@ -41,7 +50,7 @@ func main() {
 
 	demo.NewStack(app, "DemoAppsStack", &awscdk.StackProps{
 		Env: &awscdk.Environment{
-			Account: jsii.String(os.Getenv("CDK_DEFAULT_ACCOUNT")),
+			Account: jsii.String(account()),
 			Region:  jsii.String(region),
 		},
 		Description: jsii.String("AI cost platform: sample customer apps for the demo"),

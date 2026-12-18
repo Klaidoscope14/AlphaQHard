@@ -4,24 +4,26 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { useAdmin } from "@/components/Me";
 import { type Alert, postJSON, savingText } from "@/lib/types";
 
 const SHOW_FOR_MS = 30 * 60_000; // hide alerts older than 30 minutes
 
 const style: Record<Alert["level"], string> = {
-  critical: "border-red-300 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100",
-  warning: "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100",
-  info: "border-zinc-200 bg-zinc-50 text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200",
+  critical: "bg-red text-red-ink",
+  warning: "bg-amber text-amber-ink",
+  info: "bg-wash text-ink",
 };
 
 export default function AlertBar() {
+  const admin = useAdmin();
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch("/api/alerts?tenant=dev", { cache: "no-store" });
+      const res = await fetch("/api/alerts", { cache: "no-store" });
       if (!res.ok) return;
       const body = await res.json();
       const now = Date.now();
@@ -46,7 +48,7 @@ export default function AlertBar() {
   }, [load]);
 
   async function dismiss(a: Alert) {
-    await postJSON("/api/alerts/dismiss", { tenant: "dev", id: a.id, ts_ms: a.ts_ms }).catch(() => {});
+    await postJSON("/api/alerts/dismiss", { id: a.id, ts_ms: a.ts_ms }).catch(() => {});
     load();
   }
 
@@ -58,7 +60,7 @@ export default function AlertBar() {
     setBusy(a.id);
     setError(null);
     try {
-      await postJSON("/api/control/manage", { tenant: "dev", app: a.app, action: "switch_model", from: s.from, to: s.to });
+      await postJSON("/api/control/manage", { app: a.app, action: "switch_model", from: s.from, to: s.to });
       await dismiss(a);
     } catch (e) {
       setError(e instanceof Error ? e.message : "switch failed");
@@ -69,25 +71,30 @@ export default function AlertBar() {
 
   if (alerts.length === 0 && !error) return null;
   return (
-    <div className="mx-auto mt-4 w-full max-w-6xl space-y-2 px-6" aria-live="polite">
-      {error && <div className="rounded-md border border-red-300 p-2 text-sm text-red-700">Could not switch: {error}</div>}
+    <div className="mx-auto mt-4 w-full max-w-6xl space-y-px px-6" aria-live="polite">
+      {error && <div role="alert" className="bg-red p-2 text-sm text-red-ink">Could not switch: {error}</div>}
       {alerts.map((a) => (
-        <div key={a.id} className={`flex flex-wrap items-center gap-3 rounded-md border px-3 py-2 text-sm ${style[a.level]}`}>
+        <div key={a.id} className={`flex flex-wrap items-center gap-3 px-3 py-2 text-sm ${style[a.level]}`}>
           {/* Long alerts (spike explanations) are clamped; the full text is on hover. */}
           <span className="line-clamp-2 flex-1" title={a.message}>
             {a.message}
           </span>
-          {a.kind === "budget_warning" && a.extra?.suggestion && (
+          {admin && a.kind === "budget_warning" && a.extra?.suggestion && (
             <button
               onClick={() => switchModel(a)}
               disabled={busy === a.id}
-              className="rounded bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+              className="btn"
             >
               Switch to {a.extra.suggestion.to.split("/").pop()}…
             </button>
           )}
+          {a.kind === "drift" && (
+            <Link href="/connect" className="btn">
+              Open Connect
+            </Link>
+          )}
           {a.kind === "limit_hold" && (
-            <Link href="/control" className="rounded bg-red-600 px-2.5 py-1 font-medium text-white hover:bg-red-700">
+            <Link href="/control" className="btn btn-main">
               Decide
             </Link>
           )}

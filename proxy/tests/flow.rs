@@ -62,6 +62,7 @@ struct Harness {
     proxy: String,
     seen: Seen,
     events: Arc<Mutex<Vec<UsageEvent>>>,
+    cfg: proxy::Config,
     /// Rules the fake limit service hands out; tests change them.
     rules: Arc<Mutex<Rules>>,
 }
@@ -138,7 +139,7 @@ async fn harness_full(ingest_up: bool, limit_up: bool, secret: Option<&str>, lam
         proxy_secret: secret.map(str::to_string),
         lambda,
     };
-    Harness { proxy: serve(proxy::build(cfg)).await, seen, events, rules }
+    Harness { proxy: serve(proxy::build(cfg.clone())).await, cfg, seen, events, rules }
 }
 
 async fn wait_for_events(h: &Harness, n: usize) -> Vec<UsageEvent> {
@@ -426,4 +427,52 @@ async fn lambda_mode_holds_and_releases_with_on_demand_rules() {
     assert!(!pending.is_finished(), "should be on hold");
     h.clear_rule("bot");
     assert_eq!(pending.await.unwrap(), 200);
+}
+
+#[tokio::test]
+async fn large_prompts_pass_but_huge_ones_are_refused() {
+    let h = harness(true).await;
+    let send = async |mb: usize| {
+        let text = "x".repeat(mb * 1024 * 1024);
+        reqwest::Client::new()
+            .post(format!("{}/v1/chat/completions", h.proxy))
+            .json(&json!({"model": "deepseek", "messages": [{"role": "user", "content": text}]}))
+            .send()
+            .await
+            .map(|r| r.status().as_u16())
+    };
+    // 1 MB here: the fake provider's own limit is 2 MB.
+    assert_eq!(send(1).await.unwrap(), 200);
+    let n = h.seen.bodies.lock().unwrap().len();
+    // The connection may be closed before the whole body is sent.
+    assert!(send(11).await.map_or(true, |s| s == 413));
+    assert_eq!(h.seen.bodies.lock().unwrap().len(), n, "provider must not see it");
+}
+
+#[tokio::test]
+async fn queued_usage_is_sent_on_shutdown() {
+    let h = harness(true).await;
+    let cfg = proxy::Config {
+        // Longer than the test: only the shutdown can send the event.
+        flush_interval: Duration::from_secs(600),
+        ..h.cfg.clone()
+    };
+    let (router, sender) = proxy::build_with_sender(cfg);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, router).with_graceful_shutdown(async { let _ = stopped.await; }).await
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await; // past the sender's first, immediate flush
+    let client = reqwest::Client::new();
+    let r = client.post(url).json(&json!({"model": "deepseek", "messages": []})).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    r.bytes().await.unwrap();
+    assert!(h.events.lock().unwrap().is_empty());
+    drop(client);
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), sender.unwrap()).await.unwrap().unwrap();
+    assert_eq!(h.events.lock().unwrap().len(), 1);
 }

@@ -1,9 +1,12 @@
 go 1.26.3
 
+toolchain go1.26.12
+
 use (
 	./infra
 	./services/go/account
 	./services/go/control
+	./services/go/kit
 	./services/go/notification
 	./services/go/optimisation
 )

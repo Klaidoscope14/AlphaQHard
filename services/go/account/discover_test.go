@@ -90,3 +90,9 @@ func TestValidAccountID(t *testing.T) {
 		t.Fatal("account id check wrong")
 	}
 }
+
+func TestValidRegion(t *testing.T) {
+	if !ValidRegion("ap-south-1") || !ValidRegion("us-gov-west-1") || ValidRegion("evil.example/#") || ValidRegion("") {
+		t.Fatal("region check wrong")
+	}
+}

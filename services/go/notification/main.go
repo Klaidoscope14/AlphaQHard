@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Klaidoscope14/AlphaQHard/services/go/kit"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -20,7 +21,11 @@ import (
 	"github.com/google/uuid"
 )
 
-const table = "alerts"
+const (
+	table = "alerts"
+	// DynamoDB deletes alerts after this long.
+	keepDays = 30
+)
 
 // Alert is one message for the owner. Extra fields (decision_id,
 // suggestion, ...) are kept as sent.
@@ -69,7 +74,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func (s *server) authed(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-api-key") != s.apiKey {
+		if !kit.SameKey(r.Header.Get("x-api-key"), s.apiKey) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "bad api key"})
 			return
 		}
@@ -90,6 +95,7 @@ func (s *server) save(ctx context.Context, a Alert) error {
 			"pk":   &types.AttributeValueMemberS{Value: a.Tenant},
 			"sk":   &types.AttributeValueMemberS{Value: sortKey(a)},
 			"data": &types.AttributeValueMemberS{Value: string(data)},
+			"ttl":  &types.AttributeValueMemberN{Value: strconv.FormatInt(a.TsMs/1000+keepDays*86400, 10)},
 		},
 	})
 	return err
@@ -209,8 +215,12 @@ func env2(v, d string) string {
 }
 
 func main() {
+	listen := env("NOTIFY_LISTEN", "127.0.0.1:8085")
+	kit.HealthcheckIfAsked(listen)
+	ctx, stop := kit.StopContext()
+	defer stop()
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
-	db, err := newDB(context.Background())
+	db, err := newDB(ctx)
 	if err != nil {
 		slog.Error("aws config", "err", err)
 		os.Exit(1)
@@ -221,9 +231,8 @@ func main() {
 	mux.HandleFunc("POST /internal/alerts", s.authed(s.create))
 	mux.HandleFunc("GET /v1/alerts", s.authed(s.list))
 	mux.HandleFunc("POST /v1/alerts/dismiss", s.authed(s.dismiss))
-	listen := env("NOTIFY_LISTEN", "127.0.0.1:8085")
 	slog.Info("notification service started", "listen", listen)
-	if err := http.ListenAndServe(listen, mux); err != nil {
+	if err := kit.Serve(ctx, listen, mux); err != nil {
 		slog.Error("server stopped", "err", err)
 		os.Exit(1)
 	}

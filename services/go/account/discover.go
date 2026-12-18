@@ -176,6 +176,11 @@ var accountID = regexp.MustCompile(`^\d{12}$`)
 
 func ValidAccountID(id string) bool { return accountID.MatchString(id) }
 
+var regionName = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d$`)
+
+// ValidRegion keeps the region safe to put in a link.
+func ValidRegion(r string) bool { return regionName.MatchString(r) }
+
 // StackName is the customer stack's name for a tenant.
 func StackName(tenant string) string { return "aq-connector-" + tenant }
 
