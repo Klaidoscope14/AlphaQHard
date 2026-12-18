@@ -47,6 +47,13 @@ jobs:
       - run: python3 ../scripts/check-prices.py --self-test && python3 ../scripts/check-bill.py --self-test
       - run: uv export --frozen --no-dev --no-emit-project -o /tmp/req.txt -q && uvx pip-audit --disable-pip -r /tmp/req.txt
 
+  load-tool:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -m unittest discover -s tests/load -v
+
   dashboard:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

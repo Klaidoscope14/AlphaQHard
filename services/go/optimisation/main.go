@@ -22,6 +22,7 @@ type server struct {
 	http       *http.Client
 	apiKey     string
 	costURL    string
+	limitURL   string
 	pricesFile string
 	// Published speed tests, for comparing self-hosting with the API.
 	benchmarksFile string
@@ -51,8 +52,13 @@ func (s *server) authed(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// getJSON asks the cost service.
 func (s *server) getJSON(ctx context.Context, path string, q url.Values, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.costURL+path+"?"+q.Encode(), nil)
+	return s.getFrom(ctx, s.costURL, path, q, out)
+}
+
+func (s *server) getFrom(ctx context.Context, base, path string, q url.Values, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return err
 	}
@@ -63,7 +69,7 @@ func (s *server) getJSON(ctx context.Context, path string, q url.Values, out any
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("cost service returned %d", resp.StatusCode)
+		return fmt.Errorf("%s returned %d", path, resp.StatusCode)
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
@@ -97,8 +103,22 @@ func (s *server) recommendations(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tenant": tenant, "requests_analysed": calls, "days": days, "recommendations": recs})
 }
 
-// priced lists the models we know the price of.
-func (s *server) priced() ([]string, error) {
+// priced lists the models this customer has a price for: the shared ones and
+// their own, as the limit service keeps them. If it cannot be asked: the shared ones.
+func (s *server) priced(ctx context.Context, tenant string) ([]string, error) {
+	var got struct {
+		Prices map[string]map[string]any `json:"prices"`
+	}
+	err := s.getFrom(ctx, s.limitURL, "/v1/prices", url.Values{"tenant": {tenant}}, &got)
+	if err == nil && len(got.Prices) > 0 {
+		known := []string{}
+		for _, models := range got.Prices {
+			known = slices.AppendSeq(known, maps.Keys(models))
+		}
+		slices.Sort(known)
+		return known, nil
+	}
+	slog.Warn("using the shared prices", "err", err)
 	raw, err := os.ReadFile(s.pricesFile)
 	if err != nil {
 		return nil, err
@@ -125,7 +145,7 @@ func (s *server) priced() ([]string, error) {
 // GET /v1/models?tenant=dev — models we know the price of, and which ones each
 // app uses: what a cost test can choose from.
 func (s *server) models(w http.ResponseWriter, r *http.Request) {
-	known, err := s.priced()
+	known, err := s.priced(r.Context(), envOr(r.URL.Query().Get("tenant"), "dev"))
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "price list unavailable"})
 		return
@@ -182,6 +202,7 @@ func main() {
 		http:           &http.Client{Timeout: 15 * time.Second},
 		apiKey:         env("AQ_API_KEY", "dev-key"),
 		costURL:        env("COST_URL", "http://127.0.0.1:8082"),
+		limitURL:       env("LIMIT_URL", "http://127.0.0.1:8083"),
 		pricesFile:     env("PRICES_FILE", "config/prices.json"),
 		benchmarksFile: env("BENCHMARKS_FILE", "config/gpu-benchmarks.json"),
 		gpus:           &gpuCatalog{region: env("GPU_REGION", "ap-south-1")},

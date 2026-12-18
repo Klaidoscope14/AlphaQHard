@@ -18,6 +18,8 @@ require (
 
 require github.com/aws/aws-sdk-go-v2/service/ecs v1.109.1
 
+require github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider v1.82.2
+
 require (
 	github.com/Klaidoscope14/AlphaQHard/services/go/kit v0.0.0
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.1 // indirect

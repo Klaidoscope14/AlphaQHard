@@ -5,11 +5,13 @@
 
 pub mod keys;
 pub mod lease;
+pub mod prices;
 pub mod runtime;
+pub mod tenants;
 
 use std::collections::HashMap;
 
-use aq_types::{LoopInfo, TestInfo, Usage, UsageEvent};
+use aq_types::{ConversationInfo, LoopInfo, TestInfo, Usage, UsageEvent};
 use aws_sdk_dynamodb::types::AttributeValue;
 
 /// Raw usage events. Key: `pk` = tenant id, `sk` = `{ts_ms:013}#{event_id}`.
@@ -104,6 +106,10 @@ pub fn event_to_item(ev: &UsageEvent) -> HashMap<String, AttributeValue> {
             item.insert("test_from".into(), s(m));
         }
     }
+    if let Some(c) = &ev.conversation {
+        item.insert("conversation".into(), s(&c.id));
+        item.insert("step".into(), n(c.step.into()));
+    }
     item
 }
 
@@ -139,6 +145,7 @@ pub fn item_to_event(item: &HashMap<String, AttributeValue>) -> Option<UsageEven
             cut: item.get("loop_cut").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
         }),
         test: get_s("test_id").map(|id| TestInfo { id, copy_of: get_s("copy_of").unwrap_or_default(), from: get_s("test_from") }),
+        conversation: get_s("conversation").map(|id| ConversationInfo { id, step: get_n("step").unwrap_or(0) as u32 }),
     })
 }
 
@@ -166,6 +173,7 @@ mod tests {
             finish_reason: Some("length".into()),
             loop_info: Some(LoopInfo { id: "ab".into(), tool: "lookup".into(), repeats: 3, cut: true }),
             test: Some(TestInfo { id: "t".into(), copy_of: "e0".into(), from: Some("big".into()) }),
+            conversation: Some(ConversationInfo { id: "c1".into(), step: 2 }),
         };
         assert_eq!(item_to_event(&event_to_item(&ev)), Some(ev));
     }

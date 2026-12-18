@@ -26,10 +26,12 @@ cdk deploy PlatformStack DemoAppsStack \
   --parameters "DemoAppsStack:HiveApiKey=$KEY" \
   --require-approval never --outputs-file cdk-outputs.json
 
-# Customer stack: upload its Lambda code to this account's CDK bucket, then the template.
+# What customers download when they connect: the proxy's code, then the template.
 cdk synth CustomerStack --quiet
-npx --yes cdk-assets@4.9.0 publish --path cdk.out/CustomerStack.assets.json
-BUCKET=$(python3 -c 'import json; print(json.load(open("cdk-outputs.json"))["PlatformStack"]["TemplatesBucket"])')
+BUCKET=$(python3 -c 'import json; print(json.load(open("cdk-outputs.json"))["PlatformStack"]["DownloadsBucket"])')
+ZIP="$(mktemp -d)/bootstrap.zip"
+(cd ../target/lambda/proxy && zip -q -X "$ZIP" bootstrap)
+aws s3 cp "$ZIP" "s3://$BUCKET/proxy/bootstrap.zip" --region "$REGION"
 aws s3 cp cdk.out/CustomerStack.template.json "s3://$BUCKET/customer-stack.json" --region "$REGION"
 
 python3 - <<'PY'

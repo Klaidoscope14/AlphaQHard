@@ -7,7 +7,9 @@
 //! use is `https://<proxy>/s/<secret>/a/<app>/<version>/v1`: the secret keeps
 //! strangers out, and the app and version label requests with no code change.
 
+pub mod conversation;
 pub mod events;
+pub mod held;
 pub mod lambda;
 pub mod loops;
 pub mod rules;
@@ -17,7 +19,7 @@ pub mod trial;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use aq_types::{AppMode, AppRule, LoopInfo, Usage, UsageEvent};
+use aq_types::{AppMode, AppRule, ConversationInfo, LoopInfo, Usage, UsageEvent};
 use axum::body::{Body, Bytes};
 use std::collections::HashMap;
 
@@ -32,6 +34,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tracing::{debug, warn};
 
 use crate::events::{EventSender, FlushSettings};
+use crate::held::HeldCalls;
 use crate::rules::{RulesHandle, RulesSettings, Waited};
 use crate::sse::UsageScanner;
 
@@ -43,8 +46,13 @@ const HDR_USER: &str = "x-aq-user";
 const HDR_OVERHEAD: &str = "x-aq-overhead-us";
 /// Response header set when the owner's model switch was applied: "from -> to".
 const HDR_SWITCHED: &str = "x-aq-model-switched";
+/// Recorded as the finish reason of a call refused by a budget rule (same as the error code).
+pub const BUDGET_REFUSED: &str = "aq_budget_reached";
 /// How long past the hold deadline to wait for the owner's default to apply.
 const HOLD_GRACE: Duration = Duration::from_secs(15);
+/// While holding, look again at least this often, so the held-calls count
+/// keeps being reported (the limit service forgets counts after ~15 s).
+const HOLD_HEARTBEAT: Duration = Duration::from_secs(5);
 /// Largest request accepted (prompts with images can be several MB).
 const MAX_BODY: usize = 10 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -67,6 +75,8 @@ pub struct Config {
     /// Limit service rules endpoint, e.g. http://127.0.0.1:8083/v1/rules
     pub rules_url: String,
     pub rules_interval: Duration,
+    /// Limit service endpoint for held-call counts, e.g. http://127.0.0.1:8083/v1/held
+    pub held_url: String,
     /// Longest any request is held, whatever the rules say.
     pub max_hold: Duration,
     /// If set, requests must use the `/s/<secret>/...` paths (required on a public URL).
@@ -78,7 +88,9 @@ pub struct Config {
 impl Config {
     pub fn from_env() -> Self {
         let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+        let rules_url = var("RULES_URL", "http://127.0.0.1:8083/v1/rules");
         Self {
+            held_url: std::env::var("HELD_URL").unwrap_or_else(|_| held::url_beside_rules(&rules_url)),
             listen: var("PROXY_LISTEN", "127.0.0.1:8080"),
             upstream_base: var("UPSTREAM_BASE_URL", "https://api-cdn.thehive.ai/api/v3"),
             provider: var("PROVIDER", "hive"),
@@ -91,7 +103,7 @@ impl Config {
                 var("FLUSH_INTERVAL_MS", "2000").parse().unwrap_or(2000),
             ),
             batch_size: var("BATCH_SIZE", "100").parse().unwrap_or(100),
-            rules_url: var("RULES_URL", "http://127.0.0.1:8083/v1/rules"),
+            rules_url,
             rules_interval: Duration::from_millis(var("RULES_INTERVAL_MS", "2000").parse().unwrap_or(2000)),
             max_hold: Duration::from_secs(var("MAX_HOLD_S", "300").parse().unwrap_or(300)),
             proxy_secret: std::env::var("PROXY_SECRET").ok().filter(|s| !s.is_empty()),
@@ -106,6 +118,7 @@ pub struct AppState {
     http: reqwest::Client,
     events: EventSender,
     rules: RulesHandle,
+    held: HeldCalls,
     finished_tests: trial::Finished,
 }
 
@@ -147,7 +160,8 @@ pub fn build_with_sender(cfg: Config) -> (Router, Option<tokio::task::JoinHandle
         (events, rules::start(http.clone(), rules_settings), Some(task))
     };
     let open_routes = cfg.proxy_secret.is_none();
-    let state = AppState { cfg: Arc::new(cfg), http, events, rules, finished_tests: Default::default() };
+    let held = HeldCalls::new(http.clone(), cfg.held_url.clone(), cfg.api_key.clone(), cfg.tenant_id.clone());
+    let state = AppState { cfg: Arc::new(cfg), http, events, rules, finished_tests: Default::default(), held };
     // OpenAI clients add /chat/completions to whatever base URL they are given.
     let mut router = Router::new()
         .route("/s/{secret}/v1/chat/completions", post(chat_via_path))
@@ -200,6 +214,7 @@ struct Pending {
     streamed: bool,
     event_id: String,
     loop_info: Option<LoopInfo>,
+    conversation: Option<ConversationInfo>,
     /// A copied call for a cost test, if one is running.
     copy: Option<tokio::task::JoinHandle<()>>,
 }
@@ -234,6 +249,7 @@ impl Pending {
             finish_reason,
             loop_info: self.loop_info,
             test: None,
+            conversation: self.conversation,
         })
         .await;
         // Lambda stops between requests, so the copy must end within this one.
@@ -274,8 +290,12 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         streamed,
         event_id: uuid::Uuid::new_v4().to_string(),
         loop_info: parsed.as_ref().and_then(|v| loops::find(v, salt)),
+        conversation: None,
         copy: None,
     };
+
+    pending.conversation =
+        parsed.as_ref().and_then(|v| conversation::find(v, salt, &app, pending.end_user.as_deref()));
 
     // Apply the owner's rules: wait while held, refuse when stopped.
     let rule = match wait_for_go(&state, &app, started).await {
@@ -283,7 +303,8 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         Err(message) => {
             // The budget stopped it, not the loop guard.
             pending.loop_info = None;
-            pending.record_free(429).await;
+            // Marked so the log can tell it from a provider's own 429 (rate limit).
+            pending.record(429, Some(Usage::default()), Some(BUDGET_REFUSED.to_string())).await;
             return budget_refusal(&message);
         }
     };
@@ -409,8 +430,25 @@ fn now_ms() -> u64 {
 }
 
 /// Waits while the app is on hold. Returns the rule to apply, or the reason
-/// the request is refused.
+/// the request is refused. While waiting, the call is counted in the held-calls
+/// report; when it leaves, the count goes down (and is reported if it hit 0).
 async fn wait_for_go(state: &AppState, app: &str, started: Instant) -> Result<AppRule, String> {
+    let mut guard = None;
+    let out = hold_loop(state, app, started, &mut guard).await;
+    // Leave the count first, then report it (0 if this was the last held call).
+    let was_held = guard.take().is_some();
+    if was_held {
+        state.held.report(app).await;
+    }
+    out
+}
+
+async fn hold_loop(
+    state: &AppState,
+    app: &str,
+    started: Instant,
+    guard: &mut Option<held::HeldGuard>,
+) -> Result<AppRule, String> {
     let mut rules = state.rules.clone();
     let mut held = false;
     loop {
@@ -427,6 +465,10 @@ async fn wait_for_go(state: &AppState, app: &str, started: Instant) -> Result<Ap
             }
             AppMode::Holding => {
                 held = true;
+                if guard.is_none() {
+                    *guard = Some(state.held.enter(app));
+                }
+                state.held.report(app).await;
                 // Wait until the owner's deadline (plus time for the default to
                 // apply), but never longer than this proxy's own maximum.
                 let until_deadline = rule
@@ -437,8 +479,10 @@ async fn wait_for_go(state: &AppState, app: &str, started: Instant) -> Result<Ap
                 if left.is_zero() {
                     return Err(format!("AI budget reached for {app}; held too long without a decision"));
                 }
-                match rules.wait(left).await {
+                match rules.wait(left.min(HOLD_HEARTBEAT)).await {
                     Waited::Recheck => {}
+                    // Only a heartbeat: the real wait isn't over yet.
+                    Waited::TimedOut if left > HOLD_HEARTBEAT => {}
                     Waited::Gone => return Ok(AppRule::default()), // rules task gone: fail open
                     Waited::TimedOut => {
                         return Err(format!("AI budget reached for {app}; held too long without a decision"));

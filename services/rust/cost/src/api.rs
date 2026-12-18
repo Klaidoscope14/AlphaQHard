@@ -18,7 +18,7 @@ pub struct ApiState {
     pub db: Client,
     /// Internal API key every caller must send in `x-api-key`.
     pub api_key: std::sync::Arc<String>,
-    pub prices: std::sync::Arc<crate::pricing::Prices>,
+    pub prices: aq_store::prices::PriceBook,
     /// Minutes east of UTC that "today" is measured in (India: 330).
     pub tz_offset_min: i64,
 }
@@ -36,6 +36,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/savings", get(crate::savings::savings))
         .route("/v1/switch-result", get(crate::savings::switch_result))
         .route("/v1/suggested-budgets", get(crate::savings::suggested_budgets))
+        .route("/v1/switch-counts", get(crate::analytics::switch_counts))
         .route("/v1/forecast", get(crate::analytics::forecast))
         .layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| {
             let key = key.clone();
@@ -95,6 +96,8 @@ struct Recent {
     usage_missing: bool,
     latency_ms: u64,
     status: u64,
+    /// "aq_budget_reached" marks a call refused by a budget rule.
+    finish_reason: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -339,6 +342,7 @@ async fn summary(state: &ApiState, tenant: &str) -> anyhow::Result<Summary> {
             usage_missing: it.contains_key("usage_missing"),
             latency_ms: num(it, "latency_ms"),
             status: num(it, "status"),
+            finish_reason: it.get("finish_reason").and_then(|v| v.as_s().ok()).cloned(),
         })
         .collect();
 

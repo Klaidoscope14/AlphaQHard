@@ -4,7 +4,7 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 
-type Me = { user: string; admin: boolean; canSignOut: boolean };
+type Me = { user: string; admin: boolean; canSignOut: boolean; demo: boolean };
 
 const MeContext = createContext<Me | null>(null);
 
@@ -17,6 +17,9 @@ export const useMe = () => useContext(MeContext);
 export function MeProvider({ children }: { children: React.ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   useEffect(() => {
+    // Read here rather than with usePathname, so the provider around the whole
+    // app needs no Suspense boundary. The public page is only ever a first visit.
+    if (window.location.pathname === "/welcome") return;
     async function load() {
       const r = await fetch("/api/me", { cache: "no-store" }).catch(() => null);
       if (r?.status === 401) {

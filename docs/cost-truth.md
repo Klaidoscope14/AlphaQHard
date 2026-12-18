@@ -1,6 +1,6 @@
-# What this commit changes: cost and savings figures you can check
+# What this branch changes: cost and savings figures you can check
 
-Branch `cost-truth`, from `master` at `e5faf64`, 18 Dec 2026.
+Branch `cost-truth`, started from `master` at `e5faf64` on 18 Dec 2026, with `master` at `aa07215` merged in on 19 Dec. See [Merging with master](#merging-with-master).
 
 When we say "this costs $X" or "this saves $X", would the provider's bill agree? The basic sum (tokens × price) was right. The savings figures built on it could be badly wrong, and some calls were missing or shown as free.
 
@@ -35,7 +35,7 @@ Earlier on 18 Dec the DeepSeek price was corrected from $0.30/$1.20 to $0.10/$0.
 
 | Change | Before → after | Files | Test |
 |---|---|---|---|
-| Calls without token counts are "not measured" | $0 → left out of spend, counted and shown | `aq-types`, `aq-store`, `proxy/src/{lib,trial}.rs`, `cost/src/{consumer,api,analytics}.rs`, Observe page | `unknown_usage_is_never_a_cost_of_zero`, `unknown_usage_is_marked_and_refusals_are_free` |
+| Calls without token counts are "not measured" | $0 → left out of spend, counted and shown | `aq-types`, `aq-store`, `proxy/src/{lib,trial}.rs`, `cost/src/{batch,consumer,api,analytics}.rs`, Overview and Requests pages | `unpriced_unmeasured_and_switched_are_counted_apart`, `unknown_usage_is_marked_and_refusals_are_free` |
 | A call the app gives up on is still recorded, once. One given up during a hold is never sent | 0 records → 1 | `proxy/src/lib.rs` | `a_call_the_app_gave_up_on_is_still_counted`, `a_call_abandoned_during_a_hold_is_never_sent` |
 | GLM's hidden reasoning is read. Hive reports it in another place than for DeepSeek, and can report more of it than the whole answer | $0 of reasoning → the real amount, never above the answer | `aq-types/src/lib.rs` | `reads_glm_usage`, from a real reply |
 | Prices carry `source` and `checked`; compared daily with Hive's price page | By hand → `make prices` and a daily CI run | `config/prices.json`, `scripts/check-prices.py`, `.github/workflows/prices.yml` | `--self-test` |
@@ -69,9 +69,23 @@ Wording: "for the same answers" became "on the same calls". We measure cost and 
 
 - **Usage events** have two new optional fields, `usage_missing` and `switched_from`. Old events and old proxies still work. Minute totals have a new counter, `unmeasured`.
 - **Cost tests** have `one_in`, their copies have `test.from`, and **changes** have `predicted`. All are optional. Tests run before this commit do not count as measured.
-- **New addresses:** Cost `/v1/savings`, `/v1/switch-result`, `/v1/suggested-budgets`; Limit `/v1/switches`.
+- **New addresses:** Cost `/v1/savings`, `/v1/switch-result`, `/v1/suggested-budgets`, `/v1/switch-counts`; Limit `/v1/switches`.
 - **Deploy order:** Cost first, because Limit and Optimisation now ask it for savings. If it cannot answer, the 80% warning still goes out, without a suggestion.
-- **To undo:** revert the commit. The new fields are ignored by the old code, but unmeasured calls would count as $0 again.
+- **To undo:** revert the merge of this branch. The new fields are ignored by the old code, but unmeasured calls would count as $0 again.
+
+## Merging with master
+
+`master` gained a new dashboard, customers with their own prices, faster counting in batches, and a savings figure while this branch was open. Everything of theirs is kept except one figure:
+
+| What | Before the merge | Now |
+|---|---|---|
+| "Saved this month" in dollars (`master`) | The new model's tokens at the old model's price, minus what was paid. A model that writes longer answers looked like a bigger saving: switching short questions to GLM would show $0.070 saved per 1,000 calls, when they really cost $0.031 more | Removed. "Savings from your switches" compares real cost per call before and after. The calls switched and the stuck-agent calls refused are still counted, at `/v1/switch-counts` |
+| `/v1/savings` | Both sides had one, with different answers | This branch's. `saved_nusd` in the minute totals is no longer written; old values are ignored |
+| Savings and switch results | Shared price list | The customer's own prices, if they set any |
+| Cheaper model in the new switch window, app page, Alerts and Control | "About 75% cheaper on input tokens", with a Switch button | What a cost test measured. If none did, the button is "Try it on a few calls" |
+| 80% warning | A banner with a Switch button (this branch) | On the app's card and in Alerts, as `master`'s new design has it |
+| Counting in batches (`master`) | Did not know calls without token counts | Counts them apart, as "not measured" |
+| Sample data for the demo view | Savings from guesses | The same kinds of ideas the real service gives |
 
 ## What every promise is now
 
@@ -154,7 +168,7 @@ At Hive's list prices that is **$0.032608**, the cost we stored. It covers plain
 
 **Earlier runs on 18 Dec** cannot be compared: other people used the same key. Hive showed $0.0587 for GLM and $0.1015 for DeepSeek 1017 (its tokens at list price); ours were $0.0570 and $0.0732.
 
-Run on 18 Dec 2026, all passing: 87 Rust, 38 Python and 8 dashboard tests, the Go tests, linters, 60 end-to-end checks, and the AWS templates (built, not deployed). The proxy adds 0.7 ms typically and 1.0 ms at p99. The pages were checked in a browser on a throwaway database.
+Run on 19 Dec 2026 after merging `master`, all passing: 106 Rust, 47 Python, 10 dashboard and 17 load-tool tests, the Go tests, linters, and all 12 end-to-end steps. The proxy adds 0.7 ms typically and 0.8 ms at p99. The pages were checked in a browser with sample data. The live calls to Hive above were made before the merge; the merge does not change how the proxy reads tokens or how a call is priced.
 
 The end-to-end test runs the whole platform with a fake provider that keeps its own tally, and our total equals that tally.
 

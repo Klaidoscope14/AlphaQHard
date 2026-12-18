@@ -21,6 +21,18 @@ def limit(path: str, **params) -> dict:
     return r.json()
 
 
+def send(url: str, body: dict, **headers: str) -> dict:
+    r = _http.post(url, json=body, headers=headers)
+    r.raise_for_status()
+    return r.json()
+
+
+def put(url: str, body: dict, **headers: str) -> dict:
+    r = _http.put(url, json=body, headers=headers)
+    r.raise_for_status()
+    return r.json()
+
+
 def alert(tenant: str, app: str, level: str, kind: str, message: str, **extra) -> None:
     body = {"tenant": tenant, "app": app, "level": level, "kind": kind, "message": message, **extra}
     try:

@@ -73,7 +73,7 @@ func recommend(groups []Group) []Rec {
 			add(Rec{
 				Kind: "unpriced", Title: "Add a price for " + g.Model,
 				Detail: fmt.Sprintf("%.0f calls used a model with no known price, so they are missing from spend, budgets and forecasts.", g.Unpriced),
-				Basis:  "Add the model's price per million tokens to config/prices.json.",
+				Basis:  "Add the model's price per million tokens on the Settings page.",
 			})
 		}
 		if g.Unmeasured > 0 {

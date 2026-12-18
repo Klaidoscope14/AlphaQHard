@@ -92,7 +92,11 @@ struct Req {
     usage_missing: bool,
     status: u64,
     finish_reason: Option<String>,
+    /// Time from the proxy receiving the call to the end of the answer.
+    latency_ms: u64,
     test_id: Option<String>,
+    conversation: Option<String>,
+    step: u64,
 }
 
 /// GET /v1/requests?tenant=dev&from_ms=..&to_ms=..&limit=5000[&newest=true] — oldest first.
@@ -119,7 +123,8 @@ pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQue
             Ok(p) => p,
             Err(e) => return unavailable("requests", aws_sdk_dynamodb::error::DisplayErrorContext(e)),
         };
-        for it in page.items() {
+        // Calls that arrived a moment ago have no cost yet; they follow next time.
+        for it in page.items().iter().filter(|it| it.contains_key("costed")) {
             out.push(Req {
                 ts_ms: num(it, "ts_ms"),
                 app: text(it, "app"),
@@ -134,7 +139,10 @@ pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQue
                 usage_missing: it.contains_key("usage_missing"),
                 status: num(it, "status"),
                 finish_reason: it.get("finish_reason").and_then(|v| v.as_s().ok()).cloned(),
+                latency_ms: num(it, "latency_ms"),
                 test_id: it.get("test_id").and_then(|v| v.as_s().ok()).cloned(),
+                conversation: it.get("conversation").and_then(|v| v.as_s().ok()).cloned(),
+                step: num(it, "step"),
             });
         }
         next = page.last_evaluated_key().cloned();
@@ -147,6 +155,37 @@ pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQue
         out.reverse();
     }
     Json(json!({"requests": out, "truncated": out.len() >= limit})).into_response()
+}
+
+// ---------- what the owner's choices did this month, in calls ----------
+// What a switch saved in money is in `savings::switch_result`: it compares real
+// costs, because another model uses different numbers of tokens.
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+struct Counts {
+    /// Calls that used a model the owner switched to.
+    switched_calls: u64,
+    /// Calls refused because an agent was stuck. What they would have cost is
+    /// not known, so it is not counted as saved.
+    loop_calls_refused: u64,
+}
+
+fn add_counts(rows: &[HashMap<String, AttributeValue>]) -> Counts {
+    rows.iter().fold(Counts::default(), |c, row| Counts {
+        switched_calls: c.switched_calls + num(row, "switched"),
+        loop_calls_refused: c.loop_calls_refused + num(row, "loop_cuts"),
+    })
+}
+
+/// GET /v1/switch-counts?tenant=dev — since the start of the month.
+pub async fn switch_counts(State(state): State<ApiState>, Query(p): Query<crate::api::Params>) -> Response {
+    let tenant = p.tenant.unwrap_or_else(|| "dev".into());
+    let now_min = (now_ms() / 60_000) as i64;
+    let from = month_start_minute(now_min, state.tz_offset_min);
+    match minute_rows(&state.db, &tenant, from, now_min).await {
+        Ok(rows) => Json(json!({"since_ms": from * 60_000, "total": add_counts(&rows)})).into_response(),
+        Err(e) => unavailable("switch counts", e),
+    }
 }
 
 // ---------- month-end forecast ----------
@@ -236,6 +275,14 @@ mod tests {
         let f = forecast_from(500_000_000, 500_000_000, 720, 29 * 1440 + 720);
         assert!((f.daily_rate_usd - 1.0).abs() < 1e-9);
         assert!((f.month_end_usd - 30.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn switched_and_refused_calls_add_up() {
+        let row = |k: &str, v: u64| HashMap::from([(k.to_string(), AttributeValue::N(v.to_string()))]);
+        // Rows written before these counts existed have neither field.
+        let c = add_counts(&[row("switched", 2), row("switched", 1), row("loop_cuts", 4), HashMap::new()]);
+        assert_eq!(c, Counts { switched_calls: 3, loop_calls_refused: 4 });
     }
 
     #[test]

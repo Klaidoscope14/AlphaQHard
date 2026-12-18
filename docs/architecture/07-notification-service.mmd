@@ -3,11 +3,11 @@ flowchart LR
 
   subgraph NOT["NOTIFICATION SERVICE - Go"]
     direction TB
-    RULES["Read user's alert settings<br/>who, which channel, quiet hours"]
+    RULES["Read user's alert settings<br/>which channels, which level"]
     SEND["Send"]
     RULES --> SEND
   end
 
-  SEND --> MAIL["Email + SMS<br/>Amazon SNS"]
-  SEND --> CHAT["Slack + Teams<br/>webhooks"]
+  SEND --> MAIL["Email<br/>Amazon SNS"]
+  SEND --> CHAT["Slack<br/>webhook"]
   SEND --> LIVE["Live alert on dashboard<br/>AppSync Events"]

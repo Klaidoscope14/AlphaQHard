@@ -5,20 +5,20 @@
 
 use std::collections::HashMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Usage;
 
 /// USD per 1 million tokens.
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ModelPrice {
     pub input: f64,
     pub output: f64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_input: Option<f64>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Prices {
     by_provider: HashMap<String, HashMap<String, ModelPrice>>,
 }
@@ -34,6 +34,16 @@ impl Prices {
             by_provider.insert(provider, serde_json::from_value(models)?);
         }
         Ok(Self { by_provider })
+    }
+
+    /// Adds or replaces one price.
+    pub fn set(&mut self, provider: &str, model: &str, price: ModelPrice) {
+        self.by_provider.entry(provider.into()).or_default().insert(model.into(), price);
+    }
+
+    /// Provider -> model -> price.
+    pub fn all(&self) -> &HashMap<String, HashMap<String, ModelPrice>> {
+        &self.by_provider
     }
 
     /// Price of a model, if known.

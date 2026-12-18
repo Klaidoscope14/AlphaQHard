@@ -37,3 +37,6 @@ create leases
 create loops
 create cost_tests
 create changes
+create tenants
+create prices
+create channels

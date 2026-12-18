@@ -57,6 +57,7 @@ async fn main() {
         batch_size: 100,
         rules_url: format!("{platform}/v1/rules"),
         rules_interval: Duration::from_secs(2),
+        held_url: format!("{platform}/v1/held"),
         max_hold: Duration::from_secs(5),
         proxy_secret: None,
         lambda: false,

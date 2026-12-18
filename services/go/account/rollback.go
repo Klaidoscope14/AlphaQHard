@@ -90,9 +90,9 @@ func (s *server) rollbackChoices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"app": name, "kind": kindOf(app.Function), "current": now.Version, "releases": others})
 }
 
-// mayRollBack asks the limit service's Cedar rules.
-func (s *server) mayRollBack(r *http.Request, app string) (bool, error) {
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, s.limitURL+"/internal/may/roll_back?app="+url.QueryEscape(app), nil)
+// may asks the limit service's Cedar rules whether the person asking may do this.
+func (s *server) may(r *http.Request, action, app string) (bool, error) {
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, s.limitURL+"/internal/may/"+action+"?app="+url.QueryEscape(app), nil)
 	if err != nil {
 		return false, err
 	}
@@ -123,7 +123,7 @@ func (s *server) rollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, tenant := r.Context(), envOr(req.Tenant, "dev")
-	allowed, err := s.mayRollBack(r, req.App)
+	allowed, err := s.may(r, "roll_back", req.App)
 	if err != nil {
 		slog.Warn("could not check permission", "err", err)
 		fail(w, http.StatusServiceUnavailable, "could not check your permission; try again")

@@ -1,6 +1,5 @@
-// Notification service: stores alerts from other services and serves them to
-// the dashboard. Email, Slack and Teams come later; for now alerts appear on
-// the dashboard only.
+// Notification service: stores alerts from other services, serves them to the
+// dashboard, and sends the important ones to Slack and email (channels.go).
 package main
 
 import (
@@ -18,6 +17,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/google/uuid"
 )
 
@@ -44,6 +44,7 @@ type Alert struct {
 type server struct {
 	db     *dynamodb.Client
 	apiKey string
+	out    *outbox
 }
 
 func env(k, d string) string {
@@ -133,6 +134,7 @@ func (s *server) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("alert", "tenant", a.Tenant, "app", a.App, "level", a.Level, "kind", a.Kind, "message", a.Message)
+	s.out.send(a)
 	writeJSON(w, http.StatusOK, a)
 }
 
@@ -226,14 +228,29 @@ func main() {
 		os.Exit(1)
 	}
 	s := &server{db: db, apiKey: env("AQ_API_KEY", "dev-key")}
+	s.out = &outbox{channels: s.channels, slack: slackClient(), appURL: env("APP_URL", "http://127.0.0.1:3000"), wait: time.Second}
+	// Email goes through Amazon SNS, so it is off on a developer's machine.
+	if prefix := os.Getenv("ALERT_TOPIC_PREFIX"); prefix != "" {
+		cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(env("AWS_REGION", "ap-south-1")))
+		if err != nil {
+			slog.Error("aws config", "err", err)
+			os.Exit(1)
+		}
+		s.out.mail = snsMail{api: sns.NewFromConfig(cfg), prefix: prefix}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("POST /internal/alerts", s.authed(s.create))
 	mux.HandleFunc("GET /v1/alerts", s.authed(s.list))
 	mux.HandleFunc("POST /v1/alerts/dismiss", s.authed(s.dismiss))
+	mux.HandleFunc("GET /v1/channels", s.authed(s.listChannels))
+	mux.HandleFunc("PUT /v1/channels", s.authed(s.putChannel))
+	mux.HandleFunc("DELETE /v1/channels", s.authed(s.deleteChannel))
+	mux.HandleFunc("POST /v1/channels/test", s.authed(s.testChannel))
 	slog.Info("notification service started", "listen", listen)
 	if err := kit.Serve(ctx, listen, mux); err != nil {
 		slog.Error("server stopped", "err", err)
 		os.Exit(1)
 	}
+	s.out.finish(8 * time.Second) // messages on their way
 }

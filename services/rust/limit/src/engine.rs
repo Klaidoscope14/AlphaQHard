@@ -10,12 +10,15 @@ use aq_types::savings::{Alternative, Group, Savings, Verdict};
 use aq_types::{AppMode, AppRule, Rules};
 use aws_sdk_dynamodb::Client;
 use aq_store::lease::Lease;
+use aq_store::prices::PriceBook;
+use aq_store::tenants::Tenants;
 use aws_sdk_dynamodb::types::{AttributeValue, Put, TransactWriteItem};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
+use crate::held::HeldCounts;
 use crate::guard::{Guard, Saved};
 use crate::policy::{Manage, Policies};
 use crate::state::{AppState, Budget, Change, Period, step};
@@ -29,7 +32,8 @@ pub struct Settings {
     pub control_url: String,
     pub notify_url: String,
     pub api_key: String,
-    pub tenants: Vec<String>,
+    /// Customer ids that are always checked, besides those in the database.
+    pub tenants: String,
     pub tick: Duration,
 }
 
@@ -85,7 +89,8 @@ pub struct Engine {
     pub(crate) db: Client,
     http: reqwest::Client,
     policies: Policies,
-    pub(crate) prices: Prices,
+    pub(crate) prices: PriceBook,
+    customers: Tenants,
     pub settings: Settings,
     /// A copy of what is saved, refreshed on every check. DynamoDB is the truth.
     pub(crate) tenants: Mutex<HashMap<String, Tenant>>,
@@ -93,6 +98,8 @@ pub struct Engine {
     savings: Mutex<HashMap<String, (Instant, Vec<Group>)>>,
     /// Checks and changes in this process take turns.
     turn: Mutex<()>,
+    /// Calls waiting in proxies right now (reported by the proxies).
+    held: Mutex<HeldCounts>,
 }
 
 // What the cost service's /v1/spend returns (fields we use).
@@ -144,6 +151,8 @@ pub struct AppView {
     pub state: AppState,
     pub budget: Option<Budget>,
     pub suggestion: Option<Suggestion>,
+    /// Calls waiting in proxies for a decision right now (0 unless holding).
+    pub waiting_calls: u32,
 }
 
 /// New state, what happened, and what the alert needs.
@@ -172,17 +181,19 @@ fn suggest(groups: &[Group], app: &str, models_today: &[String], budget: &Budget
 impl Engine {
     pub async fn new(db: Client, policies: Policies, prices: Prices, settings: Settings) -> anyhow::Result<Self> {
         let engine = Self {
-            db,
+            customers: Tenants::new(db.clone(), &settings.tenants),
             http: reqwest::Client::builder().timeout(Duration::from_secs(5)).build()?,
             policies,
-            prices,
+            prices: PriceBook::new(db.clone(), prices),
+            db,
             settings,
             tenants: Mutex::new(HashMap::new()),
             savings: Mutex::new(HashMap::new()),
+            held: Mutex::new(HeldCounts::default()),
             turn: Mutex::new(()),
         };
-        for t in &engine.settings.tenants {
-            engine.refresh(t).await?;
+        for t in engine.customers.list().await {
+            engine.refresh(&t).await?;
             info!(tenant = %t, "loaded saved limits");
         }
         Ok(engine)
@@ -282,7 +293,7 @@ impl Engine {
 
     pub async fn run(&self, lease: Lease) {
         loop {
-            for tenant in &self.settings.tenants {
+            for tenant in &self.customers.list().await {
                 if let Err(e) = self.tick(tenant, lease.held()).await {
                     warn!(tenant = %tenant, error = %e, "limit check failed");
                 }
@@ -575,6 +586,8 @@ impl Engine {
         }
         let map = self.tenants.lock().await;
         let Some(t) = map.get(tenant) else { return (vec![], vec![]) };
+        let held = self.held.lock().await;
+        let now = now_ms();
         let views = t
             .states
             .values()
@@ -582,9 +595,17 @@ impl Engine {
                 state: s.clone(),
                 budget: budget_for(&t.budgets, &s.app).cloned(),
                 suggestion: t.suggestions.get(&s.app).cloned(),
+                // Only while holding: each copy of this service hears some of the
+                // reports, so a count can outlive the hold by a few seconds.
+                waiting_calls: if s.mode == AppMode::Holding { held.waiting(tenant, &s.app, now) } else { 0 },
             })
             .collect();
         (views, t.budgets.values().cloned().collect())
+    }
+
+    /// A proxy instance's count of held calls per app.
+    pub async fn report_held(&self, tenant: &str, instance: &str, apps: &BTreeMap<String, u32>) {
+        self.held.lock().await.report(tenant, instance, apps, now_ms());
     }
 
     // --- changes ---
@@ -600,9 +621,9 @@ impl Engine {
     }
 
     pub async fn put_budget(&self, tenant: &str, user: &str, b: Budget) -> anyhow::Result<()> {
-        anyhow::ensure!(!b.app.is_empty() && b.app.len() <= 200, "bad app name");
-        anyhow::ensure!((1..=100).contains(&b.warn_pct), "warn_pct must be 1-100");
-        anyhow::ensure!((10..=86_400).contains(&b.hold_timeout_s), "hold_timeout_s must be 10-86400");
+        if let Some(why) = budget_problem(&b) {
+            anyhow::bail!(why);
+        }
         let before = self.own_budget(tenant, &b.app).await?;
         let put = Self::budget_put(tenant, &b)?;
         self.db.put_item().table_name(BUDGETS).set_item(Some(put.item)).send().await?;
@@ -641,6 +662,9 @@ impl Engine {
         if !self.policies.may_manage(&req.user, &roles, what, &req.app)? {
             return Ok(Err(format!("{} may not {what:?} for {}", req.user, req.app)));
         }
+        if let Some(why) = switch_problem(&*self.prices.of(&req.tenant).await, &req.action) {
+            return Ok(Err(why));
+        }
 
         let mut history = None;
         for _ in 0..5 {
@@ -678,6 +702,34 @@ impl Engine {
             warn!(error = %e, "re-check after change failed; next check will retry");
         }
         Ok(Ok(true))
+    }
+}
+
+/// Why a budget cannot be saved, if it cannot. Undo restores old budgets
+/// directly, so a budget saved before a rule was added can still come back.
+fn budget_problem(b: &Budget) -> Option<&'static str> {
+    if b.app.is_empty() || b.app.len() > 200 {
+        Some("bad app name")
+    } else if b.limit_nusd == 0 {
+        // Same rule as the dashboard. A $0 budget for "*" would hold every app at once.
+        Some("the limit must be more than $0; to block an app, use Stop")
+    } else if !(1..=100).contains(&b.warn_pct) {
+        Some("warn_pct must be 1-100")
+    } else if !(10..=86_400).contains(&b.hold_timeout_s) {
+        Some("hold_timeout_s must be 10-86400")
+    } else {
+        None
+    }
+}
+
+/// A switch to a model we have no price for would make the app's spending
+/// look like nothing at all, so it is refused (found by the seeded edge cases).
+fn switch_problem(prices: &Prices, action: &ManageAction) -> Option<String> {
+    match action {
+        ManageAction::SwitchModel { to: Some(to), .. } if prices.find(to).is_none() => {
+            Some(format!("there is no price for {to}; add it on the Settings page first"))
+        }
+        _ => None,
     }
 }
 
@@ -761,7 +813,72 @@ mod tests {
     use crate::policy::CallDecision;
     use crate::state::{AtLimit, OnTimeout};
 
-    fn budget(suggest_model: Option<&str>) -> Budget {
+    fn budget(app: &str, limit_nusd: u64) -> Budget {
+        Budget {
+            app: app.into(),
+            period: Period::Month,
+            limit_nusd,
+            warn_pct: 80,
+            at_limit: AtLimit::Hold,
+            hold_timeout_s: 3600,
+            on_timeout: OnTimeout::Stop,
+            suggest_model: None,
+        }
+    }
+
+    #[test]
+    fn budgets_are_checked() {
+        assert_eq!(budget_problem(&budget("*", 1)), None, "the smallest limit is fine");
+        assert!(budget_problem(&budget("*", 0)).unwrap().contains("more than $0"));
+        assert!(budget_problem(&budget("", 5)).is_some());
+        assert!(budget_problem(&budget(&"a".repeat(201), 5)).is_some());
+        assert!(budget_problem(&Budget { warn_pct: 0, ..budget("a", 5) }).is_some());
+        assert!(budget_problem(&Budget { hold_timeout_s: 9, ..budget("a", 5) }).is_some());
+    }
+
+    #[test]
+    fn a_switch_needs_a_price() {
+        let p = Prices::from_json(r#"{"_note": "x", "hive": {"big": {"input": 1.0, "output": 2.0}, "small": {"input": 0.5, "output": 1.0}}}"#).unwrap();
+        let to = |m: Option<&str>| ManageAction::SwitchModel { from: "big".into(), to: m.map(str::to_string) };
+        assert_eq!(switch_problem(&p, &to(Some("small"))), None);
+        assert!(switch_problem(&p, &to(Some("acme/unknown"))).unwrap().contains("no price for acme/unknown"));
+        assert_eq!(switch_problem(&p, &to(None)), None, "switching back is always allowed");
+        assert_eq!(switch_problem(&p, &ManageAction::Stop), None);
+    }
+
+    #[test]
+    fn a_raise_that_is_too_small_asks_again() {
+        let usd = USD as u64;
+        let b = Budget {
+            app: "bot".into(),
+            period: Period::Day,
+            limit_nusd: usd,
+            warn_pct: 80,
+            at_limit: AtLimit::Hold,
+            hold_timeout_s: 60,
+            on_timeout: OnTimeout::Stop,
+            suggest_model: None,
+        };
+        let held = AppState {
+            app: "bot".into(),
+            mode: AppMode::Holding,
+            decision_id: Some("d1".into()),
+            decision_registered: true,
+            hold_until_ms: Some(9),
+            ..Default::default()
+        };
+        let budgets = BTreeMap::from([("bot".to_string(), b)]);
+        let (s, b) = changed_by(&ManageAction::RaiseLimit { add_usd: 0.5 }, "bot", held, &budgets).unwrap();
+        let b = b.unwrap();
+        assert_eq!(b.limit_nusd, usd * 3 / 2);
+        // Spend is $2, still over the raised $1.50 limit.
+        let (s, changes) = step(&s, &b, 2 * usd, 0, 1, || "d2".into(), |_, _| CallDecision { allowed: false, reasons: vec![] });
+        assert_eq!(s.mode, AppMode::Holding);
+        assert_eq!(s.decision_id.as_deref(), Some("d2"));
+        assert!(matches!(changes[..], [Change::Held { .. }]));
+    }
+
+    fn bot_budget(suggest_model: Option<&str>) -> Budget {
         Budget {
             app: "bot".into(),
             period: Period::Day,
@@ -790,44 +907,21 @@ mod tests {
         let none = BTreeMap::new();
 
         // Nothing cheaper for the first model: offer the next one, never a guess.
-        let s = suggest(&groups, "bot", &today, &budget(None), &none).unwrap();
+        let s = suggest(&groups, "bot", &today, &bot_budget(None), &none).unwrap();
         assert_eq!((s.from.as_str(), s.to.as_str()), ("big", "small"));
         assert!(s.text().contains("measured 60% less (likely 55% to 65%): $0.600000 of the $1.000000"), "{}", s.text());
         // Not tried yet: no figure at all.
-        let s = suggest(&groups, "bot", &today[2..], &budget(None), &none).unwrap();
+        let s = suggest(&groups, "bot", &today[2..], &bot_budget(None), &none).unwrap();
         assert!(s.text().contains("Try it on a few calls first") && !s.text().contains('$') && !s.text().contains('%'), "{}", s.text());
-        assert!(suggest(&groups, "bot", &today[..1], &budget(None), &none).is_none());
-        assert!(suggest(&groups, "bot", &today[..2], &budget(None), &BTreeMap::from([("big".to_string(), "small".to_string())])).is_none());
+        assert!(suggest(&groups, "bot", &today[..1], &bot_budget(None), &none).is_none());
+        assert!(suggest(&groups, "bot", &today[..2], &bot_budget(None), &BTreeMap::from([("big".to_string(), "small".to_string())])).is_none());
 
         // The owner's own choice is offered, but a dearer one is called dearer.
-        let s = suggest(&groups, "bot", &today, &budget(Some("huge")), &none).unwrap();
+        let s = suggest(&groups, "bot", &today, &bot_budget(Some("huge")), &none).unwrap();
         assert!(s.chosen && s.text().contains("probably not cheaper"), "{}", s.text());
-        let s = suggest(&groups, "bot", &today, &budget(Some("wordy")), &none).unwrap();
+        let s = suggest(&groups, "bot", &today, &bot_budget(Some("wordy")), &none).unwrap();
         assert!(s.text().contains("did not find it cheaper"), "{}", s.text());
-        let s = suggest(&groups, "bot", &today, &budget(Some("unpriced")), &none).unwrap();
+        let s = suggest(&groups, "bot", &today, &bot_budget(Some("unpriced")), &none).unwrap();
         assert!(s.known.is_none() && s.text().contains("do not know its price"));
-    }
-
-    #[test]
-    fn a_raise_that_is_too_small_asks_again() {
-        let usd = USD as u64;
-        let b = Budget { limit_nusd: usd, ..budget(None) };
-        let held = AppState {
-            app: "bot".into(),
-            mode: AppMode::Holding,
-            decision_id: Some("d1".into()),
-            decision_registered: true,
-            hold_until_ms: Some(9),
-            ..Default::default()
-        };
-        let budgets = BTreeMap::from([("bot".to_string(), b)]);
-        let (s, b) = changed_by(&ManageAction::RaiseLimit { add_usd: 0.5 }, "bot", held, &budgets).unwrap();
-        let b = b.unwrap();
-        assert_eq!(b.limit_nusd, usd * 3 / 2);
-        // Spend is $2, still over the raised $1.50 limit.
-        let (s, changes) = step(&s, &b, 2 * usd, 0, 1, || "d2".into(), |_, _| CallDecision { allowed: false, reasons: vec![] });
-        assert_eq!(s.mode, AppMode::Holding);
-        assert_eq!(s.decision_id.as_deref(), Some("d2"));
-        assert!(matches!(changes[..], [Change::Held { .. }]));
     }
 }

@@ -16,7 +16,8 @@ control and cost) on their own ports, then checks:
   9. the 80% warning and the Optimise page give the same advice, and neither
      calls a switch that raises the bill a saving
  10. a switch's real result is compared with what we said it would save
- 11. the active copy of each service is killed -> the other takes over
+ 11. a customer added to the database is served without a restart, at their own prices
+ 12. the active copy of each service is killed -> the other takes over
 
 Build first (`make e2e` does): cargo build, go build into .dev/bin.
 """
@@ -208,7 +209,7 @@ def run(ddb: str) -> None:
 
     start("ingestion", ["target/debug/ingestion"], {**base, "INGEST_LISTEN": at("ingestion")})
     start("notification", [".dev/bin/notification"], {**base, "NOTIFY_LISTEN": at("notification")})
-    start("optimisation", [".dev/bin/optimisation"], {**base, "OPTIMISE_LISTEN": at("optimisation"), "COST_URL": url["cost"]})
+    start("optimisation", [".dev/bin/optimisation"], {**base, "OPTIMISE_LISTEN": at("optimisation"), "COST_URL": url["cost"], "LIMIT_URL": url["limit"]})
     for c in ("a", "b"):
         start(f"cost-{c}", ["target/debug/cost"], {**base, "COST_LISTEN": at(f"cost-{c}")})
         start(f"limit-{c}", ["target/debug/limit"], {**base, "LIMIT_LISTEN": at(f"limit-{c}"), "LIMIT_TICK_MS": "400",
@@ -257,6 +258,8 @@ def run(ddb: str) -> None:
     check((status, r["accepted"], r["rejected"]) == (200, 0, 1), "acme's key cannot report usage for another customer")
     check(call("GET", url["limit"] + "/v1/rules?tenant=other", key=ACME_KEY)[0] == 401, "acme's key cannot read another customer's rules")
     check(call("GET", url["limit"] + "/v1/rules?tenant=acme", key=ACME_KEY)[0] == 200, "but can read its own")
+    held = lambda t: call("POST", url["limit"] + "/v1/held", {"tenant": t, "instance": "i", "apps": {"x": 1}}, key=ACME_KEY)[0]  # noqa: E731
+    check((held("other"), held("acme")) == (401, 200), "nor report waiting calls for another customer")
     check(call("GET", url["limit"] + "/v1/state?tenant=acme", key=ACME_KEY)[0] == 401, "customer keys cannot use our internal API")
     check(call("GET", url["cost"] + "/v1/costs?tenant=acme", key=ACME_KEY)[0] == 401, "nor read cost data")
     check(call("POST", url["ingestion"] + "/v1/events", {"events": []}, key="guess")[0] == 401, "unknown keys are refused")
@@ -274,12 +277,15 @@ def run(ddb: str) -> None:
     waiting.start()
     time.sleep(1.5)
     check(not answer and provider_calls == before, "a new request waits; the provider is not called")
+    wait("the waiting call to be counted", lambda: app_state()["waiting_calls"] == 1)
+    check(True, "the dashboard sees 1 waiting call")
     resolve = lambda did, action, usd=0.0, **who: call("POST", url["control"] + "/v1/decisions/resolve", {"tenant": "acme", "decision_id": did, "action": action, "add_usd": usd}, **who)  # noqa: E731, E501
     check(resolve(d["decision_id"], "continue", 1, x_aq_user="ravi", x_aq_roles="viewer")[0] == 403, "a viewer cannot answer")
     status, _ = resolve(d["decision_id"], "continue", COST * 1.5, **admin)
     check(status == 200, "the admin presses Continue")
     waiting.join(20)
     check(answer and answer[0][0] == 200, "the waiting request goes through")
+    check(app_state()["waiting_calls"] == 0, "and no call is waiting any more")
     check(resolve(d["decision_id"], "stop", **admin)[0] == 409, "a decision cannot be made twice")
     limit = app_state()["limit_nusd"]
     check(limit == int(COST * 1e9) + int(COST * 1.5 * 1e9), "the limit was raised exactly once")
@@ -408,7 +414,34 @@ def run(ddb: str) -> None:
     res = get("cost", f"/v1/test-result?tenant=acme&test={t['id']}&from_ms={t['created_ms']}&to_ms={int(time.time() * 1000)}")
     check((res["pairs"], res["saving_pct"], res["verdict"]) == (10, 0, "unclear"), "which shows no clear difference")
 
-    print("11. the active copies die")
+    print("11. a new customer")
+    for table, row in (("tenants", {"pk": {"S": "TENANT"}, "sk": {"S": "newco"}, "data": {"S": "{}"}}),):
+        subprocess.run(["aws", "dynamodb", "put-item", "--endpoint-url", ddb, "--table-name", table, "--item", json.dumps(row)],
+                       env={**os.environ, **aws}, check=True)  # fmt: skip
+    set_price = lambda p, **who: call("PUT", url["limit"] + "/v1/prices", {"tenant": "newco", "provider": "hive", "model": MODEL, "price": p}, **who)[0]  # noqa: E731, E501
+    check(set_price({"input": 1, "output": 1}, x_aq_user="ravi", x_aq_roles="viewer") == 403, "a viewer cannot set prices")
+    check(set_price({"input": -1, "output": 1}, **admin) == 409, "a negative price is refused")
+    check(set_price({"input": 1, "output": 2}, **admin) == 200, "an admin can")
+    newco = {"tenant": "newco", "budget": {**budget, "app": "bot", "limit_nusd": 1}}
+    check(call("PUT", url["limit"] + "/v1/budgets", newco, **admin)[0] == 200, "and a budget")
+    time.sleep(16)  # services remember the customer list and prices for 15 s
+    now = int(time.time() * 1000)
+    evs = [{**ev, "event_id": f"n{i}", "tenant_id": "newco", "app": "bot", "model": MODEL, "input_tokens": 1000, "output_tokens": 1000, "ts_ms": now + i,
+            "conversation": {"id": "c1", "step": i}, "switched_from": CHEAP} for i in range(3)]  # fmt: skip
+    check(call("POST", url["ingestion"] + "/v1/events", {"events": evs})[1]["accepted"] == 3, "its calls are accepted")
+    costs = lambda: call("GET", url["cost"] + "/v1/costs?tenant=newco")[1]["today"]  # noqa: E731
+    wait("the costs", lambda: costs()["requests"] == 3)
+    check(abs(costs()["cost_usd"] - 3 * 0.003) < 1e-9, "counted at its own price")
+    state = lambda t: call("GET", url["limit"] + f"/v1/state?tenant={t}")[1]["apps"]  # noqa: E731
+    wait("its budget to hold", lambda: any(a["mode"] == "holding" for a in state("newco")))
+    check(not any(a["app"] == "bot" and a["mode"] == "holding" for a in state("acme")), "another customer's app of the same name is not touched")
+    check(get("cost", "/v1/switch-counts?tenant=newco")["total"]["switched_calls"] == 3, "calls on a switched model are counted")
+    g = next(g for g in get("cost", "/v1/savings?tenant=newco")["groups"] if g["app"] == "bot")
+    check(abs(g["cost_usd"] - 3 * 0.003) < 1e-9, "and savings are worked out at its own price too")
+    own = call("GET", url["cost"] + f"/v1/requests?tenant=newco&from_ms={now - 1000}&to_ms={now + 1000}")[1]["requests"]
+    check([(r["conversation"], r["step"]) for r in own] == [("c1", 0), ("c1", 1), ("c1", 2)], "calls keep their conversation")
+
+    print("12. the active copies die")
     active = {s: next(c for c in "ab" if "this copy is now active" in (logs / f"{s}-{c}.log").read_text()) for s in ("cost", "limit")}
     # Paid requests so far. (Refused ones are listed too, at no cost.)
     counted = lambda: abs(spent()["cost_usd"] - provider_cost) < 1e-9  # noqa: E731

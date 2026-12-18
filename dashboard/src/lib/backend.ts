@@ -2,9 +2,9 @@
 // internal API key, so the key never reaches the browser.
 
 import type { NextRequest } from "next/server";
-import { SESSION_COOKIE, type Session, verify } from "@/lib/auth";
+import { type Session, sessionFrom } from "@/lib/auth";
 
-const KEY = process.env.AQ_API_KEY ?? "dev-key";
+export const KEY = process.env.AQ_API_KEY ?? "dev-key";
 
 export const SERVICES = {
   cost: process.env.COST_API_URL ?? "http://127.0.0.1:8082",
@@ -16,6 +16,10 @@ export const SERVICES = {
   account: process.env.ACCOUNT_API_URL ?? "http://127.0.0.1:8088",
 };
 
+// AQ_MOCK=1 answers from sample data instead of the services (npm run dev:mock).
+// Sign-in still applies: without Cognito, `next dev` signs you in as a local admin.
+export const MOCK = process.env.AQ_MOCK === "1";
+
 type Options = {
   /** Only admins may call this. */
   admin?: boolean;
@@ -25,9 +29,13 @@ type Options = {
 };
 
 /** Checks the sign-in. Returns the session, or the response to send instead. */
-export async function signedIn(request: NextRequest, admin = false): Promise<Session | Response> {
-  const session = await verify(request.cookies.get(SESSION_COOKIE)?.value);
+export async function signedIn(request: NextRequest, admin = false, demoMay = false): Promise<Session | Response> {
+  const session = await sessionFrom(request.cookies);
   if (!session) return Response.json({ error: "please sign in" }, { status: 401 });
+  // Visitors may look, never change anything, whatever the route allows.
+  if (session.demo && request.method !== "GET" && !demoMay) {
+    return Response.json({ error: "this is a demo: you can look at everything, but not change it" }, { status: 403 });
+  }
   if (admin && !session.roles.includes("admin")) {
     return Response.json({ error: "only admins may do this" }, { status: 403 });
   }
@@ -39,6 +47,22 @@ export async function bodyFor(request: NextRequest, session: Session): Promise<R
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   return { ...body, tenant: session.tenant };
+}
+
+// All visitors see the same data, so one answer serves them all for a moment:
+// a crowd in the demo must not slow down real customers.
+const DEMO_FRESH_MS = 3000;
+const demoAnswers = new Map<string, { at: number; answer: Promise<{ status: number; text: string }> }>();
+
+function shared(key: string, ask: () => Promise<{ status: number; text: string }>) {
+  const now = Date.now();
+  const had = demoAnswers.get(key);
+  if (had && now - had.at < DEMO_FRESH_MS) return had.answer;
+  // Addresses come from the browser, so keep only a few.
+  if (demoAnswers.size > 200) demoAnswers.clear();
+  const answer = ask();
+  demoAnswers.set(key, { at: now, answer });
+  return answer;
 }
 
 /** A dashboard API route that passes the request on to one of our services. */
@@ -60,7 +84,13 @@ export function relay(method: "GET" | "POST" | "PUT" | "DELETE", target: string,
       body = JSON.stringify(json);
     }
     try {
-      const res = await fetch(url, {
+      const ask = async () => {
+        if (MOCK) {
+          const { mockResponse } = await import("./mock");
+          const res = await mockResponse(url.href, { method, body });
+          return { status: res.status, text: await res.text() };
+        }
+        const res = await fetch(url, {
         method,
         body,
         cache: "no-store",
@@ -73,9 +103,12 @@ export function relay(method: "GET" | "POST" | "PUT" | "DELETE", target: string,
           "x-aq-roles": session.roles.map(encodeURIComponent).join(","),
         },
       });
-      return new Response(await res.text(), {
         // A refused internal key is our problem, not a reason to sign in again.
-        status: res.status === 401 ? 502 : res.status,
+        return { status: res.status === 401 ? 502 : res.status, text: await res.text() };
+      };
+      const { status, text } = session.demo && method === "GET" ? await shared(url.href, ask) : await ask();
+      return new Response(text, {
+        status,
         headers: { "content-type": "application/json", "cache-control": "no-store" },
       });
     } catch {

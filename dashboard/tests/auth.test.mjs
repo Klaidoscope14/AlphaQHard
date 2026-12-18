@@ -69,7 +69,8 @@ before(async () => {
   });
   const started = await startApp((url) => ({
     COGNITO_ISSUER: idp.url, COGNITO_CLIENT_ID: CLIENT, COGNITO_DOMAIN: idp.url, APP_URL: url, AQ_API_KEY: "internal",
-    COST_API_URL: backend.url, LIMIT_API_URL: backend.url, CONTROL_API_URL: backend.url, ACCOUNT_API_URL: backend.url,
+    DEMO_TENANT: "demo",
+    NOTIFY_API_URL: backend.url, AI_API_URL: backend.url, COST_API_URL: backend.url, LIMIT_API_URL: backend.url, CONTROL_API_URL: backend.url, ACCOUNT_API_URL: backend.url,
   }));
   app = started.url;
   child = started.proc;
@@ -123,13 +124,49 @@ test("viewers can look but not change anything", async () => {
   const changes = [
     ["POST", "/api/control/manage"], ["POST", "/api/control/resolve"], ["PUT", "/api/limits/budgets"], ["DELETE", "/api/limits/budgets?app=a"],
     ["PUT", "/api/ai/settings"], ["POST", "/api/connect/start"], ["POST", "/api/connect/apps"], ["PUT", "/api/connect/apps"],
-    ["POST", "/api/connect/disconnect"], ["GET", "/api/connect/apps"], ["GET", "/api/connect/discover"],
+    ["POST", "/api/connect/disconnect"], ["GET", "/api/connect/apps"],
+    ["GET", "/api/channels"], ["PUT", "/api/channels"], ["DELETE", "/api/channels?kind=slack"], ["POST", "/api/channels/test"],
+    ["GET", "/api/team"], ["PUT", "/api/team"], ["DELETE", "/api/team?email=a@b.test"], ["PUT", "/api/prices"], ["GET", "/api/connect/discover"],
   ];
   for (const [method, path] of changes) {
     const r = await call(path, { cookie, method, body: ["POST", "PUT"].includes(method) ? "{}" : undefined });
     assert.equal(r.status, 403, `${method} ${path}`);
   }
   assert.equal(seen.length, 0);
+});
+
+test("visitors start at the welcome page and can enter the demo", async () => {
+  const home = await call("/");
+  assert.equal(new URL(home.headers.get("location"), app).pathname, "/welcome");
+  assert.equal((await call("/welcome")).status, 200);
+  const enter = await call("/demo");
+  assert.equal(enter.headers.get("location"), "/");
+  assert.match(enter.headers.get("set-cookie"), /aq_demo=1;.*HttpOnly/i);
+  const leave = await call("/demo/exit", { cookie: "aq_demo=1" });
+  assert.equal(leave.headers.get("location"), "/welcome");
+  assert.match(leave.headers.get("set-cookie"), /aq_demo=;/);
+});
+
+test("demo visitors see only the made-up data and change nothing", async () => {
+  const cookie = "aq_demo=1";
+  seen.length = 0;
+  for (let i = 0; i < 5; i++) assert.equal((await call("/api/costs?tenant=acme", { cookie })).status, 200);
+  assert.equal(seen.length, 1, "one question to our services, however many visitors");
+  assert.equal(new URL(seen[0].url, "http://x").searchParams.getAll("tenant").join(), "demo");
+  seen.length = 0;
+  for (const [method, path] of [
+    ["POST", "/api/control/manage"], ["PUT", "/api/limits/budgets"], ["DELETE", "/api/limits/budgets?app=a"], ["POST", "/api/alerts/dismiss"],
+    ["POST", "/api/loops/stop"], ["POST", "/api/tests"], ["POST", "/api/changes/undo"], ["PUT", "/api/prices"], ["POST", "/api/rollback"],
+    ["GET", "/api/channels"], ["GET", "/api/team"], ["GET", "/api/connect/apps"],
+  ]) {
+    const r = await call(path, { cookie, method, body: ["POST", "PUT"].includes(method) ? "{}" : undefined });
+    assert.equal(r.status, 403, `${method} ${path}`);
+  }
+  assert.equal(seen.length, 0);
+  // "Why?" works, but never asks the AI, and never about another customer.
+  const why = await call("/api/ai/explain", { cookie, method: "POST", body: JSON.stringify({ tenant: "acme", use_ai: true, current_minutes: 15 }) });
+  assert.equal(why.status, 200);
+  assert.deepEqual(JSON.parse(seen[0].body), { tenant: "demo", use_ai: false, current_minutes: 15, baseline_minutes: 60 });
 });
 
 test("full sign-in with Cognito", async () => {
@@ -152,7 +189,7 @@ test("full sign-in with Cognito", async () => {
   assert.match(session, /HttpOnly/i);
   assert.match(session, /SameSite=lax/i);
   const me = await (await call("/api/me", { cookie: session.split(";")[0] })).json();
-  assert.deepEqual(me, { user: "asha@acme.test", admin: true, canSignOut: true });
+  assert.deepEqual(me, { user: "asha@acme.test", admin: true, canSignOut: true, demo: false });
 });
 
 test("sign-in never returns to another site", async () => {

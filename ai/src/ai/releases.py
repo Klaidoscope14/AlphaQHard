@@ -1,5 +1,5 @@
-"""Release check: does an app's newest version cost more per request than the
-one before it?
+"""Release check: does an app's newest version cost more than the one before
+it, per request or per conversation?
 
 Cost per request is compared, not spend, so a busy day is not mistaken for an
 expensive release. The likely range comes from resampling the requests of both
@@ -8,9 +8,12 @@ versions; we only call a release dearer (or cheaper) when the whole range says s
 
 from __future__ import annotations
 
+import time
 from dataclasses import asdict, dataclass
 
 import numpy as np
+
+from . import conversations
 
 # Label of the calls our proxy copies for cost tests; not a release.
 TEST_VERSION = "cost-test"
@@ -18,6 +21,20 @@ ENOUGH = 20  # requests needed on each side
 NOTABLE_PCT = 5.0  # smaller changes are reported as "about the same"
 BOOTSTRAP = 1000
 SEED = 7  # fixed, so the same data always gives the same range
+
+
+@dataclass
+class ConversationCheck:
+    verdict: str  # dearer | cheaper | same
+    conversations: int
+    previous_conversations: int
+    usd: float
+    previous_usd: float
+    change_pct: float
+    low_pct: float
+    high_pct: float
+    calls: float  # on average
+    previous_calls: float
 
 
 @dataclass
@@ -41,6 +58,8 @@ class ReleaseCheck:
     previous_output_tokens: float
     models: list[str]
     previous_models: list[str]
+    # The same comparison per conversation, if there are enough of them.
+    conversation: ConversationCheck | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -54,7 +73,34 @@ def _mean(rows: list[dict], key: str) -> float:
     return sum(r[key] for r in rows) / len(rows) if rows else 0.0
 
 
-def check_app(reqs: list[dict]) -> ReleaseCheck | None:
+def _range(before: list[float], after: list[float]) -> tuple[str, float, float, float]:
+    """(verdict, change %, low %, high %) of the average of `after` against `before`."""
+    rng = np.random.default_rng(SEED)
+
+    def means(values: list[float]) -> np.ndarray:
+        v = np.array(values)
+        return np.array([rng.choice(v, len(v)).mean() for _ in range(BOOTSTRAP)])
+
+    b, a = means(before), means(after)
+    ok = b > 0
+    low, high = (float(v) for v in np.percentile(100 * (a[ok] / b[ok] - 1), [2.5, 97.5]))
+    change = 100 * (float(np.mean(after)) / float(np.mean(before)) - 1)
+    return ("dearer" if low > NOTABLE_PCT else "cheaper" if high < -NOTABLE_PCT else "same"), change, low, high
+
+
+def check_conversations(cs: list[conversations.Conversation], old: str, new: str) -> ConversationCheck | None:
+    a, b = ([c for c in cs if c.version == v] for v in (old, new))
+    if len(a) < ENOUGH or len(b) < ENOUGH or sum(c.cost_usd for c in a) <= 0:
+        return None
+    verdict, change, low, high = _range([c.cost_usd for c in a], [c.cost_usd for c in b])
+    avg = lambda xs: sum(xs) / len(xs)  # noqa: E731
+    return ConversationCheck(
+        verdict, len(b), len(a), avg([c.cost_usd for c in b]), avg([c.cost_usd for c in a]), change, low, high,
+        avg([c.calls for c in b]), avg([c.calls for c in a]),
+    )  # fmt: skip
+
+
+def check_app(reqs: list[dict], now_ms: int | None = None) -> ReleaseCheck | None:
     """Compares the newest version with the one before it. `reqs` is one app's,
     oldest first. None if there is only one version, or the newest one is no
     longer in use (it was rolled back)."""
@@ -93,20 +139,15 @@ def check_app(reqs: list[dict]) -> ReleaseCheck | None:
         models=sorted({r["model"] for r in b}),
         previous_models=sorted({r["model"] for r in a}),
     )
-    if len(a) < ENOUGH or len(b) < ENOUGH or cost_a <= 0:
-        return out
-    rng = np.random.default_rng(SEED)
-
-    def means(rows: list[dict]) -> np.ndarray:
-        costs = np.array([r["cost_usd"] for r in rows])
-        return np.array([rng.choice(costs, len(costs)).mean() for _ in range(BOOTSTRAP)])
-
-    before, after = means(a), means(b)
-    ok = before > 0
-    low, high = (float(v) for v in np.percentile(100 * (after[ok] / before[ok] - 1), [2.5, 97.5]))
-    out.change_pct, out.low_pct, out.high_pct = 100 * (cost_b / cost_a - 1), low, high
-    out.verdict = "dearer" if low > NOTABLE_PCT else "cheaper" if high < -NOTABLE_PCT else "same"
+    now_ms = now_ms if now_ms is not None else int(time.time() * 1000)
+    out.conversation = check_conversations(conversations.group(reqs, now_ms), old, new)
+    if len(a) >= ENOUGH and len(b) >= ENOUGH and cost_a > 0:
+        out.verdict, out.change_pct, out.low_pct, out.high_pct = _range([r["cost_usd"] for r in a], [r["cost_usd"] for r in b])
     return out
+
+
+def dearer(c: ReleaseCheck) -> bool:
+    return c.verdict == "dearer" or (c.conversation is not None and c.conversation.verdict == "dearer")
 
 
 def reason(c: ReleaseCheck) -> str:
@@ -124,18 +165,26 @@ def reason(c: ReleaseCheck) -> str:
 
 
 def message(app: str, c: ReleaseCheck) -> str:
+    talk = c.conversation
+    if talk and talk.verdict == "dearer":
+        what = (
+            f"{app} {c.version} costs {talk.change_pct:.0f}% more per conversation than {c.previous} "
+            f"(likely {talk.low_pct:.0f}% to {talk.high_pct:.0f}%, {talk.conversations} conversations measured)."
+        )
+        if talk.calls >= talk.previous_calls * 1.1:
+            what += f" Agents now make {talk.calls:.1f} calls per conversation instead of {talk.previous_calls:.1f}."
+    else:
+        what = (
+            f"{app} {c.version} costs {c.change_pct:.0f}% more per request than {c.previous} "
+            f"(likely {c.low_pct:.0f}% to {c.high_pct:.0f}%, {c.requests} requests measured)."
+        )
     why = reason(c)
-    return (
-        f"{app} {c.version} costs {c.change_pct:.0f}% more per request than {c.previous} "
-        f"(likely {c.low_pct:.0f}% to {c.high_pct:.0f}%, {c.requests} requests measured)."
-        + (f" Main difference: {why}." if why else "")
-        + " You can roll back on the Control page."
-    )
+    return what + (f" Main difference: {why}." if why else "") + " You can roll back on the Control page."
 
 
-def check_all(requests: list[dict]) -> dict[str, ReleaseCheck]:
+def check_all(requests: list[dict], now_ms: int | None = None) -> dict[str, ReleaseCheck]:
     apps: dict[str, list[dict]] = {}
     for r in requests:
         apps.setdefault(r["app"], []).append(r)
-    found = {app: check_app(rows) for app, rows in apps.items()}
+    found = {app: check_app(rows, now_ms) for app, rows in apps.items()}
     return {app: c for app, c in found.items() if c}

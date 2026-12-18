@@ -45,7 +45,7 @@ func main() {
 	// Environment-agnostic on purpose: the same template must work in any
 	// customer's account and region.
 	customer.NewStack(app, "CustomerStack", &awscdk.StackProps{
-		Description: jsii.String("AI cost platform: proxy, role and sample bucket in the customer's account"),
+		Description: jsii.String("AI cost platform: proxy and role in the customer's account"),
 	})
 
 	demo.NewStack(app, "DemoAppsStack", &awscdk.StackProps{

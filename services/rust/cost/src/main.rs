@@ -1,6 +1,4 @@
-use std::sync::Arc;
-
-use aq_store::{lease::Lease, runtime};
+use aq_store::{lease::Lease, prices::PriceBook, runtime};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -11,8 +9,9 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
     let prices_file = std::env::var("PRICES_FILE").unwrap_or_else(|_| "config/prices.json".into());
-    let prices = Arc::new(cost::pricing::Prices::from_json(&std::fs::read_to_string(&prices_file)?)?);
+    let shared = cost::pricing::Prices::from_json(&std::fs::read_to_string(&prices_file)?)?;
     let db = aq_store::dynamodb().await;
+    let prices = PriceBook::new(db.clone(), shared);
 
     let lease = Lease::new(db.clone(), "cost-stream");
     lease.keep();

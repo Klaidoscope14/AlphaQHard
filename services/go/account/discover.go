@@ -188,6 +188,26 @@ var regionName = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d$`)
 // ValidRegion keeps the region safe to put in a link.
 func ValidRegion(r string) bool { return regionName.MatchString(r) }
 
+// providerFor checks the customer's choice of AI provider: the name used in
+// prices, and the address the proxy forwards to.
+func providerFor(name, address, hive string) (string, string, bool) {
+	switch name {
+	case "", "hive":
+		return "hive", hive, true
+	case "openai":
+		return "openai", "https://api.openai.com/v1", true
+	case "other":
+		u, err := url.Parse(strings.TrimRight(strings.TrimSpace(address), "/"))
+		// The app's AI key goes to this address, so it must be encrypted.
+		ok := err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && len(address) <= 300
+		if !ok {
+			return "", "", false
+		}
+		return "other", u.String(), true
+	}
+	return "", "", false
+}
+
 // StackName is the customer stack's name for a tenant.
 func StackName(tenant string) string { return "aq-connector-" + tenant }
 

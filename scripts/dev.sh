@@ -11,10 +11,13 @@ mkdir -p .dev/logs
 # Local services talk only to DynamoDB Local, with fake credentials.
 export DYNAMODB_ENDPOINT=http://127.0.0.1:8000
 export AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AWS_REGION=ap-south-1
+# "demo" is the made-up shop visitors see (open /demo on the dashboard).
+export TENANTS="${TENANTS:-dev,demo}" DEMO_TENANT=demo
 export AQ_API_KEY="${AQ_API_KEY:-dev-key}"
 export RUST_LOG="${RUST_LOG:-info}"
 
-docker compose up -d dynamodb
+# Uses a DynamoDB Local that is already running, if there is one.
+curl -s -o /dev/null -m 2 "$DYNAMODB_ENDPOINT" || docker compose up -d dynamodb
 scripts/create-tables.sh
 cargo build -q -p proxy -p ingestion -p cost -p limit
 mkdir -p .dev/bin

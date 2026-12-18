@@ -1,5 +1,5 @@
 # Common tasks. Run `make help` to list them.
-.PHONY: help build test dev dev-up dev-down tables prices synth hive-test traffic e2e load audit build-lambdas deploy destroy
+.PHONY: help build test dev dev-up dev-down tables prices synth hive-test traffic e2e load load-test load-synth load-spike seed-testenv audit build-lambdas deploy destroy
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -66,6 +66,18 @@ e2e: ## Whole platform on this machine with a fake AI provider (needs Docker)
 
 load: ## How much time the proxy adds at 50 requests a second
 	cargo run -q --release -p proxy --example load
+
+load-test: ## Tests for the synthetic load tool (no platform needed)
+	python3 -m unittest discover -s tests/load
+
+load-synth: ## 20 made-up customers through the running local platform (`make dev`), then check every call was counted
+	python3 tests/load/run.py events --tenants 20 --history 110 --minutes 5
+
+load-spike: ## Same, with a tenfold spike (expect an alert) and a 2-minute burst on everyone (expect none)
+	python3 tests/load/run.py events --tenants 20 --history 110 --minutes 10 --scenario spike:factor=10,at=-8 --scenario burst:factor=20,at=3,for=2 --strict
+
+seed-testenv: ## A production-like test environment on the local platform: 20 customers, 23 h of history, budgets, settings
+	python3 tests/load/run.py seed --tenants 20 --hours 23
 
 audit: ## Check every dependency for known vulnerabilities
 	cargo audit

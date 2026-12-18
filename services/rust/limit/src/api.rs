@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::engine::{Engine, ManageRequest};
-use crate::guard::{LoopSetting, NewTest};
+use crate::guard::{LoopSetting, NewPrice, NewTest};
 use crate::policy::Manage;
 use crate::state::Budget;
 
@@ -27,6 +27,14 @@ struct TenantQuery {
 struct AppQuery {
     tenant: Option<String>,
     app: String,
+}
+
+/// A proxy instance's held calls per app (see the proxy's `held` module).
+#[derive(Deserialize)]
+struct HeldReport {
+    tenant: Option<String>,
+    instance: String,
+    apps: std::collections::BTreeMap<String, u32>,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +77,13 @@ struct PutTest {
 }
 
 #[derive(Deserialize)]
+struct PutPrice {
+    tenant: Option<String>,
+    #[serde(flatten)]
+    price: NewPrice,
+}
+
+#[derive(Deserialize)]
 struct Claim {
     tenant: String,
     test_id: String,
@@ -78,6 +93,7 @@ pub fn router(engine: Arc<Engine>, keys: KeyRing) -> Router {
     let for_proxies = Router::new()
         .route("/v1/rules", get(rules))
         .route("/v1/tests/claim", post(claim))
+        .route("/v1/held", post(held))
         .with_state((engine.clone(), keys.clone()));
     Router::new()
         // For the dashboard (through its server routes).
@@ -88,6 +104,7 @@ pub fn router(engine: Arc<Engine>, keys: KeyRing) -> Router {
         .route("/v1/loops/stop", post(stop_loop))
         .route("/v1/tests", get(list_tests).post(start_test))
         .route("/v1/tests/stop", post(stop_test))
+        .route("/v1/prices", get(list_prices).put(put_price))
         .route("/v1/changes", get(list_changes))
         .route("/v1/switches", get(list_switches))
         .route("/v1/changes/undo", post(undo))
@@ -186,6 +203,18 @@ async fn stop_test(State(e): State<Arc<Engine>>, headers: HeaderMap, Json(b): Js
     answer(e.stop_test(&tenant(b.tenant), (&user, &roles), &b.id).await)
 }
 
+async fn list_prices(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {
+    match e.list_prices(&tenant(q.tenant)).await {
+        Ok(v) => Json(v).into_response(),
+        Err(err) => failed(err),
+    }
+}
+
+async fn put_price(State(e): State<Arc<Engine>>, headers: HeaderMap, Json(b): Json<PutPrice>) -> Response {
+    let (user, roles) = user_and_roles(&headers);
+    answer(e.set_price(&tenant(b.tenant), (&user, &roles), b.price).await)
+}
+
 async fn list_changes(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {
     match e.history(&tenant(q.tenant)).await {
         Ok(changes) => Json(json!({"changes": changes})).into_response(),
@@ -213,8 +242,33 @@ async fn may(
     Query(q): Query<AppQuery>,
 ) -> Response {
     let (user, roles) = user_and_roles(&headers);
-    let allowed = action == "roll_back" && e.may(&user, &roles, Manage::RollBack, &q.app);
+    let what = match action.as_str() {
+        "roll_back" => Some(Manage::RollBack),
+        "manage_team" => Some(Manage::ManageTeam),
+        _ => None,
+    };
+    let allowed = what.is_some_and(|w| e.may(&user, &roles, w, &q.app));
     Json(json!({"allowed": allowed})).into_response()
+}
+
+/// How many calls a customer's proxy is holding. A customer key reports only its own.
+async fn held(
+    State((e, keys)): State<(Arc<Engine>, KeyRing)>,
+    headers: HeaderMap,
+    Json(r): Json<HeldReport>,
+) -> Response {
+    let asked = tenant(r.tenant);
+    match keys.identify(headers.get("x-api-key").and_then(|v| v.to_str().ok())).await {
+        Caller::Unavailable => return (StatusCode::SERVICE_UNAVAILABLE, "try again").into_response(),
+        caller if caller.may_act_for(&asked) => {}
+        _ => return (StatusCode::UNAUTHORIZED, "bad api key").into_response(),
+    }
+    // Kept in memory, so sizes are limited.
+    if r.instance.is_empty() || r.instance.len() > 100 || r.apps.len() > 1_000 || r.apps.keys().any(|a| a.len() > 200) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "bad report"}))).into_response();
+    }
+    e.report_held(&asked, &r.instance, &r.apps).await;
+    Json(json!({"ok": true})).into_response()
 }
 
 async fn state(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {

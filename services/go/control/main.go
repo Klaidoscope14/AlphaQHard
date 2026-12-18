@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Klaidoscope14/AlphaQHard/services/go/kit"
+	"github.com/Klaidoscope14/AlphaQHard/services/go/kit/tenants"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -53,7 +54,10 @@ type server struct {
 	apiKey    string
 	limitURL  string
 	notifyURL string
-	tenants   []string
+	tenants   *tenants.List
+	// Used by the runTimeouts loop only.
+	customerIDs []string
+	customersAt time.Time
 }
 
 func env(k, d string) string {
@@ -383,11 +387,19 @@ func envOr(v, d string) string {
 	return v
 }
 
+// customers is the customer list, reread every 15 seconds.
+func (s *server) customers(ctx context.Context) []string {
+	if time.Since(s.customersAt) > 15*time.Second {
+		s.customerIDs, s.customersAt = s.tenants.Get(ctx), time.Now()
+	}
+	return s.customerIDs
+}
+
 // runTimeouts applies each owner's default when a decision passes its deadline.
 func (s *server) runTimeouts(ctx context.Context, every time.Duration) {
 	for {
 		now := time.Now().UnixMilli()
-		for _, t := range s.tenants {
+		for _, t := range s.customers(ctx) {
 			ds, err := s.list(ctx, t)
 			if err != nil {
 				slog.Warn("could not check deadlines", "err", err)
@@ -439,7 +451,7 @@ func main() {
 		apiKey:    env("AQ_API_KEY", "dev-key"),
 		limitURL:  env("LIMIT_URL", "http://127.0.0.1:8083"),
 		notifyURL: env("NOTIFY_URL", "http://127.0.0.1:8085"),
-		tenants:   strings.Split(env("TENANTS", "dev"), ","),
+		tenants:   tenants.New(db, env("TENANTS", "dev")),
 	}
 	go s.runTimeouts(ctx, 2*time.Second)
 

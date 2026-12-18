@@ -11,6 +11,7 @@ package main
 //   POST /v1/disconnect/apps put their own address back
 //   GET  /v1/rollback        versions an app can change to
 //   POST /v1/rollback        change to one of them (admins)
+//   GET/PUT/DELETE /v1/team  the people of one customer (admins change)
 //
 // We only ever act inside the customer's account through the role their
 // stack creates, which trusts our account with a per-customer external ID.
@@ -30,10 +31,12 @@ import (
 	"time"
 
 	"github.com/Klaidoscope14/AlphaQHard/services/go/kit"
+	"github.com/Klaidoscope14/AlphaQHard/services/go/kit/tenants"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
@@ -54,6 +57,8 @@ type Connection struct {
 	ExternalID   string `json:"external_id"`
 	Status       string `json:"status"` // waiting | connected
 	ProxyBaseURL string `json:"proxy_base_url,omitempty"`
+	Provider     string `json:"provider,omitempty"` // hive | openai | other
+	Upstream     string `json:"upstream,omitempty"` // the provider's address
 	CreatedMs    int64  `json:"created_ms"`
 	// Hash of the customer's API key, to revoke it if they connect afresh.
 	KeyHash string `json:"key_hash,omitempty"`
@@ -61,7 +66,7 @@ type Connection struct {
 
 // public is what the dashboard may show: no secrets.
 func (c Connection) public() map[string]any {
-	return map[string]any{"account_id": c.AccountID, "region": c.Region, "status": c.Status, "created_ms": c.CreatedMs}
+	return map[string]any{"account_id": c.AccountID, "region": c.Region, "status": c.Status, "created_ms": c.CreatedMs, "provider": envOr(c.Provider, "hive")}
 }
 
 // stored is Connection plus the secret, for the table only.
@@ -80,6 +85,9 @@ type server struct {
 	upstream    string
 	notifyURL   string
 	limitURL    string
+	region      string // ours; a customer's Lambda code must come from the same region
+	codeBucket  string
+	people      people // nil: no sign-in service here
 	http        *http.Client
 }
 
@@ -170,7 +178,7 @@ func (s *server) customerConfig(c Connection) aws.Config {
 
 // --- handlers ---
 
-// POST /v1/connect/start {tenant, account_id, region, replace}
+// POST /v1/connect/start {tenant, account_id, region, provider, upstream, replace}
 //
 // Asking again for the same account gives the same link, so a stack that is
 // already being created keeps working. Moving to another account needs
@@ -181,14 +189,21 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		AccountID string `json:"account_id"`
 		Region    string `json:"region"`
 		Replace   bool   `json:"replace"`
+		Provider  string `json:"provider"`
+		Upstream  string `json:"upstream"`
 	}
 	if json.NewDecoder(r.Body).Decode(&req) != nil || !ValidAccountID(req.AccountID) {
 		fail(w, http.StatusBadRequest, "account_id must be the 12-digit AWS account ID")
 		return
 	}
-	region := envOr(req.Region, "ap-south-1")
-	if !ValidRegion(region) {
-		fail(w, http.StatusBadRequest, "unknown region")
+	region := envOr(req.Region, s.region)
+	if region != s.region {
+		fail(w, http.StatusBadRequest, "for now we can only connect accounts in "+s.region)
+		return
+	}
+	provider, upstream, ok := providerFor(req.Provider, req.Upstream, s.upstream)
+	if !ok {
+		fail(w, http.StatusBadRequest, "choose hive, openai, or another provider with its https address")
 		return
 	}
 	ctx, tenant := r.Context(), envOr(req.Tenant, "dev")
@@ -217,6 +232,7 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		c = Connection{Tenant: tenant, AccountID: req.AccountID, Region: region, ExternalID: uuid.NewString(), Status: "waiting", CreatedMs: time.Now().UnixMilli()}
 		secret = randomHex(16)
 	}
+	c.Provider, c.Upstream = provider, upstream
 	key := customerKey(s.apiKey, tenant, c.ExternalID)
 	c.KeyHash = hashKey(key)
 	if err := s.allowKey(ctx, c.KeyHash, tenant); err != nil {
@@ -234,7 +250,9 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		"PlatformApiUrl":    s.platformAPI,
 		"PlatformApiKey":    key,
 		"ProxySecret":       secret,
-		"UpstreamBaseUrl":   s.upstream,
+		"UpstreamBaseUrl":   upstream,
+		"Provider":          provider,
+		"CodeBucket":        s.codeBucket,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"connection": c.public(), "connect_url": link, "stack_name": StackName(tenant)})
 }
@@ -521,9 +539,14 @@ func serve() {
 		upstream:    env("UPSTREAM_BASE_URL", "https://api-cdn.thehive.ai/api/v3"),
 		notifyURL:   env("NOTIFY_URL", "http://127.0.0.1:8085"),
 		limitURL:    env("LIMIT_URL", "http://127.0.0.1:8083"),
+		region:      region,
+		codeBucket:  env("CUSTOMER_CODE_BUCKET", "example-invalid"),
 		http:        &http.Client{Timeout: 5 * time.Second},
 	}
-	go s.watchDrift(ctx, strings.Split(env("TENANTS", "dev"), ","), 5*time.Minute)
+	if pool := os.Getenv("USER_POOL_ID"); pool != "" {
+		s.people = cognitoPeople{api: cognitoidentityprovider.NewFromConfig(awsCfg), pool: pool}
+	}
+	go s.watchDrift(ctx, tenants.New(s.db, env("TENANTS", "dev")), 5*time.Minute)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("POST /v1/connect/start", s.authed(s.start))
@@ -533,6 +556,9 @@ func serve() {
 	mux.HandleFunc("PUT /v1/connect/apps", s.authed(s.setAutoVersion))
 	mux.HandleFunc("POST /v1/connect/apps", s.authed(func(w http.ResponseWriter, r *http.Request) { s.change(w, r, true) }))
 	mux.HandleFunc("POST /v1/disconnect/apps", s.authed(func(w http.ResponseWriter, r *http.Request) { s.change(w, r, false) }))
+	mux.HandleFunc("GET /v1/team", s.authed(s.listTeam))
+	mux.HandleFunc("PUT /v1/team", s.authed(s.putMember))
+	mux.HandleFunc("DELETE /v1/team", s.authed(s.deleteMember))
 	mux.HandleFunc("GET /v1/rollback", s.authed(s.rollbackChoices))
 	mux.HandleFunc("POST /v1/rollback", s.authed(s.rollback))
 	slog.Info("account service started", "listen", listen)

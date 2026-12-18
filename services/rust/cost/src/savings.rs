@@ -267,8 +267,9 @@ fn best(all: &[Alternative]) -> Option<&Alternative> {
 pub async fn savings(State(state): State<ApiState>, Query(p): Query<Params>) -> Response {
     let tenant = p.tenant.unwrap_or_else(|| "dev".into());
     let now = now_ms();
+    let prices = state.prices.of(&tenant).await;
     let mut groups = Groups::default();
-    if let Err(e) = each_call(&state, &tenant, now - LOOKBACK, now, |c| groups.add(&state.prices, c)).await {
+    if let Err(e) = each_call(&state, &tenant, now - LOOKBACK, now, |c| groups.add(&prices, c)).await {
         return unavailable("savings", e);
     }
     let mut results = HashMap::new();
@@ -344,6 +345,7 @@ pub struct SwitchQuery {
 /// GET /v1/switch-result — cost per call in the week before a switch and since.
 pub async fn switch_result(State(state): State<ApiState>, Query(q): Query<SwitchQuery>) -> Response {
     let until = if q.until_ms == 0 { now_ms() } else { q.until_ms };
+    let prices = state.prices.of(&q.tenant).await;
     let (mut before, mut after, mut unmeasured) = (Vec::new(), Vec::new(), 0);
     let read = each_call(&state, &q.tenant, q.at_ms.saturating_sub(LOOKBACK), until, |c| {
         if c.test.is_some() || c.app != q.app {
@@ -355,7 +357,7 @@ pub async fn switch_result(State(state): State<ApiState>, Query(q): Query<Switch
         if !moved && !old {
             return;
         }
-        match state.prices.cost_nusd(&c.provider, &c.model, &c.usage).filter(|_| !c.usage_missing) {
+        match prices.cost_nusd(&c.provider, &c.model, &c.usage).filter(|_| !c.usage_missing) {
             Some(0) => {} // refused: not an answered call on either side
             Some(cost) => if moved { after.push(usd(cost)) } else { before.push(usd(cost)) },
             None => unmeasured += 1,
