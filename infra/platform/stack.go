@@ -446,6 +446,7 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	events := route("/v1/events", awsapigatewayv2.HttpMethod_POST, "ingestion")
 	rules := route("/v1/rules", awsapigatewayv2.HttpMethod_GET, "limit")
 	route("/v1/tests/claim", awsapigatewayv2.HttpMethod_POST, "limit")
+	route("/v1/held", awsapigatewayv2.HttpMethod_POST, "limit")
 	// Proxies call these two for every customer request, so they get more room.
 	busy := map[string]interface{}{"ThrottlingRateLimit": 300, "ThrottlingBurstLimit": 600, "DetailedMetricsEnabled": true}
 	stage.SetRouteSettings(map[string]interface{}{"POST /v1/events": busy, "GET /v1/rules": busy})

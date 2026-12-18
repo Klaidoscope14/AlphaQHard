@@ -93,6 +93,7 @@ pub fn router(engine: Arc<Engine>, keys: KeyRing) -> Router {
     let for_proxies = Router::new()
         .route("/v1/rules", get(rules))
         .route("/v1/tests/claim", post(claim))
+        .route("/v1/held", post(held))
         .with_state((engine.clone(), keys.clone()));
     Router::new()
         // For the dashboard (through its server routes).
@@ -242,11 +243,23 @@ async fn may(
     Json(json!({"allowed": allowed})).into_response()
 }
 
-async fn held(State(e): State<Arc<Engine>>, Json(r): Json<HeldReport>) -> Response {
-    if r.instance.is_empty() || r.instance.len() > 100 || r.apps.len() > 1_000 {
+/// How many calls a customer's proxy is holding. A customer key reports only its own.
+async fn held(
+    State((e, keys)): State<(Arc<Engine>, KeyRing)>,
+    headers: HeaderMap,
+    Json(r): Json<HeldReport>,
+) -> Response {
+    let asked = tenant(r.tenant);
+    match keys.identify(headers.get("x-api-key").and_then(|v| v.to_str().ok())).await {
+        Caller::Unavailable => return (StatusCode::SERVICE_UNAVAILABLE, "try again").into_response(),
+        caller if caller.may_act_for(&asked) => {}
+        _ => return (StatusCode::UNAUTHORIZED, "bad api key").into_response(),
+    }
+    // Kept in memory, so sizes are limited.
+    if r.instance.is_empty() || r.instance.len() > 100 || r.apps.len() > 1_000 || r.apps.keys().any(|a| a.len() > 200) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "bad report"}))).into_response();
     }
-    e.report_held(&tenant(r.tenant), &r.instance, &r.apps).await;
+    e.report_held(&asked, &r.instance, &r.apps).await;
     Json(json!({"ok": true})).into_response()
 }
 

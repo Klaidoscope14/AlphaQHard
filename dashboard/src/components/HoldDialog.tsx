@@ -42,7 +42,9 @@ export default function HoldDialog() {
   const ref = useRef<HTMLDialogElement>(null);
   const admin = useAdmin();
   const [decision, setDecision] = useState<Decision | null>(null);
-  const [app, setApp] = useState<AppView | null>(null);
+  const [apps, setApps] = useState<AppView[]>([]);
+  // The app on screen, not the next one waiting.
+  const app = apps.find((a) => a.app === decision?.app) ?? null;
   const [pick, setPick] = useState<number | "custom">(0.5);
   const [custom, setCustom] = useState("");
   const [busy, setBusy] = useState(false);
@@ -92,7 +94,7 @@ export default function HoldDialog() {
         shownId.current = keep?.decision_id ?? null;
         return keep;
       });
-      if (next) setApp(((s.apps ?? []) as AppView[]).find((a) => a.app === next.app) ?? null);
+      setApps((s.apps ?? []) as AppView[]);
     } catch {
       /* best-effort */
     }

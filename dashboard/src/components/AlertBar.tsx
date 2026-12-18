@@ -1,14 +1,14 @@
 "use client";
 
 // The one banner on every page: something needs a decision now (a held app, an
-// agent stuck in a loop), or a decision was just made for you because nobody
+// agent stuck in a loop, an app that was disconnected), or a decision was just made for you because nobody
 // answered. Warnings, spikes, releases and cost tests live on the app cards and
 // in Alerts, so they don't compete with it.
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { CircleStop, PauseCircle, Play, Repeat, X } from "lucide-react";
+import { CircleStop, PauseCircle, Play, Repeat, Unplug, X } from "lucide-react";
 import { type Alert, type Decision, postJSON } from "@/lib/types";
 import { alertText } from "@/lib/format";
 import { OPEN_HOLD_EVENT } from "@/components/HoldDialog";
@@ -17,6 +17,7 @@ import { useAdmin, useMe } from "@/components/Me";
 const HOLD_FOR_MS = 30 * 60_000;
 const OUTCOME_FOR_MS = 15 * 60_000;
 const LOOP_FOR_MS = 30 * 60_000;
+const DRIFT_FOR_MS = 24 * 3600_000; // until fixed, that app's spending is not counted
 
 const primary =
   "inline-flex min-h-10 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50";
@@ -28,6 +29,7 @@ export default function AlertBar() {
   const me = useMe();
   const [holds, setHolds] = useState<Alert[]>([]);
   const [loops, setLoops] = useState<Alert[]>([]);
+  const [drifts, setDrifts] = useState<Alert[]>([]);
   const [outcomes, setOutcomes] = useState<{ alert: Alert; decision: Decision | undefined }[]>([]);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -57,6 +59,9 @@ export default function AlertBar() {
       const stopped = (l: Alert) =>
         all.some((b) => b.kind === "loop_stopped" && b.ts_ms > l.ts_ms && b.extra?.loop_id === l.extra?.loop_id);
       setLoops(all.filter((x) => x.kind === "loop" && !x.dismissed && now - x.ts_ms < LOOP_FOR_MS && !stopped(x)).slice(0, 3));
+      // An app a deploy disconnected, unless it was reconnected since.
+      const newestDrift = (x: Alert) => !all.some((b) => b.kind === "drift" && b.app === x.app && b.ts_ms > x.ts_ms);
+      setDrifts(all.filter((x) => x.kind === "drift" && x.level === "critical" && !x.dismissed && now - x.ts_ms < DRIFT_FOR_MS && newestDrift(x)));
       // Decisions the timer made: the person needs to know their default ran.
       setOutcomes(
         all
@@ -101,7 +106,7 @@ export default function AlertBar() {
 
   // Connect is a setup page; a decision about running apps doesn't belong on it.
   if (isPublic || path.startsWith("/connect")) return null;
-  if (holds.length === 0 && loops.length === 0 && outcomes.length === 0 && !error) return null;
+  if (holds.length === 0 && loops.length === 0 && drifts.length === 0 && outcomes.length === 0 && !error) return null;
 
   const dismissButton = (a: Alert) =>
     me?.demo ? null : (
@@ -162,6 +167,18 @@ export default function AlertBar() {
             </>
           )}
           {confirming !== a.id && dismissButton(a)}
+        </div>
+      ))}
+      {drifts.map((a) => (
+        <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-critical/40 bg-critical-subtle px-3 py-2 text-sm">
+          <Unplug aria-hidden className="size-4 shrink-0 text-critical" />
+          <span className="min-w-48 flex-1">{alertText(a.message)}</span>
+          {admin && (
+            <Link href="/connect" className={primary}>
+              Open Connect
+            </Link>
+          )}
+          {dismissButton(a)}
         </div>
       ))}
       {outcomes.map(({ alert: a, decision }) => {

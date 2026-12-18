@@ -238,6 +238,8 @@ def run(ddb: str) -> None:
     check((status, r["accepted"], r["rejected"]) == (200, 0, 1), "acme's key cannot report usage for another customer")
     check(call("GET", url["limit"] + "/v1/rules?tenant=other", key=ACME_KEY)[0] == 401, "acme's key cannot read another customer's rules")
     check(call("GET", url["limit"] + "/v1/rules?tenant=acme", key=ACME_KEY)[0] == 200, "but can read its own")
+    held = lambda t: call("POST", url["limit"] + "/v1/held", {"tenant": t, "instance": "i", "apps": {"x": 1}}, key=ACME_KEY)[0]  # noqa: E731
+    check((held("other"), held("acme")) == (401, 200), "nor report waiting calls for another customer")
     check(call("GET", url["limit"] + "/v1/state?tenant=acme", key=ACME_KEY)[0] == 401, "customer keys cannot use our internal API")
     check(call("GET", url["cost"] + "/v1/costs?tenant=acme", key=ACME_KEY)[0] == 401, "nor read cost data")
     check(call("POST", url["ingestion"] + "/v1/events", {"events": []}, key="guess")[0] == 401, "unknown keys are refused")
@@ -255,12 +257,15 @@ def run(ddb: str) -> None:
     waiting.start()
     time.sleep(1.5)
     check(not answer and provider_calls == before, "a new request waits; the provider is not called")
+    wait("the waiting call to be counted", lambda: app_state()["waiting_calls"] == 1)
+    check(True, "the dashboard sees 1 waiting call")
     resolve = lambda did, action, usd=0.0, **who: call("POST", url["control"] + "/v1/decisions/resolve", {"tenant": "acme", "decision_id": did, "action": action, "add_usd": usd}, **who)  # noqa: E731, E501
     check(resolve(d["decision_id"], "continue", 1, x_aq_user="ravi", x_aq_roles="viewer")[0] == 403, "a viewer cannot answer")
     status, _ = resolve(d["decision_id"], "continue", COST * 1.5, **admin)
     check(status == 200, "the admin presses Continue")
     waiting.join(20)
     check(answer and answer[0][0] == 200, "the waiting request goes through")
+    check(app_state()["waiting_calls"] == 0, "and no call is waiting any more")
     check(resolve(d["decision_id"], "stop", **admin)[0] == 409, "a decision cannot be made twice")
     limit = app_state()["limit_nusd"]
     check(limit == int(COST * 1e9) + int(COST * 1.5 * 1e9), "the limit was raised exactly once")
