@@ -106,11 +106,15 @@ def poisson(rng: random.Random, lam: float) -> int:
         k += 1
 
 
-def cost_nusd(model: str, inp: int, out: int) -> int:
-    """Same arithmetic as the cost service (aq-types pricing.rs)."""
-    p = PRICES[PROVIDER][model]
+def cost_nusd(model: str, inp: int, out: int, cached: int = 0) -> int:
+    """Same arithmetic as the cost service (aq-types pricing.rs). Unpriced models cost 0."""
+    p = PRICES[PROVIDER].get(model)
+    if p is None:
+        return 0
+    cached = min(cached, inp)
     # Same order of additions; Rust's round() goes half away from zero.
-    return math.floor(inp * p["input"] * 1000.0 + 0 * p["input"] * 1000.0 + out * p["output"] * 1000.0 + 0.5)
+    return math.floor((inp - cached) * p["input"] * 1000.0 + cached * p.get("cached_input", p["input"]) * 1000.0
+                      + out * p["output"] * 1000.0 + 0.5)
 
 
 def event_id(run: str, tenant: str, minute: int, n: int | str) -> str:

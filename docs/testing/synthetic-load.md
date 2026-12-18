@@ -97,6 +97,43 @@ it changes budgets and switches models.
    scenario after the end-to-end test; AWS run against a staging stack with
    `--allow-remote` once it exists.
 
+## Edge cases in the seed
+
+`run.py seed` adds three customers next to the normal ones (`tests/load/edge.py`):
+`-edge` (odd but valid calls, calls that must be refused, duplicates), `-tiny`
+(one call) and `-quiet` (no calls). Each case says what should happen, and the
+seed checks it:
+
+- Valid, counted exactly: 200-character app names, Unicode, spaces, an app
+  literally named `*`, a model with no price (cost 0, marked unpriced), cached
+  tokens (also more cached than input), zero tokens, 429/500/400 answers, a
+  call at the 50M-token limit, reasoning tokens, unusual finish reasons, the
+  first and last millisecond of a minute, a 60-step conversation, a loop the
+  guard cut, a switch to a dearer model, a 64-character event id, 300 calls
+  in one millisecond, a 3-day-old call, a call 1 minute ahead.
+- Refused by ingestion: `#` in a label, no model, no timestamp, 50M + 1
+  tokens, 65-character ids, a 201-character label, bad conversation and loop
+  ids, a call 30 minutes in the future, a call older than 90 days.
+- Settings: a $0 budget (400), a viewer setting a budget (403), spike waits of
+  0 and 61 minutes or no app (400), loops stopped after 0 repeats (409), a
+  negative price (409), a switch to a model with no price (403).
+
 ## Results
 
-_To be filled in after the first run against a local stack._
+Local platform on Windows 11 (services in WSL Ubuntu, DynamoDB Local in
+Docker), 19 Dec 2026. Seed of 10 customers, 2.5 h of history (~9,700 calls)
+plus the edge cases.
+
+| | Before | After |
+|---|---|---|
+| Ingestion | ~80 events/s alone, ~54/s with counting running | ~62/s (16 writes at once per batch; DynamoDB Local's single writer is now the limit) |
+| Cost counting | 1 event per transaction: ~9/s while ingesting, ~50/s idle; 25 min to catch up after the seed | ~48 events per transaction (up to 96): keeps up while sending, done about a minute after |
+| Counted exactly | yes | yes, edge cases included |
+| Future-dated call | stored, counted in a minute still to come | refused (more than 2 min ahead) |
+| Switch to an unpriced model | allowed: the app's spend looked like $0 | refused, as cost tests already were |
+| $0 budget | allowed: held every app at once | refused, like the dashboard ("use Stop") |
+
+The end-to-end test (`make e2e`), including takeover when the active cost
+copy is killed, passes with the batched counting. Real DynamoDB takes many
+writers at once, so ingestion on AWS should not be limited the way DynamoDB
+Local is; measure it there before relying on a number.

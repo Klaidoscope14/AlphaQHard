@@ -36,9 +36,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import population as P  # noqa: E402
 import scenarios as S  # noqa: E402
+import edge as EDGE  # noqa: E402
 import seed as SEED  # noqa: E402
 
 OUT = P.REPO / ".dev" / "load"
+DUPES = 50  # edge calls sent a second time by the seed
 LOCAL = {"127.0.0.1", "localhost", "::1"}
 
 
@@ -296,50 +298,72 @@ def cmd_seed(a) -> None:
     for (ten, app, m), (_, nusd) in S.totals(events).items():
         if m >= day_start:
             today[(ten, app)] += nusd
-    ops = SEED.plan(pop, a.seed, today)
+    ops = [op | {"expect": 200, "role": "admin"} for op in SEED.plan(pop, a.seed, today)]
+    edge_ok, edge_bad, edge_notes = EDGE.events(a.prefix, run, t0)
+    edge_ids = list(EDGE.ids(a.prefix).values())
+    ops += EDGE.settings(a.prefix)
     usd = sum(v[1] for v in S.totals(events).values()) / 1e9
     print(f"seed {run}: {len(pop)} customers, {a.hours:g} h of history = {len(events)} calls (${usd:.2f} pretend), "
           f"{len(ops)} settings; worked out in {time.time() - t:.1f} s")  # fmt: skip
     for s in scen:
         print(f"  history includes {s}")
+    print(f"  edge cases: {len(edge_ok)} odd but valid calls, {len(edge_bad)} that must be refused, {DUPES} duplicates, "
+          f"customers {', '.join(edge_ids)}")  # fmt: skip
     if a.dry_run:
+        for why, n in Counter(why for _, why in edge_notes).items():
+            print(f"  edge   {why}" + (f" (x{n})" if n > 1 else ""))
+        for e in edge_bad:
+            print(f"  refuse {e['event_id'][:16]:<16} app={e['app'][:20]!r} model={e['model']!r} ts={e['ts_ms']} tokens={e['input_tokens']}")
         for op in ops:
-            print(f"  {op['service']:<8} {op['method']:<4} {op['path']:<24} {op['body']['tenant']}: {op['why']}")
+            print(f"  {op['service']:<8} {op['method']:<4} {op['path']:<24} {op['body']['tenant']}: {op['why']}"
+                  + (f"  (expect {op['expect']}{' as ' + op['role'] if op['role'] != 'admin' else ''})" if op["expect"] != 200 else ""))
         return
 
     guard([a.ingest, a.cost, a.limit, a.control, a.ai, a.ddb], a.allow_remote)
     check_unused(pop, a.cost, a.key, first, a.force)
     if not a.no_register:
-        Ddb(a.ddb).register([x.id for x in pop])
+        Ddb(a.ddb).register([x.id for x in pop] + edge_ids)
         print("  customers added to the tenants table; waiting 16 s for services to notice")
         time.sleep(16)
     sender = Sender(a.ingest, a.key, a.workers)
     for i in range(0, len(events), a.batch):
         sender.send(events[i : i + a.batch], live=False)
+    for i in range(0, len(edge_ok), a.batch):
+        sender.send(edge_ok[i : i + a.batch], live=False)
+    sender.send(edge_bad, live=False)
+    sender.drain()
+    sender.send(edge_ok[:DUPES], live=False)  # sent again: must be ignored
     sender.drain()
     sc = sender.score
     print(f"  history: {sc['accepted']} stored, {sc['duplicates']} already there, {sc['rejected']} refused, {sc['lost_events']} lost "
           f"in {time.time() - t:.0f} s")  # fmt: skip
 
     base = {"limit": a.limit, "control": a.control, "ai": a.ai}
-    admin = {"x-aq-user": "seed-setup", "x-aq-roles": "admin"}
+    edge_ingest_ok = sc["rejected"] == len(edge_bad) and sc["duplicates"] == DUPES
+    print(f"  edge: {'ok  ' if edge_ingest_ok else 'MISS'} {len(edge_bad)} refused expected, got {sc['rejected']}; "
+          f"{DUPES} duplicates expected, got {sc['duplicates']}")  # fmt: skip
     failed = 0
     for op in ops:
-        status, r, _, _ = http(op["method"], base[op["service"]] + op["path"], op["body"], a.key, headers=admin)
-        if status != 200:
+        who = {"x-aq-user": "seed-setup", "x-aq-roles": op["role"]}
+        status, r, _, _ = http(op["method"], base[op["service"]] + op["path"], op["body"], a.key, headers=who)
+        if op["expect"] is None:
+            print(f"  edge: note {op['body']['tenant']} {op['why']}: answered {status} {str(r)[:120]}")
+        elif status != op["expect"]:
             failed += 1
-            print(f"  FAILED {op['service']} {op['path']} for {op['body']['tenant']} ({op['why']}): {status} {str(r)[:200]}")
-    print(f"  settings: {len(ops) - failed} applied, {failed} failed")
+            print(f"  MISS {op['service']} {op['path']} for {op['body']['tenant']} ({op['why']}): expected {op['expect']}, got {status} {str(r)[:200]}")
+        elif op["expect"] != 200:
+            print(f"  edge: ok   {op['body']['tenant']} {op['why']}: {status}")
+    print(f"  settings: {len(ops) - failed} as expected, {failed} not")
 
     manifest = {"mode": "events", "run": run, "seed": a.seed, "prefix": a.prefix, "tenants": a.tenants, "scenario": scen, "t0": t0,
                 "first": first, "last": t0 - 1, "wait_minutes": 5, "cost": a.cost, "notify": a.notify,
-                "started_ms": int(time.time() * 1000), "seeded_settings": ops}  # fmt: skip
+                "started_ms": int(time.time() * 1000), "seeded_settings": ops, "edge": True}  # fmt: skip
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / f"{run}.json"
     path.write_text(json.dumps(manifest, indent=2))
     print(f"  manifest {path.relative_to(P.REPO)}")
     ok = verify(manifest, a.key, a.settle, 0, False)
-    raise SystemExit(0 if ok and not failed and not sc["lost_events"] and not sc["rejected"] else 1)
+    raise SystemExit(0 if ok and not failed and not sc["lost_events"] and edge_ingest_ok else 1)
 
 
 # ---------- verify ----------
@@ -352,6 +376,15 @@ def expected_from(m: dict) -> dict[str, dict[tuple[str, int], list[int]]]:
     for minute in range(m["first"], m["last"] + 1):
         for t in pop:
             for (ten, app, mm), v in S.totals(S.minute_events(t, effects, m["run"], minute, m["t0"], m["seed"])).items():
+                row = out[ten].setdefault((app, mm), [0, 0])
+                row[0] += v[0]
+                row[1] += v[1]
+    if m.get("edge"):
+        for tid in EDGE.ids(m["prefix"]).values():
+            out.setdefault(tid, {})  # the quiet customer must show nothing at all
+        valid, _, _ = EDGE.events(m["prefix"], m["run"], m["t0"])
+        for (ten, app, mm), v in S.totals(valid).items():
+            if m["first"] <= mm <= m["last"]:
                 row = out[ten].setdefault((app, mm), [0, 0])
                 row[0] += v[0]
                 row[1] += v[1]

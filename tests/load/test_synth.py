@@ -44,6 +44,11 @@ class Population(unittest.TestCase):
         self.assertGreater(top, 0.05)  # Zipf: the first user is far above 1/users
         self.assertGreater(len(set(picks)), t.users // 4)  # and there is a long tail
 
+    def test_cached_and_unpriced(self):
+        self.assertEqual(P.cost_nusd(P.BIG, 10_000, 0, 8_000), 2_000 * 100 + 8_000 * 3)
+        self.assertEqual(P.cost_nusd(P.BIG, 1000, 0, 5000), 1000 * 3, "cache capped at input")
+        self.assertEqual(P.cost_nusd("nobody/knows", 1000, 1000), 0)
+
     def test_cost_matches_the_cost_service(self):
         # Same numbers as tests/e2e/run.py: 1000 in + 1000 out on the big model.
         self.assertEqual(P.cost_nusd(P.BIG, 1000, 1000), 450_000)
@@ -116,6 +121,18 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(S.expectations([short], end_rel=9, wait_minutes=5), [])
 
 
+def refused(e: dict) -> bool:
+    """Ingestion's rules (services/rust/ingestion/src/lib.rs `problem`), lengths in bytes."""
+    labels = [e["tenant_id"], e["app"], e["version"], e["model"]]
+    odd = lambda v, mx: not v or len(v.encode()) > mx or "#" in v  # noqa: E731
+    return (not e["event_id"] or len(e["event_id"]) > 64 or not all(labels)
+            or any(len(v.encode()) > 200 or "#" in v for v in labels)
+            or max(e["input_tokens"], e["output_tokens"]) > 50_000_000
+            or ("loop" in e and odd(e["loop"]["id"], 64)) or ("conversation" in e and odd(e["conversation"]["id"], 64))
+            or e["ts_ms"] == 0 or e["ts_ms"] > time.time() * 1000 + 120_000
+            or e["ts_ms"] < time.time() * 1000 - 90 * 86_400_000)  # fmt: skip
+
+
 class FakePlatform(BaseHTTPRequestHandler):
     """Ingestion, the cost series and alerts, kept in memory. `drop` loses every
     n-th new event to prove the checker notices; the first batch gets a 503."""
@@ -138,8 +155,22 @@ class FakePlatform(BaseHTTPRequestHandler):
     def do_PUT(self):
         cls = type(self)
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        role = self.headers.get("x-aq-roles")
         with cls.lock:
-            cls.ops.append((self.command, self.path, body, self.headers.get("x-aq-roles")))
+            cls.ops.append((self.command, self.path, body, role))
+        # The real services' answers for the cases the seed tries.
+        if role != "admin" and self.path != "/v1/detection/settings":
+            return self.reply({"error": "not allowed"}, 403)
+        if self.path == "/v1/detection/settings" and (not body.get("app") or not 1 <= body["wait_minutes"] <= 60):
+            return self.reply({"error": "bad"}, 400)
+        if self.path == "/v1/prices" and min(body["price"].values()) < 0:
+            return self.reply({"error": "negative"}, 409)
+        if self.path == "/v1/budgets" and body["budget"]["limit_nusd"] == 0:
+            return self.reply({"error": "the limit must be more than $0"}, 400)
+        if self.path == "/v1/loops/settings" and not 3 <= body["setting"]["repeats"] <= 50:
+            return self.reply({"error": "repeats must be between 3 and 50"}, 409)
+        if self.path == "/v1/manage" and body.get("to") not in P.PRICES[P.PROVIDER]:
+            return self.reply({"error": "no price"}, 403)
         self.reply({"ok": True})
 
     def do_POST(self):
@@ -153,6 +184,9 @@ class FakePlatform(BaseHTTPRequestHandler):
                 return self.reply({"error": "try again"}, 503)
             r = {"accepted": 0, "duplicates": 0, "rejected": 0}
             for e in batch:
+                if refused(e):
+                    r["rejected"] += 1
+                    continue
                 if e["event_id"] in cls.events:
                     r["duplicates"] += 1
                     continue
@@ -175,7 +209,7 @@ class FakePlatform(BaseHTTPRequestHandler):
             for e in type(self).events.values():
                 i = e["ts_ms"] // 60_000 - first
                 if e["tenant_id"] == q["tenant"] and 0 <= i < n:
-                    apps.setdefault(e["app"], [0.0] * n)[i] += P.cost_nusd(e["model"], e["input_tokens"], e["output_tokens"]) / 1e9
+                    apps.setdefault(e["app"], [0.0] * n)[i] += P.cost_nusd(e["model"], e["input_tokens"], e["output_tokens"], e.get("cached_tokens", 0)) / 1e9
                     reqs.setdefault(e["app"], [0] * n)[i] += 1
         self.reply({"minutes": [(first + i) * 60_000 for i in range(n)], "apps": apps, "requests": reqs})
 
@@ -214,10 +248,13 @@ class AgainstFakePlatform(unittest.TestCase):
     def test_seed(self):
         r = self.run_events(drop=0, prefix="selfseed", cmd=("seed", "--hours", "0.2"))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("0 failed", r.stdout)
+        self.assertIn(", 0 not", r.stdout)
+        self.assertIn("edge: ok   10 refused expected, got 10; 50 duplicates expected, got 50", r.stdout)
         self.assertIn("counted exactly: ok", r.stdout)
         ops = self.handler.ops
-        self.assertTrue(ops and all(roles == "admin" for *_, roles in ops), "changes go through the APIs as an admin")
+        roles = [role for *_, role in ops]
+        self.assertEqual(roles.count("viewer"), 1, "one change is tried as a viewer, to check it is refused")
+        self.assertTrue(all(r in ("admin", "viewer") for r in roles))
         paths = {p for _, p, _, _ in ops}
         self.assertTrue({"/v1/budgets", "/v1/detection/settings"} <= paths, paths)
         held = [b for _, p, b, _ in ops if p == "/v1/budgets" and b["tenant"] == "selfseed-002" and b["budget"]["period"] == "day"]
