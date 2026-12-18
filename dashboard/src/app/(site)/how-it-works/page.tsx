@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Closing, Rows } from "@/components/site/Frame";
+import { Rise } from "@/components/site/Type";
 
 export const metadata: Metadata = {
   title: "How it works",
@@ -7,25 +8,26 @@ export const metadata: Metadata = {
 };
 
 const STEPS = [
-  ["Sign up and enter your AWS account ID", "You get your own workspace. Choose the AI provider your apps already use. Each app keeps its own provider key."],
-  ["Click one link", "AWS CloudFormation opens with everything filled in. It creates our gateway, as a Lambda function, and a role we may borrow."],
-  ["Tick your apps", "We look for clues such as a setting named OPENAI_BASE_URL, and list the likely apps. Nothing changes until you tick one."],
-  ["We change one setting", "The address your app sends AI calls to now points at the gateway. If a later deploy undoes it, we tell you and offer to reconnect."],
+  ["Sign up and enter your AWS account ID", "Say which AI provider your apps use. They keep their own keys."],
+  ["Click one link", "AWS opens with everything filled in, and creates our gateway and a role we can borrow."],
+  ["Tick your apps", "We list the ones that seem to use AI. Nothing changes until you tick one."],
+  ["We change one setting", "Your app's AI address now points at the gateway. If a deploy undoes that, we tell you."],
 ] as const;
 
 export default function HowItWorksPage() {
   return (
     <>
       <section className="head">
-        <h1>How it works</h1>
-        <p className="lead">
-          Your apps send their AI calls to a gateway in your own account instead of straight to the provider. The gateway counts, applies your
-          rules and passes each call on.
-        </p>
+        <h1>
+          <Rise>How it works</Rise>
+        </h1>
+        <p className="lead">Your AI calls pass through a small gateway in your own AWS account. It counts them and applies your limits.</p>
       </section>
 
       <section className="band dark flow">
-        <h2>Prompts stay on the top line. Only numbers come down.</h2>
+        <h2>
+          <Rise>Prompts stay with you. We only get numbers.</Rise>
+        </h2>
         <div className="flow-map">
           <div className="flow-yours">
             <p className="label">Your AWS account</p>
@@ -38,7 +40,7 @@ export default function HowItWorksPage() {
             </div>
             <div className="node node-main">
               <b>Our gateway</b>
-              <span>Counts, checks your rules, holds or passes on</span>
+              <span>Counts the call and checks your limit</span>
             </div>
           </div>
           <div className="wire" aria-hidden>
@@ -46,20 +48,22 @@ export default function HowItWorksPage() {
           </div>
           <div className="node node-out">
             <b>Your AI provider</b>
-            <span>With your own key, as before</span>
+            <span>Same key, same answers</span>
           </div>
           <div className="drop" aria-hidden>
             <span>tokens, model, version, time</span>
           </div>
           <div className="node node-us">
             <b>AlphaQHard platform</b>
-            <span>Works out cost, sends alerts and your rules. Never receives a prompt or an answer.</span>
+            <span>Works out the cost, sends alerts. Never sees a prompt or an answer.</span>
           </div>
         </div>
       </section>
 
       <section className="band split">
-        <h2>Connecting an account</h2>
+        <h2>
+          <Rise>Connecting an account</Rise>
+        </h2>
         <ol className="steps">
           {STEPS.map(([name, text]) => (
             <li key={name}>
@@ -71,7 +75,9 @@ export default function HowItWorksPage() {
       </section>
 
       <section className="band split">
-        <h2>The only change to your app</h2>
+        <h2>
+          <Rise>The only change to your app</Rise>
+        </h2>
         <div>
           <pre tabIndex={0} aria-label="The setting before and after">
             <code>
@@ -80,22 +86,24 @@ export default function HowItWorksPage() {
               <b>OPENAI_BASE_URL=https://your-gateway.lambda-url.ap-south-1.on.aws/…/v1</b>
             </code>
           </pre>
-          <p className="note">We set this for you, and put the old value back when you disconnect the app.</p>
+          <p className="note">We set it for you, and put the old one back when you disconnect.</p>
         </div>
       </section>
 
       <section className="band split">
-        <h2>What happens to a call</h2>
+        <h2>
+          <Rise>What happens to a call</Rise>
+        </h2>
         <Rows
           items={[
-            ["Under the warning level", "Passed on. In our tests the gateway adds about 0.7 milliseconds, not counting the network."],
-            ["Near the limit", "Passed on, and you get an alert. If a cost test found a cheaper model, the alert names it with the saving."],
-            ["At the limit", "Held in the gateway while you decide. Continue raises the limit and lets the call through. Stop returns a clear error your app can handle."],
-            ["Our platform is down", "Passed on. The gateway keeps the last rules it had and sends its numbers when we are back."],
+            ["Well under budget", "It goes straight through. The gateway adds about 0.7 milliseconds in our tests, not counting the network."],
+            ["Close to the limit", "It goes through, and you get an alert. If we have tested a cheaper model, the alert says so."],
+            ["At the limit", "It waits for you. Continue raises the limit. Stop sends your app a clear error."],
+            ["If we are down", "It still goes through. The gateway keeps your last rules and catches up later."],
           ]}
         />
       </section>
-      <Closing title="See it before you connect" />
+      <Closing title="Try it before you connect" />
     </>
   );
 }

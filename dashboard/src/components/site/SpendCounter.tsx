@@ -24,7 +24,11 @@ export default function SpendCounter() {
 
   const draw = useCallback((value: number, max: number) => {
     if (!number.current) return;
-    number.current.textContent = usd(value);
+    // One box per character, so each can move. The count of characters never changes.
+    const text = usd(value);
+    [...number.current.children].forEach((c, i) => {
+      if (c.textContent !== text[i]) c.textContent = text[i];
+    });
     number.current.style.setProperty("--level", String(value / max));
   }, []);
 
@@ -84,20 +88,39 @@ export default function SpendCounter() {
     setState("running");
   };
 
+  // The digits lean away from the pointer, like something under pressure.
+  const lean = (e: React.PointerEvent) => {
+    if (e.pointerType !== "mouse" || !document.documentElement.classList.contains("motion")) return;
+    for (const c of number.current?.children ?? []) {
+      const box = c.getBoundingClientRect();
+      const d = (e.clientX - (box.left + box.width / 2)) / box.width;
+      const pull = Math.max(0, 1 - Math.abs(d) / 1.8);
+      (c as HTMLElement).style.setProperty("--lift", pull.toFixed(3));
+      (c as HTMLElement).style.setProperty("--tilt", (-d * pull).toFixed(3));
+    }
+  };
+  const rest = () => {
+    for (const c of number.current?.children ?? []) (c as HTMLElement).removeAttribute("style");
+  };
+
   return (
-    <div className="counter" data-state={state} ref={root}>
-      <p className="counter-limit">
+    <div className="counter" data-state={state} ref={root} onPointerMove={lean} onPointerLeave={rest}>
+      <p className="counter-limit" data-line>
         <span>Limit {usd(limit)}</span>
       </p>
       <p className="counter-number" ref={number} aria-hidden style={{ "--level": START / FIRST_LIMIT } as React.CSSProperties}>
-        {usd(START)}
+        {[...usd(START)].map((c, i) => (
+          <span key={i} className="digit">
+            {c}
+          </span>
+        ))}
       </p>
       <div className="counter-foot">
-        <p className="label">Example: support-bot, spend today</p>
+        <p className="label">Example: what support-bot spent today</p>
         <p role="status" className="counter-status">
-          {state === "running" && "Every call is counted as it happens."}
-          {state === "held" && "Limit reached. New calls are waiting for you."}
-          {state === "stopped" && "Stopped. New calls get a clear refusal."}
+          {state === "running" && "Still spending."}
+          {state === "held" && "That's the limit. Let it carry on?"}
+          {state === "stopped" && "Stopped. Nothing more gets spent."}
         </p>
         <div className="counter-actions">
           {state === "held" && (

@@ -1,4 +1,6 @@
+import Motion from "./Motion";
 import Nav from "./Nav";
+import { Rise } from "./Type";
 import Link from "next/link";
 import { archivo, plex } from "@/lib/fonts";
 import "./site.css";
@@ -7,6 +9,13 @@ import "./site.css";
 export default function Frame({ children }: { children: React.ReactNode }) {
   return (
     <div className={`site ${archivo.variable} ${plex.variable}`}>
+      {/* Before the first paint, so nothing flashes. React looks after the rest (Motion.tsx). */}
+      <script
+        dangerouslySetInnerHTML={{
+          __html: `matchMedia("(prefers-reduced-motion: reduce)").matches||document.documentElement.classList.add("motion")`,
+        }}
+      />
+      <Motion />
       <a className="skip" href="#content">
         Skip to content
       </a>
@@ -14,7 +23,7 @@ export default function Frame({ children }: { children: React.ReactNode }) {
       <main id="content">{children}</main>
       <footer className="foot">
         <div className="foot-links">
-          <p>Cost control for AI agents, running in your own AWS account.</p>
+          <p>Cost control for AI agents.</p>
           <nav aria-label="Footer">
             <Link href="/product">Product</Link>
             <Link href="/how-it-works">How it works</Link>
@@ -24,11 +33,11 @@ export default function Frame({ children }: { children: React.ReactNode }) {
             <a href="/demo">Try the demo</a>
             <a href="/auth/signup">Create account</a>
             <a href="/auth/login">Sign in</a>
-            <a href="https://github.com/Klaidoscope14/AlphaQHard">Source on GitHub</a>
+            <a href="https://github.com/Klaidoscope14/AlphaQHard">GitHub</a>
           </nav>
         </div>
         <p className="foot-name" aria-hidden>
-          AlphaQHard
+          <Rise by="letter">AlphaQHard</Rise>
         </p>
         <p className="label">Built for Winter Hacks, December 2026</p>
       </footer>
@@ -53,13 +62,15 @@ export function Rows({ items }: { items: (readonly [string, React.ReactNode])[] 
 export function Closing({ title }: { title: string }) {
   return (
     <section className="closing">
-      <h2>{title}</h2>
+      <h2>
+        <Rise>{title}</Rise>
+      </h2>
       <div>
-        <p>Look around a made-up shop with a day of AI calls. No account needed, and nothing you click can break.</p>
+        <p>The demo is a made-up shop. Click anything.</p>
         {/* Plain links: both are answered by the server, which sets cookies and redirects. */}
         <p className="actions">
           <a className="pill pill-dark" href="/demo">
-            Try the live demo
+            Try the demo
           </a>
           <a className="pill" href="/auth/signup">
             Create account

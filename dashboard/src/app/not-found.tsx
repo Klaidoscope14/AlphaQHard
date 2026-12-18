@@ -9,10 +9,10 @@ export default function NotFound() {
           $4.04
         </p>
         <h1>This page is not on the bill</h1>
-        <p className="lead">The address may be mistyped, or the page has moved.</p>
+        <p className="lead">Check the address, or start again from the home page.</p>
         <p className="actions">
           <Link className="pill pill-light" href="/">
-            Go to the home page
+            Home page
           </Link>
           <a className="pill" href="/overview">
             Open the dashboard

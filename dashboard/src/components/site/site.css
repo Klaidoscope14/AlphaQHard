@@ -199,6 +199,8 @@
 }
 .site .hero h1 span {
   display: block;
+}
+.site .hero h1 span:first-child {
   color: #85858d;
 }
 .site .counter {
@@ -234,11 +236,6 @@
   padding-block: 0.06em;
   margin-left: -0.02em;
   white-space: nowrap;
-  color: transparent;
-  --edge: calc(0.085em + var(--level) * 0.77em);
-  background: linear-gradient(to top, var(--lit) var(--edge), #333338 var(--edge));
-  -webkit-background-clip: text;
-  background-clip: text;
   user-select: none;
 }
 .site .counter-foot {
@@ -262,6 +259,18 @@
 .site .counter-actions .label {
   padding-right: 8px;
   white-space: nowrap;
+}
+
+.site .digit {
+  display: inline-block;
+  /* Room for the whole glyph: the tight spacing makes the box narrower than the figure. */
+  padding: 0.06em 0.05em;
+  margin: -0.06em -0.05em;
+  color: transparent;
+  --edge: calc(0.085em + var(--level) * 0.77em);
+  background: linear-gradient(to top, var(--lit) var(--edge), #333338 var(--edge));
+  -webkit-background-clip: text;
+  background-clip: text;
 }
 
 /* On wider screens the height sets the size, so wider digits fill the line. */
@@ -288,17 +297,15 @@
 
 /* Moving strip of calls */
 .site .tape {
+  contain: paint;
   overflow: hidden;
   border-block: 1px solid var(--rule);
-  margin: clamp(40px, 6vw, 88px) var(--gutter) 0;
+  margin: clamp(40px, 6vw, 88px) 0 0;
 }
 .site .tape > div {
   display: flex;
   width: max-content;
-  animation: site-tape 46s linear infinite;
-}
-.site .tape:hover > div {
-  animation-play-state: paused;
+  will-change: transform;
 }
 .site .tape ul {
   display: flex;
@@ -325,11 +332,6 @@
 .site .tape [data-held] i {
   background: var(--signal);
   color: #0c0c0d;
-}
-@keyframes site-tape {
-  to {
-    transform: translateX(-50%);
-  }
 }
 
 /* Sections */
@@ -782,7 +784,7 @@
   .site :is(.split, .screens, .part, .proof, .sees, .closing, .foot-links) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .site .screens .panel {
+  .site .screens-view {
     order: -1;
   }
   .site .nav-toggle {
@@ -883,25 +885,371 @@
     flex-wrap: wrap;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .site .counter-number {
-    transition: --lit 200ms;
+
+/* The wall the limit line grows into, and what it says */
+.site .wall {
+  display: grid;
+  align-content: center;
+  min-height: 70svh;
+  padding: clamp(48px, 8vw, 120px) var(--gutter);
+  background: var(--signal);
+  color: #0c0c0d;
+}
+.site .wall p {
+  max-width: 20ch;
+  font-size: clamp(2.25rem, min(7.4vw, 12svh), 7.5rem);
+  font-stretch: 78%;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  line-height: 0.95;
+}
+
+/* Screens lie on top of each other; the next one wipes over the last */
+.site .screens-view .panel {
+  position: relative;
+}
+.site .screens-view img:not(:first-child) {
+  position: absolute;
+  inset: clamp(6px, 0.9vw, 14px);
+  width: calc(100% - 2 * clamp(6px, 0.9vw, 14px));
+}
+.site .screens-view img {
+  clip-path: inset(0 round clamp(8px, 1.1vw, 14px));
+}
+.site .screens-view [data-state="next"] {
+  clip-path: inset(100% 0 0 0 round clamp(8px, 1.1vw, 14px));
+}
+
+/* Set-up: cards that stack up as you scroll */
+.site .deck-band {
+  padding: clamp(64px, 9vw, 136px) var(--gutter);
+}
+.site .deck {
+  counter-reset: card;
+  display: grid;
+  gap: 16px;
+  margin-top: clamp(32px, 5vw, 64px);
+}
+.site .deck li {
+  counter-increment: card;
+  position: sticky;
+  top: calc(84px + var(--i) * 20px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  align-items: end;
+  gap: 16px clamp(24px, 5vw, 80px);
+  min-height: min(52svh, 460px);
+  padding: clamp(20px, 3vw, 44px);
+  border-radius: clamp(14px, 1.8vw, 26px);
+  background: var(--raised);
+  color: var(--ink);
+  overflow: clip;
+}
+.site .deck li:nth-child(2) {
+  background: #0c0c0d;
+  color: #ededef;
+}
+.site .deck li:nth-child(3) {
+  background: var(--signal);
+  color: #0c0c0d;
+}
+.site .deck li::before {
+  content: counter(card);
+  position: absolute;
+  right: 0.1em;
+  top: 0.08em;
+  font-size: clamp(9rem, 24vw, 22rem);
+  font-stretch: 75%;
+  font-weight: 600;
+  letter-spacing: -0.05em;
+  line-height: 0.76;
+  opacity: 0.1;
+}
+.site .deck h3 {
+  font-size: clamp(3rem, 8.6vw, 8.5rem);
+  font-stretch: 76%;
+  font-weight: 600;
+  letter-spacing: -0.05em;
+  line-height: 0.84;
+}
+.site .deck p {
+  position: relative;
+  max-width: 26ch;
+  font-size: clamp(1.25rem, 2vw, 1.75rem);
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+}
+
+.site .rise-mask {
+  display: inline-block;
+}
+
+@media (max-width: 620px) {
+  .site .wall p {
+    font-size: 12.4vw;
   }
-  @supports (animation-timeline: view()) {
-    .site .stage .panel {
-      animation: site-panel linear both;
-      animation-timeline: view();
-      animation-range: entry 0% entry 90%;
-    }
+  .site .deck li {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: space-between;
+    min-height: 300px;
   }
 }
-@keyframes site-panel {
+
+/* ------------------------------------------------------------------------
+   Motion. Every rule is under html.motion, which Motion.tsx sets only when the
+   visitor has not asked for less motion.
+   ------------------------------------------------------------------------ */
+.motion .site {
+  --spring: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Opening: the line is drawn, the digits climb in, the headline follows */
+.motion .site .counter-limit {
+  animation: draw 1.1s var(--spring) both;
+}
+.motion .site .counter-number {
+  overflow-y: clip;
+  overflow-clip-margin: 0.08em;
+}
+.motion .site .digit {
+  transform: translateY(calc(var(--lift, 0) * -0.05em)) rotate(calc(var(--tilt, 0) * 5deg));
+  transition: transform 0.5s var(--spring);
+  animation: climb 1.2s var(--spring) backwards;
+}
+.motion .site .digit:nth-child(2) {
+  animation-delay: 0.07s;
+}
+.motion .site .digit:nth-child(3) {
+  animation-delay: 0.14s;
+}
+.motion .site .digit:nth-child(4) {
+  animation-delay: 0.21s;
+}
+.motion .site .digit:nth-child(5) {
+  animation-delay: 0.28s;
+}
+.motion .site .digit:nth-child(6) {
+  animation-delay: 0.35s;
+}
+.motion .site .hero h1 span {
+  animation: lift-in 1s 0.45s var(--spring) backwards;
+}
+.motion .site .hero h1 span:last-child {
+  animation-delay: 0.58s;
+}
+/* At the limit the whole figure is stopped with a knock */
+.motion .site .counter[data-state="held"] .counter-number {
+  animation: knock 0.45s ease-out;
+}
+@keyframes draw {
   from {
-    transform: translateY(48px) scale(0.94);
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .site .tape > div {
-    animation: none;
+@keyframes climb {
+  from {
+    transform: translateY(110%);
+  }
+}
+@keyframes lift-in {
+  from {
+    transform: translateY(40%);
+    opacity: 0;
+  }
+}
+@keyframes knock {
+  20% {
+    transform: translateY(0.035em);
+  }
+  45% {
+    transform: translateY(-0.012em);
+  }
+  70% {
+    transform: translateY(0.005em);
+  }
+}
+
+/* The page holds while the limit line grows into the wall */
+.motion .site .open {
+  background: var(--signal);
+}
+/* Scrolling distance for the held part. Not padding: a sticky box stops at that. */
+.motion .site .open::after {
+  content: "";
+  display: block;
+  height: 200vh;
+}
+.motion .site .open-pin {
+  position: sticky;
+  top: var(--pin-top, 64px);
+  overflow: clip;
+}
+.motion .site .wall {
+  --grow: clamp(0, var(--p, 0) / 0.38, 1);
+  --g: calc(var(--grow) * var(--grow) * (3 - 2 * var(--grow)));
+  --shut: calc(1 - var(--g));
+  position: absolute;
+  inset: 0;
+  align-content: end;
+  min-height: 0;
+  padding-bottom: clamp(28px, 6svh, 72px);
+  clip-path: inset(
+    calc(var(--line, 40%) * var(--shut)) calc(var(--gutter) * var(--shut)) calc((100% - var(--line, 40%) - 2px) * var(--shut))
+      calc(var(--gutter) * var(--shut))
+  );
+}
+.motion .site .open[data-covered] .hero {
+  visibility: hidden;
+}
+.motion .site .open:not([data-covered]) .wall {
+  pointer-events: none;
+}
+.motion .site .wall p {
+  opacity: clamp(0, (var(--p, 0) - 0.2) / 0.16, 1);
+}
+.motion .site .lit > span {
+  will-change: opacity;
+  opacity: clamp(0.13, (var(--p, 0) - 0.4) / 0.46 * var(--n) - var(--i), 1);
+}
+
+/* Their own layers, so moving them redraws nothing else. */
+.motion .site :is(.open-pin, .wall, .screens-view, .tour > .stage, .deck li) {
+  will-change: transform;
+}
+
+/* Product: the panel stands up from the floor, then the page holds */
+.motion .site .stage {
+  perspective: 1400px;
+}
+.motion .site .screens-view {
+  --e: clamp(0, (var(--enter, 1) - 0.25) / 0.75, 1);
+  transform: rotateX(calc((1 - var(--e)) * 34deg)) scale(calc(0.82 + var(--e) * 0.18));
+  transform-origin: 50% 100%;
+}
+.motion .site .screens-view img {
+  transition: clip-path 0.9s var(--spring), transform 0.9s var(--spring);
+}
+.motion .site .screens-view [data-state="past"] {
+  transform: scale(0.96);
+}
+@media (min-width: 900px) and (min-height: 640px) {
+  .motion .site .tour::after {
+    content: "";
+    display: block;
+    height: 180vh;
+  }
+  .motion .site .tour > .stage {
+    position: sticky;
+    top: var(--pin-top, 64px);
+    min-height: calc(100svh - 64px);
+    padding-block: clamp(28px, 5svh, 56px);
+  }
+  .motion .site .tour .screens {
+    margin-top: clamp(20px, 4svh, 48px);
+  }
+  .site .tour .screens-view {
+    /* Leave room for the heading: the picture is 8:5. */
+    width: min(100%, calc((100svh - 64px - 300px) * 1.6));
+    justify-self: end;
+  }
+}
+
+/* Words from behind their line */
+.motion .site .rise-mask {
+  overflow: clip;
+  padding: 0.14em 0.05em 0.16em;
+  margin: -0.14em -0.05em -0.16em;
+  vertical-align: bottom;
+}
+.motion .site .rise-mask > span {
+  display: inline-block;
+  transform: translateY(115%) rotate(4deg);
+  transform-origin: 0 100%;
+  transition: transform 1s var(--spring) calc(var(--i) * 45ms);
+}
+.motion .site .rise[data-in] .rise-mask > span {
+  transform: none;
+}
+
+/* Bars run out from the left. The dear one goes last and keeps going. */
+.motion .site .bars i {
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform 0.9s var(--spring) calc(var(--i) * 140ms);
+}
+.motion .site .bars [data-worse] i {
+  transition: transform 1.7s cubic-bezier(0.7, 0, 0.15, 1) 0.4s;
+}
+.motion .site .bars[data-in] i {
+  transform: none;
+}
+
+/* Calls on their way through the gateway (How it works) */
+.motion .site .flow .wire::after,
+.motion .site .flow .drop::after {
+  content: "";
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px;
+  border-radius: 50%;
+  background: var(--ink);
+  animation: travel-x 2.4s linear infinite;
+  top: calc(50% + 1px);
+}
+.motion .site .flow-map > .wire::after {
+  animation-delay: 0.8s;
+}
+.motion .site .flow .drop::after {
+  width: 8px;
+  height: 8px;
+  margin: -4px;
+  background: var(--signal);
+  left: calc(50% + 1px);
+  top: 0;
+  animation: travel-y 2.4s 0.8s linear infinite backwards;
+}
+@keyframes travel-x {
+  0% {
+    left: 0;
+    opacity: 0;
+  }
+  8%,
+  42% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    left: 100%;
+    opacity: 0;
+  }
+}
+@keyframes travel-y {
+  0% {
+    top: 0;
+    opacity: 0;
+  }
+  8%,
+  42% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    top: 100%;
+    opacity: 0;
+  }
+}
+@media (max-width: 860px) {
+  .motion .site .flow .wire::after {
+    left: calc(50% + 1px);
+    top: 0;
+    animation-name: travel-y;
+  }
+  .motion .site .flow-map > .wire::after,
+  .motion .site .flow .drop::after {
+    left: 17px;
   }
 }
