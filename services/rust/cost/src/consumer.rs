@@ -205,6 +205,9 @@ impl Consumer {
                 for (ev, _) in &b.events {
                     self.apply(ev).await?;
                 }
+                // Also when every event was counted: a crash may have come
+                // between counting and raising.
+                self.raise_loops(&b).await?;
             }
         }
         Ok(())
@@ -284,7 +287,9 @@ impl Consumer {
                 .key("pk", s(tenant))
                 .key("sk", s(sk))
                 .update_expression(
-                    "SET #app = :app, #ver = :ver, #tool = :tool, #rep = :rep, #last = :ts, #ttl = :ttl, \
+                    "SET #app = if_not_exists(#app, :app), #ver = if_not_exists(#ver, :ver), \
+                     #tool = if_not_exists(#tool, :tool), #rep = if_not_exists(#rep, :rep), \
+                     #last = if_not_exists(#last, :ts), #ttl = :ttl, \
                      #first = if_not_exists(#first, :first) ADD #cost :c, #calls :calls, #cuts :cuts",
                 )
                 .expression_attribute_names("#app", "app")
@@ -324,20 +329,59 @@ impl Consumer {
             items.push(TransactWriteItem::builder().update(update).build());
         }
         let result = self.db.transact_write_items().set_transact_items(Some(items)).send().await;
-        match result {
+        let applied = match result {
             Ok(_) => {
                 let cost: u64 = b.events.iter().map(|(_, p)| p.cost.unwrap_or(0)).sum();
                 info!(events = b.events.len(), rows = b.minutes.len(), cost_nusd = cost, "events costed");
-                Ok(Applied::Added)
+                Applied::Added
             }
             Err(SdkError::ServiceError(e))
                 if matches!(e.err(), TransactWriteItemsError::TransactionCanceledException(c)
                     if c.cancellation_reasons().iter().any(|r| r.code() == Some("ConditionalCheckFailed"))) =>
             {
-                Ok(Applied::AlreadyCounted)
+                Applied::AlreadyCounted
             }
-            Err(e) => Err(anyhow::anyhow!(aws_sdk_dynamodb::error::DisplayErrorContext(e).to_string())),
+            Err(e) => return Err(anyhow::anyhow!(aws_sdk_dynamodb::error::DisplayErrorContext(e).to_string())),
+        };
+        if applied == Applied::Added {
+            self.raise_loops(b).await?;
         }
+        Ok(applied)
+    }
+
+    /// Moves each loop to its latest repeat, never back. A separate write,
+    /// because DynamoDB cannot keep the larger of two numbers in an update,
+    /// and events can arrive out of call order. Safe to repeat.
+    async fn raise_loops(&self, b: &Batch<'_>) -> anyhow::Result<()> {
+        let n = |v: u64| AttributeValue::N(v.to_string());
+        for ((tenant, sk), l) in &b.loops {
+            let raised = self
+                .db
+                .update_item()
+                .table_name(aq_store::LOOPS)
+                .key("pk", AttributeValue::S(tenant.clone()))
+                .key("sk", AttributeValue::S(sk.clone()))
+                .update_expression("SET #rep = :rep, #last = :ts, #tool = :tool, #app = :app, #ver = :ver")
+                .condition_expression("attribute_exists(pk) AND (#rep < :rep OR (#rep = :rep AND #last < :ts))")
+                .expression_attribute_names("#rep", "repeats")
+                .expression_attribute_names("#last", "last_ms")
+                .expression_attribute_names("#tool", "tool")
+                .expression_attribute_names("#app", "app")
+                .expression_attribute_names("#ver", "version")
+                .expression_attribute_values(":rep", n(l.repeats.into()))
+                .expression_attribute_values(":ts", n(l.last_ms))
+                .expression_attribute_values(":tool", AttributeValue::S(l.tool.clone()))
+                .expression_attribute_values(":app", AttributeValue::S(l.app.clone()))
+                .expression_attribute_values(":ver", AttributeValue::S(l.version.clone()))
+                .send()
+                .await;
+            match raised {
+                Ok(_) => {}
+                Err(SdkError::ServiceError(e)) if e.err().is_conditional_check_failed_exception() => {}
+                Err(e) => return Err(anyhow::anyhow!(aws_sdk_dynamodb::error::DisplayErrorContext(e).to_string())),
+            }
+        }
+        Ok(())
     }
 }
 
