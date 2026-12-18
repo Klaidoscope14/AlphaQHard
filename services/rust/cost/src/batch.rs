@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use aq_types::UsageEvent;
+use aq_types::{Usage, UsageEvent};
 use aq_types::pricing::Prices;
 
 /// DynamoDB allows at most 100 actions in one transaction.
@@ -20,9 +20,16 @@ pub const MAX_ITEMS: usize = 100;
 const PER_EVENT: usize = 4;
 
 /// What a call cost, or `None` if we cannot know: the provider never reported
-/// its tokens, or we have no price for the model.
+/// its tokens, or we have no price for the model. A refused call used nothing,
+/// so it is free at any price.
 pub fn price(prices: &Prices, ev: &UsageEvent) -> Option<u64> {
-    if ev.usage_missing { None } else { prices.cost_nusd(&ev.provider, &ev.model, &ev.usage) }
+    if ev.usage_missing {
+        None
+    } else if ev.usage == Usage::default() {
+        Some(0)
+    } else {
+        prices.cost_nusd(&ev.provider, &ev.model, &ev.usage)
+    }
 }
 
 /// Additions to one `cost_by_minute` row.
@@ -61,6 +68,7 @@ pub struct LoopAdd {
 pub struct TestAdd {
     pub spent: u64,
     pub finished: u64,
+    pub unpriced: u64,
 }
 
 /// Events to count together, and what they add. Keys are (tenant, sort key).
@@ -128,6 +136,7 @@ impl<'a> Batch<'a> {
             let e = self.tests.entry((ev.tenant_id.clone(), format!("TEST#{}", t.id))).or_default();
             e.spent += cost;
             e.finished += 1;
+            e.unpriced += u64::from(known.is_none() && !ev.usage_missing);
         }
         self.events.push((ev, known));
     }
@@ -150,7 +159,7 @@ pub fn split<'a>(events: &'a [UsageEvent], prices: impl Fn(&UsageEvent) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aq_types::{LoopInfo, TestInfo, Usage};
+    use aq_types::{LoopInfo, TestInfo};
 
     const JSON: &str = r#"{"_note": "x", "hive": {"big": {"input": 1.0, "output": 2.0}, "small": {"input": 0.5, "output": 1.0}}}"#;
 
@@ -218,6 +227,11 @@ mod tests {
         let mut refused = ev(4, "a", "small");
         (refused.usage, refused.status) = (Usage::default(), 429);
         assert_eq!((price(&p, &silent), price(&p, &refused)), (None, Some(0)), "not knowing a cost is not the same as no cost");
+        let typo = UsageEvent { usage: Usage::default(), status: 404, ..unknown.clone() };
+        assert_eq!(price(&p, &typo), Some(0), "a refused call needs no price");
+        let copy = UsageEvent { test: Some(TestInfo { id: "T".into(), ..Default::default() }), ..unknown.clone() };
+        let b = &split(std::slice::from_ref(&copy), |e| price(&p, e))[0];
+        assert_eq!(b.tests[&("t".into(), "TEST#T".into())], TestAdd { spent: 0, finished: 1, unpriced: 1 });
         let evs = vec![sw, failed, unknown, silent, refused];
         let b = &split(&evs, |e| price(&p, e))[0];
         let small = &b.minutes[&("t".into(), minute_key(&evs[0]))];
@@ -252,7 +266,7 @@ mod tests {
             e.test = Some(TestInfo { id: "T".into(), copy_of: "x".into(), from: None });
         }
         let b = &split(&evs, |e| price(&p, e))[0];
-        assert_eq!(b.tests[&("t".into(), "TEST#T".into())], TestAdd { spent: 1_200_000, finished: 2 });
+        assert_eq!(b.tests[&("t".into(), "TEST#T".into())], TestAdd { spent: 1_200_000, finished: 2, unpriced: 0 });
     }
 
     #[test]

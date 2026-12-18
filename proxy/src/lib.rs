@@ -19,7 +19,7 @@ pub mod trial;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use aq_types::{AppMode, AppRule, ConversationInfo, LoopInfo, Usage, UsageEvent};
+use aq_types::{AppMode, AppRule, ConversationInfo, LoopInfo, Usage, UsageEvent, clean_label};
 use axum::body::{Body, Bytes};
 use std::collections::HashMap;
 
@@ -275,11 +275,13 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
     let streamed = parsed.as_ref().and_then(|v| v.get("stream")).and_then(Value::as_bool) == Some(true);
 
     let label = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
-    let app = label(HDR_APP).unwrap_or_else(|| state.cfg.default_app.clone());
+    // Cleaned before the rules are looked up, so they are found under the name we count.
+    let name = |header: &str, default: &str| label(header).and_then(|v| clean_label(&v)).unwrap_or_else(|| default.to_string());
+    let app = name(HDR_APP, &state.cfg.default_app);
 
     let salt = state.cfg.proxy_secret.as_deref().unwrap_or(&state.cfg.tenant_id);
     let mut pending = Pending {
-        version: label(HDR_VERSION).unwrap_or_else(|| state.cfg.default_version.clone()),
+        version: name(HDR_VERSION, &state.cfg.default_version),
         end_user: label(HDR_USER),
         app: app.clone(),
         state: state.clone(),

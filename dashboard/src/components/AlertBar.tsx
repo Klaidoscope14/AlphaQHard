@@ -12,7 +12,7 @@ import { CircleStop, PauseCircle, Play, Repeat, Unplug, X } from "lucide-react";
 import { type Alert, type Decision, postJSON } from "@/lib/types";
 import { alertText } from "@/lib/format";
 import { OPEN_HOLD_EVENT } from "@/components/HoldDialog";
-import { useAdmin, useMe } from "@/components/Me";
+import { useAdmin } from "@/components/Me";
 
 const HOLD_FOR_MS = 30 * 60_000;
 const OUTCOME_FOR_MS = 15 * 60_000;
@@ -26,7 +26,6 @@ const secondary = "inline-flex min-h-10 items-center rounded-md border border-bo
 export default function AlertBar() {
   const path = usePathname();
   const admin = useAdmin();
-  const me = useMe();
   const [holds, setHolds] = useState<Alert[]>([]);
   const [loops, setLoops] = useState<Alert[]>([]);
   const [drifts, setDrifts] = useState<Alert[]>([]);
@@ -109,7 +108,7 @@ export default function AlertBar() {
   if (holds.length === 0 && loops.length === 0 && drifts.length === 0 && outcomes.length === 0 && !error) return null;
 
   const dismissButton = (a: Alert) =>
-    me?.demo ? null : (
+    !admin ? null : (
       <button
         onClick={() => dismiss(a)}
         aria-label="Dismiss"

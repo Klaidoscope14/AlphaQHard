@@ -230,6 +230,30 @@ async fn plain_request_is_counted_with_default_labels() {
 }
 
 #[tokio::test]
+async fn odd_labels_are_counted_and_still_obey_the_rules() {
+    let h = harness(true).await;
+    h.set_rule("bot-1", AppRule { mode: AppMode::Stopped, ..Default::default() });
+    rules_settle().await;
+    let ask = async |app: &str, version: &str, model: &str| {
+        let req = reqwest::Client::new().post(format!("{}/v1/chat/completions", h.proxy));
+        let req = req.header("x-aq-app", app).header("x-aq-version", version).json(&json!({"model": model, "messages": []}));
+        req.send().await.unwrap().status().as_u16()
+    };
+    let long = "v".repeat(201);
+    assert_eq!(ask("shop", &long, "deepseek").await, 200);
+    assert_eq!(ask("", "", "").await, 200);
+    assert_eq!(ask("shop", "v1", &format!("m#{long}")).await, 200);
+    assert_eq!(ask("bot#1", "v1", "deepseek").await, 429, "the rule for the name we count applies");
+    let evs = wait_for_events(&h, 4).await;
+    for e in &evs {
+        assert!([&e.app, &e.version, &e.model].into_iter().all(|v| aq_types::label_ok(v)), "ingestion would refuse {e:?}");
+    }
+    assert!(evs.iter().any(|e| e.app == "default-app" && e.version == "v1"), "empty labels get the defaults");
+    // The provider still gets the model exactly as the app wrote it.
+    assert!(h.seen.bodies.lock().unwrap().iter().any(|b| b["model"] == json!(format!("m#{long}"))));
+}
+
+#[tokio::test]
 async fn app_still_works_when_our_platform_is_down() {
     let h = harness(false).await;
     for _ in 0..3 {

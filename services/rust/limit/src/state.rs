@@ -73,6 +73,8 @@ pub struct AppState {
     pub stopped_by_owner: bool,
     /// Period for which the warning was already sent (once per period).
     pub warned_for_period: Option<u64>,
+    /// Day for which the owner was told about calls without a price (once a day).
+    pub unpriced_day: Option<u64>,
     /// Owner-approved model replacements: requested -> used.
     pub model_switch: BTreeMap<String, String>,
     /// Cedar policies behind the current decision.
@@ -86,6 +88,8 @@ pub enum Change {
     Held { decision_id: String, hold_until_ms: u64 },
     StoppedAtLimit,
     Released,
+    /// Calls on models without a price, which the budget cannot see.
+    Unpriced { calls: u64, models: Vec<String> },
 }
 
 /// Spend in basis points of the limit. A zero limit counts as fully used.
@@ -94,6 +98,22 @@ pub fn basis_points(spend_nusd: u64, limit_nusd: u64) -> u64 {
         return 10_000;
     }
     ((spend_nusd as u128 * 10_000) / limit_nusd as u128).min(u64::MAX as u128) as u64
+}
+
+/// An app without a budget: nothing to measure, but the owner's Stop still counts.
+pub fn step_without_budget(prev: &AppState, now_ms: u64, may_call: impl FnOnce(u64, bool) -> CallDecision) -> AppState {
+    let decision = may_call(0, prev.stopped_by_owner);
+    let mode = if decision.allowed { AppMode::Normal } else { AppMode::Stopped };
+    AppState {
+        mode,
+        reasons: decision.reasons,
+        since_ms: if mode == prev.mode { prev.since_ms } else { now_ms },
+        spend_bp: 0,
+        period_start_ms: 0,
+        hold_until_ms: None,
+        decision_id: None,
+        ..prev.clone()
+    }
 }
 
 /// Works out an app's new state. `may_call` asks the Cedar policies
@@ -112,8 +132,12 @@ pub fn step(
 
     // A new day or month starts afresh (the owner's model switches stay).
     if s.period_start_ms != period_start_ms {
+        // A Stop ends with the budget period it was made in. A new or edited
+        // budget (0: there was none) is not a new period.
+        if s.period_start_ms != 0 && s.since_ms < period_start_ms {
+            s.stopped_by_owner = false;
+        }
         s.period_start_ms = period_start_ms;
-        s.stopped_by_owner = false;
         s.warned_for_period = None;
     }
     s.spend_nusd = spend_nusd;
@@ -244,13 +268,34 @@ mod tests {
     #[test]
     fn owner_stop_lasts_until_the_next_period() {
         let b = budget(AtLimit::Hold);
-        let prev = AppState { stopped_by_owner: true, mode: AppMode::Stopped, ..Default::default() };
-        let (s, c) = step(&prev, &b, 0, 0, 1, || "x".into(), cedar_like);
+        const DAY: u64 = 86_400_000;
+        let prev = AppState { stopped_by_owner: true, period_start_ms: DAY, ..Default::default() };
+        let (s, c) = step(&prev, &b, 0, DAY, DAY + 1, || "x".into(), cedar_like);
         assert_eq!((s.mode, c.len()), (AppMode::Stopped, 0));
         // Next day: spend resets and the stop is lifted.
-        let (s, _) = step(&s, &b, 0, 86_400_000, 2, || "x".into(), cedar_like);
+        let (s, _) = step(&s, &b, 0, 2 * DAY, 2 * DAY + 1, || "x".into(), cedar_like);
         assert_eq!(s.mode, AppMode::Normal);
         assert!(!s.stopped_by_owner);
+    }
+
+    #[test]
+    fn owner_stop_does_not_need_a_budget() {
+        const DAY: u64 = 86_400_000;
+        let b = budget(AtLimit::Hold);
+        let used_up = AppState { stopped_by_owner: true, mode: AppMode::Stopped, spend_bp: 12_000, period_start_ms: DAY, ..Default::default() };
+        // The budget is deleted, or there never was one.
+        for prev in [used_up, AppState { stopped_by_owner: true, ..Default::default() }] {
+            let s = step_without_budget(&prev, DAY + 5, cedar_like);
+            assert_eq!((s.mode, s.stopped_by_owner, s.spend_bp), (AppMode::Stopped, true, 0));
+            assert_eq!(step_without_budget(&s, DAY + 6, cedar_like), s, "nothing to save again");
+            // A budget added later does not lift it either.
+            assert_eq!(step(&s, &b, 0, DAY, DAY + 7, || "x".into(), cedar_like).0.mode, AppMode::Stopped);
+            let resumed = AppState { stopped_by_owner: false, ..s };
+            assert_eq!(step_without_budget(&resumed, DAY + 8, cedar_like).mode, AppMode::Normal);
+        }
+        // Nor does changing a daily budget into a monthly one.
+        let stopped = AppState { stopped_by_owner: true, mode: AppMode::Stopped, since_ms: 5 * DAY + 1, period_start_ms: 5 * DAY, ..Default::default() };
+        assert_eq!(step(&stopped, &b, 0, DAY, 5 * DAY + 2, || "x".into(), cedar_like).0.mode, AppMode::Stopped);
     }
 
     #[test]

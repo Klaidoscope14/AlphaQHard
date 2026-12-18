@@ -181,6 +181,7 @@ struct ModelSpend {
     model: String,
     day_nusd: u64,
     requests: u64,
+    unpriced: u64,
 }
 
 #[derive(Serialize)]
@@ -214,8 +215,14 @@ async fn spend(State(state): State<ApiState>, Query(p): Query<Params>) -> Respon
                         Some(m) => {
                             m.day_nusd += cost;
                             m.requests += num(row, "requests");
+                            m.unpriced += num(row, "unpriced");
                         }
-                        None => entry.models_today.push(ModelSpend { model, day_nusd: cost, requests: num(row, "requests") }),
+                        None => entry.models_today.push(ModelSpend {
+                            model,
+                            day_nusd: cost,
+                            requests: num(row, "requests"),
+                            unpriced: num(row, "unpriced"),
+                        }),
                     }
                 }
             }

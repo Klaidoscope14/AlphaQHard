@@ -179,7 +179,7 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
         <div className="mt-auto pt-1">
           {confirmStop ? (
             <div role="group" aria-label="Confirm stop" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 p-3 text-sm">
-              <span className="w-full">Stop all AI calls from {a.app}? New calls get a budget error until you resume.</span>
+              <span className="w-full">Stop all AI calls from {a.app}? New calls get a budget error until you resume or a new {a.budget.period} starts.</span>
               <button disabled={busy} onClick={() => manage({ action: "stop" })} className={`${btn} bg-destructive text-white hover:bg-destructive-hover`}>
                 Stop calls
               </button>

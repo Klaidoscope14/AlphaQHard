@@ -98,6 +98,8 @@ pub(crate) async fn each_item(
 
 #[derive(Debug, Default)]
 struct Sums {
+    /// Of the newest call.
+    provider: String,
     calls: u64,
     unmeasured: u64,
     unpriced: u64,
@@ -158,6 +160,7 @@ impl Groups {
             s.first_ms = c.ts_ms;
         }
         s.last_ms = c.ts_ms;
+        s.provider.clone_from(&c.provider);
         if c.usage_missing {
             s.unmeasured += 1;
             return;
@@ -218,6 +221,7 @@ impl Groups {
                 Group {
                     app,
                     model,
+                    provider: s.provider,
                     calls: s.calls,
                     unmeasured: s.unmeasured,
                     unpriced: s.unpriced,

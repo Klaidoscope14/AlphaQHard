@@ -15,6 +15,27 @@ use serde_json::Value;
 /// but not part of any release.
 pub const TEST_VERSION: &str = "cost-test";
 
+/// Longest app, version or model name we store, in bytes.
+pub const MAX_LABEL: usize = 200;
+
+/// Whether a name can be part of a database key.
+pub fn label_ok(v: &str) -> bool {
+    !v.is_empty() && v.len() <= MAX_LABEL && !v.contains('#')
+}
+
+/// The name made fit to store, or `None` if it is empty. The proxy uses this so
+/// a call is never left out of the totals because of how it is labelled.
+pub fn clean_label(v: &str) -> Option<String> {
+    let mut out = String::new();
+    for c in v.chars() {
+        if out.len() + c.len_utf8() > MAX_LABEL {
+            break;
+        }
+        out.push(if c == '#' { '-' } else { c });
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// An agent repeating itself: same tool, same input, same result.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoopInfo {
@@ -139,6 +160,18 @@ pub struct EventBatch {
     pub events: Vec<UsageEvent>,
 }
 
+impl UsageEvent {
+    /// Makes every name fit to store (see [`clean_label`]).
+    pub fn clean(&mut self) {
+        let from = self.test.as_mut().and_then(|t| t.from.as_mut());
+        for v in [&mut self.app, &mut self.version, &mut self.model].into_iter().chain(&mut self.switched_from).chain(from) {
+            if !label_ok(v) {
+                *v = clean_label(v).unwrap_or_else(|| "unknown".into());
+            }
+        }
+    }
+}
+
 /// What the ingestion service answers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IngestResult {
@@ -260,6 +293,18 @@ mod tests {
             Usage::from_openai(&u),
             Some(Usage { input_tokens: 38, output_tokens: 18, reasoning_tokens: 13, cached_tokens: 0 })
         );
+    }
+
+    #[test]
+    fn any_name_can_be_made_fit_to_store() {
+        for v in ["a#b", &"v".repeat(201), &"é".repeat(150), "#", "fine"] {
+            assert!(label_ok(&clean_label(v).unwrap()), "{v}");
+        }
+        assert_eq!(clean_label("build#12").as_deref(), Some("build-12"));
+        assert_eq!(clean_label(""), None);
+        let mut ev = UsageEvent { app: "bot".into(), switched_from: Some("x#y".into()), ..Default::default() };
+        ev.clean();
+        assert_eq!((ev.app.as_str(), ev.version.as_str(), ev.switched_from.as_deref()), ("bot", "unknown", Some("x-y")));
     }
 
     #[test]

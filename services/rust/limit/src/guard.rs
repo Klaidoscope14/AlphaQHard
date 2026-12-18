@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use aq_store::{CHANGES, COST_TESTS, LOOPS};
 use aq_types::savings::Group;
 use aq_types::pricing::ModelPrice;
-use aq_types::{LOOP_REPEATS, LoopRule, TestRule};
+use aq_types::{LOOP_REPEATS, LoopRule, TestRule, label_ok};
 use aws_sdk_dynamodb::types::AttributeValue;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -175,6 +175,9 @@ pub struct TestView {
     pub spent_usd: f64,
     #[serde(skip)]
     spent_nusd: u64,
+    /// Copies that cost something we could not work out.
+    #[serde(skip)]
+    unpriced: u64,
     #[serde(skip)]
     last_claim_ms: u64,
 }
@@ -189,6 +192,7 @@ fn test_view(i: &Item) -> Option<TestView> {
         finished: num(i, "finished"),
         spent_usd: usd(num(i, "spent_nusd")),
         spent_nusd: num(i, "spent_nusd"),
+        unpriced: num(i, "unpriced"),
         last_claim_ms: num(i, "last_claim_ms"),
     })
 }
@@ -202,7 +206,9 @@ impl TestView {
     fn over(&self, now: u64) -> Option<&'static str> {
         // Calls on their way still count, so wait for them (but not forever).
         let settled = self.finished >= self.claimed || now > self.last_claim_ms + COPY_LIMIT;
-        if self.claimed >= self.test.calls && settled {
+        if self.unpriced > 0 && settled {
+            Some("no price for this model, so the spending cap could not be kept")
+        } else if self.claimed >= self.test.calls && settled {
             Some("all calls measured")
         } else if self.spent_nusd >= self.test.cap_nusd && settled {
             Some("spending cap reached")
@@ -548,7 +554,7 @@ impl Engine {
             return Ok(Err(no));
         }
         let no = |why: &str| Ok(Err(why.to_string()));
-        if new.app.is_empty() || new.from.is_empty() || new.to.is_empty() {
+        if ![&new.app, &new.from, &new.to].into_iter().all(|v| label_ok(v)) {
             return no("app and both models are required");
         }
         if !(5..=100).contains(&new.calls) || !(new.cap_usd > 0.0 && new.cap_usd <= 5.0) {
@@ -558,8 +564,8 @@ impl Engine {
             return no("the answer limit must be at least 1 token");
         }
         // Without a price we could not keep to the spending cap.
-        if self.prices.of(tenant).await.find(&new.to).is_none() {
-            return Ok(Err(format!("there is no price for {}; add it on the Settings page first", new.to)));
+        if let Some(why) = self.price_problem(tenant, &new.app, &new.from, &new.to).await {
+            return Ok(Err(why));
         }
         if self.tests(tenant).await.iter().any(|t| t.running() && t.test.app == new.app) {
             return Ok(Err(format!("a test is already running for {}", new.app)));
@@ -648,11 +654,12 @@ impl Engine {
             .key("pk", s(tenant))
             .key("sk", s(format!("TEST#{id}")))
             .update_expression("SET last_claim_ms = :now ADD claimed :one")
-            .condition_expression("#s = :running AND claimed < :calls AND spent_nusd < :cap")
+            .condition_expression("#s = :running AND claimed < :calls AND spent_nusd < :cap AND (attribute_not_exists(unpriced) OR unpriced = :none)")
             .expression_attribute_names("#s", "status")
             .expression_attribute_values(":running", s("running"))
             .expression_attribute_values(":now", n(now_ms()))
             .expression_attribute_values(":one", n(1))
+            .expression_attribute_values(":none", n(0))
             .expression_attribute_values(":calls", n(calls))
             .expression_attribute_values(":cap", n(cap))
             .send()
@@ -923,7 +930,7 @@ mod tests {
         };
         let view = |claimed, finished, spent_nusd| TestView {
             test: test.clone(), status: "running".into(), end_reason: String::new(), ended_ms: 0,
-            claimed, finished, spent_usd: 0.0, spent_nusd, last_claim_ms: NOW,
+            claimed, finished, spent_usd: 0.0, spent_nusd, unpriced: 0, last_claim_ms: NOW,
         };
         assert_eq!(view(5, 5, 10).over(NOW), None);
         assert_eq!(view(10, 9, 10).over(NOW), None, "one answer is still on its way");
@@ -931,6 +938,8 @@ mod tests {
         assert_eq!(view(10, 10, 10).over(NOW), Some("all calls measured"));
         assert_eq!(view(5, 5, 1000).over(NOW), Some("spending cap reached"));
         assert_eq!(view(0, 0, 0).over(NOW + TEST_LASTS + 1), Some("not enough calls within a day"));
+        let blind = TestView { unpriced: 1, ..view(5, 5, 0) };
+        assert!(blind.over(NOW).unwrap().contains("no price"), "a cap nobody can check ends the test");
         let g = Guard { tests: vec![view(10, 5, 10)], ..Default::default() };
         assert!(g.test_rules().is_empty(), "no more copies once all calls are given out");
     }

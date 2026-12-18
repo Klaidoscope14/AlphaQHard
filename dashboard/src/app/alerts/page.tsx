@@ -10,10 +10,12 @@ import { type Alert, type Decision, postJSON } from "@/lib/types";
 import { alertText } from "@/lib/format";
 import { OPEN_HOLD_EVENT } from "@/components/HoldDialog";
 import { openSwitch } from "@/components/SwitchModelDialog";
+import { useAdmin } from "@/components/Me";
 
 const ICON: Record<string, { icon: LucideIcon; cls: string; label: string }> = {
   limit_hold: { icon: PauseCircle, cls: "text-hold", label: "Hold" },
   budget_warning: { icon: TriangleAlert, cls: "text-warning", label: "Budget warning" },
+  unpriced: { icon: TriangleAlert, cls: "text-warning", label: "No price" },
   spike: { icon: Activity, cls: "text-critical", label: "Spend spike" },
   decision: { icon: CircleCheck, cls: "text-success", label: "Decision" },
   released: { icon: Play, cls: "text-success", label: "Calls released" },
@@ -45,6 +47,7 @@ const when = (ms: number) => {
 };
 
 export default function AlertsPage() {
+  const admin = useAdmin();
   const [alerts, setAlerts] = useState<Alert[] | null>(null);
   const [show, setShow] = useState<"active" | "all">("active");
   const [waiting, setWaiting] = useState<Set<string>>(new Set());
@@ -179,7 +182,7 @@ export default function AlertsPage() {
                       See why
                     </Link>
                   )}
-                  {!a.dismissed && (
+                  {admin && !a.dismissed && (
                     <button onClick={() => dismiss(a)} className="min-h-10 px-2 text-sm text-muted underline underline-offset-4 hover:text-foreground">
                       Dismiss
                     </button>

@@ -9,9 +9,9 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use aq_types::{EventBatch, UsageEvent};
+use aq_types::{EventBatch, IngestResult, UsageEvent};
 use tokio::sync::mpsc;
-use tracing::{debug, warn};
+use tracing::{debug, error, warn};
 
 /// Most events kept while our platform is unreachable.
 const MAX_BACKLOG: usize = 10_000;
@@ -24,7 +24,8 @@ pub enum EventSender {
 
 impl EventSender {
     /// Hands over an event: queued (server) or sent now (Lambda). Never fails the request.
-    pub async fn send(&self, event: UsageEvent) {
+    pub async fn send(&self, mut event: UsageEvent) {
+        event.clean();
         match self {
             EventSender::Queue(tx) => {
                 if tx.try_send(event).is_err() {
@@ -40,12 +41,19 @@ impl EventSender {
                     .send()
                     .await;
                 match sent {
-                    Ok(r) if r.status().is_success() => {}
+                    Ok(r) if r.status().is_success() => report_rejected(r).await,
                     Ok(r) => warn!(status = %r.status(), "ingestion refused event; dropped"),
                     Err(e) => warn!(error = %e, "ingestion unreachable; event dropped"),
                 }
             }
         }
+    }
+}
+
+/// A refused event is a call nobody counts, so it must not go by in silence.
+async fn report_rejected(answer: reqwest::Response) {
+    if let Ok(IngestResult { rejected: 1.., .. }) = answer.json().await {
+        error!("our platform refused some usage events (its log says why); those calls are in no budget");
     }
 }
 
@@ -106,6 +114,7 @@ async fn flush(http: &reqwest::Client, s: &FlushSettings, backlog: &mut VecDeque
             Ok(r) if r.status().is_success() => {
                 backlog.drain(..n);
                 debug!(count = n, "sent usage events");
+                report_rejected(r).await;
             }
             Ok(r) => {
                 warn!(status = %r.status(), kept = backlog.len(), "ingestion refused events; will retry");

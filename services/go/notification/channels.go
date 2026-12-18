@@ -214,7 +214,7 @@ func (o *outbox) toSlack(ctx context.Context, to string, a Alert) error {
 func subject(a Alert) string {
 	what := map[string]string{
 		"limit_hold": "needs your decision", "limit_stopped": "AI calls stopped", "loop": "agent stuck in a loop", "spike": "AI spending spike",
-		"release_cost": "new version costs more", "drift": "app disconnected", "budget_warning": "budget nearly used", "test": "test message",
+		"release_cost": "new version costs more", "drift": "app disconnected", "budget_warning": "budget nearly used", "unpriced": "uses a model without a price", "test": "test message",
 	}[a.Kind]
 	if what == "" {
 		what = "alert"
