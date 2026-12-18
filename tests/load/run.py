@@ -36,6 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import population as P  # noqa: E402
 import scenarios as S  # noqa: E402
+import seed as SEED  # noqa: E402
 
 OUT = P.REPO / ".dev" / "load"
 LOCAL = {"127.0.0.1", "localhost", "::1"}
@@ -272,6 +273,73 @@ def cmd_events(a) -> None:
     path.write_text(json.dumps(manifest, indent=2))
     ok = verify(manifest, a.key, a.settle, a.alert_wait, a.strict)
     raise SystemExit(0 if ok and sc["lost_events"] == 0 and sc["rejected"] == 0 else 1)
+
+
+# ---------- seed: a production-like test environment ----------
+
+
+def cmd_seed(a) -> None:
+    pop = P.build(a.tenants, a.seed, a.prefix)
+    scen = SEED.history_scenarios(pop)
+    effects = [S.parse(s, pop) for s in scen]
+    t0 = int(time.time()) // 60
+    first = t0 - int(a.hours * 60)
+    day_start = (t0 // 1440) * 1440  # UTC midnight; the cost service may use another zone
+    run = f"{a.prefix}-{a.seed}-seed-{t0}"
+
+    t = time.time()
+    events: list[dict] = []
+    for m in range(first, t0):
+        for ten in pop:
+            events += S.minute_events(ten, effects, run, m, t0, a.seed)
+    today: dict[tuple[str, str], int] = Counter()
+    for (ten, app, m), (_, nusd) in S.totals(events).items():
+        if m >= day_start:
+            today[(ten, app)] += nusd
+    ops = SEED.plan(pop, a.seed, today)
+    usd = sum(v[1] for v in S.totals(events).values()) / 1e9
+    print(f"seed {run}: {len(pop)} customers, {a.hours:g} h of history = {len(events)} calls (${usd:.2f} pretend), "
+          f"{len(ops)} settings; worked out in {time.time() - t:.1f} s")  # fmt: skip
+    for s in scen:
+        print(f"  history includes {s}")
+    if a.dry_run:
+        for op in ops:
+            print(f"  {op['service']:<8} {op['method']:<4} {op['path']:<24} {op['body']['tenant']}: {op['why']}")
+        return
+
+    guard([a.ingest, a.cost, a.limit, a.control, a.ai, a.ddb], a.allow_remote)
+    check_unused(pop, a.cost, a.key, first, a.force)
+    if not a.no_register:
+        Ddb(a.ddb).register([x.id for x in pop])
+        print("  customers added to the tenants table; waiting 16 s for services to notice")
+        time.sleep(16)
+    sender = Sender(a.ingest, a.key, a.workers)
+    for i in range(0, len(events), a.batch):
+        sender.send(events[i : i + a.batch], live=False)
+    sender.drain()
+    sc = sender.score
+    print(f"  history: {sc['accepted']} stored, {sc['duplicates']} already there, {sc['rejected']} refused, {sc['lost_events']} lost "
+          f"in {time.time() - t:.0f} s")  # fmt: skip
+
+    base = {"limit": a.limit, "control": a.control, "ai": a.ai}
+    admin = {"x-aq-user": "seed-setup", "x-aq-roles": "admin"}
+    failed = 0
+    for op in ops:
+        status, r, _, _ = http(op["method"], base[op["service"]] + op["path"], op["body"], a.key, headers=admin)
+        if status != 200:
+            failed += 1
+            print(f"  FAILED {op['service']} {op['path']} for {op['body']['tenant']} ({op['why']}): {status} {str(r)[:200]}")
+    print(f"  settings: {len(ops) - failed} applied, {failed} failed")
+
+    manifest = {"mode": "events", "run": run, "seed": a.seed, "prefix": a.prefix, "tenants": a.tenants, "scenario": scen, "t0": t0,
+                "first": first, "last": t0 - 1, "wait_minutes": 5, "cost": a.cost, "notify": a.notify,
+                "started_ms": int(time.time() * 1000), "seeded_settings": ops}  # fmt: skip
+    OUT.mkdir(parents=True, exist_ok=True)
+    path = OUT / f"{run}.json"
+    path.write_text(json.dumps(manifest, indent=2))
+    print(f"  manifest {path.relative_to(P.REPO)}")
+    ok = verify(manifest, a.key, a.settle, 0, False)
+    raise SystemExit(0 if ok and not failed and not sc["lost_events"] and not sc["rejected"] else 1)
 
 
 # ---------- verify ----------
@@ -594,6 +662,16 @@ def main() -> None:
     p.add_argument("--provider-errors", type=float, default=0.0, help="share of provider answers that are 503")
     p.add_argument("--proxy-bin", default="")
     p.set_defaults(fn=cmd_proxy)
+
+    p = sub.add_parser("seed", help="a production-like test environment: a day of history, budgets, settings, model switches")
+    common(p)
+    p.add_argument("--hours", type=float, default=23, help="hours of history (the cost series reaches back 24)")
+    p.add_argument("--control", default="http://127.0.0.1:8084")
+    p.add_argument("--ai", default="http://127.0.0.1:8086")
+    p.add_argument("--workers", type=int, default=8)
+    p.add_argument("--batch", type=int, default=100)
+    p.add_argument("--dry-run", action="store_true", help="show what would be seeded; send nothing")
+    p.set_defaults(fn=cmd_seed)
 
     p = sub.add_parser("verify", help="check an earlier events run again")
     p.add_argument("manifest")

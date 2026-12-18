@@ -98,6 +98,7 @@ make dev                                   # in another terminal
 python3 tests/load/run.py plan --tenants 20 --scenario spike:factor=10,at=-8   # what a run would send
 make load-spike                            # history + 10 live minutes, spike and burst
 python3 tests/load/run.py proxy --seconds 90 --rps 20 --scenario spike:factor=10,at=30,for=30   # through a real proxy, fake provider
+make seed-testenv                          # a production-like test environment (a day of history, budgets, settings)
 python3 tests/load/run.py forget           # remove the made-up customers
 ```
 

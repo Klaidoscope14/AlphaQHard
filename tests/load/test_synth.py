@@ -211,6 +211,21 @@ class AgainstFakePlatform(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("counted exactly: FAILED", r.stdout)
 
+    def test_seed(self):
+        r = self.run_events(drop=0, prefix="selfseed", cmd=("seed", "--hours", "0.2"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("0 failed", r.stdout)
+        self.assertIn("counted exactly: ok", r.stdout)
+        ops = self.handler.ops
+        self.assertTrue(ops and all(roles == "admin" for *_, roles in ops), "changes go through the APIs as an admin")
+        paths = {p for _, p, _, _ in ops}
+        self.assertTrue({"/v1/budgets", "/v1/detection/settings"} <= paths, paths)
+        held = [b for _, p, b, _ in ops if p == "/v1/budgets" and b["tenant"] == "selfseed-002" and b["budget"]["period"] == "day"]
+        spent = sum(P.cost_nusd(e["model"], e["input_tokens"], e["output_tokens"]) for e in self.handler.events.values()
+                    if e["tenant_id"] == "selfseed-002" and e["app"] == (held[0]["budget"]["app"] if held else ""))
+        if held and spent and int(time.time()) // 60 % 1440 > 15:  # history all from today
+            self.assertLess(held[0]["budget"]["limit_nusd"], spent, "the third customer starts out held")
+
     def test_refuses_remote_platform(self):
         r = subprocess.run([sys.executable, str(HERE / "run.py"), "events", "--ingest", "https://api.example.com/v1/events"],
                            capture_output=True, text=True, timeout=30)  # fmt: skip

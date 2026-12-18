@@ -52,6 +52,31 @@ Standard-library Python, like the end-to-end test, so it runs anywhere.
    - *measure*: events per second accepted, batch latency p50/p95/p99, and the
      worst lag between an event happening and ingestion accepting it.
 
+## A production-like test environment (`run.py seed`)
+
+`make seed-testenv` (or `run.py seed --tenants 20 --hours 23`) fills an empty
+platform so it looks like one in use, for demos, dashboard work and manual
+testing. Everything goes through the platform's own APIs as an admin, so every
+rule is checked as it would be for a person:
+
+- 23 hours of history for each customer (the cost series reaches back 24),
+  including a spike yesterday that ended, a release that doubled the steps of
+  one app, and a stuck agent.
+- A monthly budget for every app, and a daily budget on each customer's
+  busiest app worked out from what it spent today: the third customer starts
+  out **held**, the fourth at 88% (**warned**), the rest far from their limits.
+- Spike wait times of 3, 5 or 10 minutes per app; loop settings (ask or stop
+  after 5 repeats) for agent-like apps; and approved switches to the cheaper
+  model for about half the simple apps still on the dearer one.
+- `--dry-run` lists every setting without sending anything. The run's
+  manifest in `.dev/load/` records what was set, and the history is checked
+  as for any other run.
+
+Against a deployed staging stack, the internal service addresses and key are
+needed (not the public API) and `--allow-remote`. Add customers there with
+`scripts/add-user.sh` and pass `--no-register`. Never point it at production:
+it changes budgets and switches models.
+
 ## Safety
 
 - Every address must be on this machine (`127.0.0.1`/`localhost`) unless
