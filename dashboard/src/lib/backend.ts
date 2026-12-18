@@ -10,6 +10,7 @@ export const SERVICES = {
   notify: process.env.NOTIFY_API_URL ?? "http://127.0.0.1:8085",
   ai: process.env.AI_API_URL ?? "http://127.0.0.1:8086",
   optimise: process.env.OPTIMISE_API_URL ?? "http://127.0.0.1:8087",
+  account: process.env.ACCOUNT_API_URL ?? "http://127.0.0.1:8088",
 };
 
 export async function forward(url: string, init: RequestInit = {}, timeoutMs = 10_000): Promise<Response> {

@@ -80,6 +80,10 @@ async fn harness(ingest_up: bool) -> Harness {
 }
 
 async fn harness_opts(ingest_up: bool, limit_up: bool) -> Harness {
+    harness_full(ingest_up, limit_up, None, false).await
+}
+
+async fn harness_full(ingest_up: bool, limit_up: bool, secret: Option<&str>, lambda: bool) -> Harness {
     let seen = Seen::default();
     let provider = serve(Router::new().route("/chat/completions", post(fake_provider)).with_state(seen.clone())).await;
 
@@ -131,6 +135,8 @@ async fn harness_opts(ingest_up: bool, limit_up: bool) -> Harness {
         rules_url: if limit_up { format!("{limit}/v1/rules") } else { "http://127.0.0.1:9/v1/rules".into() },
         rules_interval: Duration::from_millis(30),
         max_hold: Duration::from_secs(5),
+        proxy_secret: secret.map(str::to_string),
+        lambda,
     };
     Harness { proxy: serve(proxy::build(cfg)).await, seen, events, rules }
 }
@@ -359,4 +365,65 @@ async fn proxy_works_when_the_limit_service_is_down() {
     rules_settle().await;
     // Fail-open: with no rules ever fetched, every app is unrestricted.
     assert_eq!(send(&h, "bot", "deepseek").await.status(), 200);
+}
+
+#[tokio::test]
+async fn public_proxy_needs_the_secret_and_reads_labels_from_the_path() {
+    let h = harness_full(true, true, Some("s3cret"), false).await;
+    let client = reqwest::Client::new();
+    let body = json!({"model": "deepseek", "stream": true, "messages": []});
+
+    // Without the secret, or with a wrong one, the proxy looks like it isn't there.
+    for path in ["/v1/chat/completions", "/s/wrong/v1/chat/completions"] {
+        let r = client.post(format!("{}{path}", h.proxy)).json(&body).send().await.unwrap();
+        assert_eq!(r.status(), 404, "{path}");
+    }
+    assert!(h.seen.bodies.lock().unwrap().is_empty());
+
+    // The base URL we give apps: /s/<secret>/a/<app>/<version>/v1
+    let r = client
+        .post(format!("{}/s/s3cret/a/gift-shop-python/v-1a2b3c4/v1/chat/completions", h.proxy))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.text().await.unwrap(), SSE);
+    let ev = wait_for_events(&h, 1).await.pop().unwrap();
+    assert_eq!((ev.app.as_str(), ev.version.as_str()), ("gift-shop-python", "v-1a2b3c4"));
+}
+
+#[tokio::test]
+async fn lambda_mode_sends_usage_before_the_request_ends() {
+    let h = harness_full(true, true, None, true).await;
+    let resp = send(&h, "bot", "deepseek").await;
+    assert_eq!(resp.text().await.unwrap(), SSE);
+    // No background sender in Lambda mode: the event is already delivered.
+    let ev = h.events.lock().unwrap().clone();
+    assert_eq!(ev.len(), 1, "usage must be sent before the answer finishes");
+    assert_eq!(ev[0].usage.input_tokens, 38);
+}
+
+#[tokio::test]
+async fn lambda_mode_holds_and_releases_with_on_demand_rules() {
+    let h = harness_full(true, true, None, true).await;
+    let far = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 60_000;
+    h.set_rule("bot", AppRule { mode: AppMode::Holding, hold_until_ms: Some(far), ..Default::default() });
+    let pending = tokio::spawn({
+        let url = format!("{}/v1/chat/completions", h.proxy);
+        async move {
+            reqwest::Client::new()
+                .post(url)
+                .header("x-aq-app", "bot")
+                .json(&json!({"model": "deepseek", "messages": []}))
+                .send()
+                .await
+                .unwrap()
+                .status()
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!pending.is_finished(), "should be on hold");
+    h.clear_rule("bot");
+    assert_eq!(pending.await.unwrap(), 200);
 }

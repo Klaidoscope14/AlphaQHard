@@ -1,8 +1,14 @@
 //! The AI gateway. Apps send OpenAI-format requests here instead of to the
 //! provider; we forward them unchanged (apart from asking for usage), pass
-//! the answer straight back, and record token usage in the background.
+//! the answer straight back, and record token usage.
+//!
+//! Runs as a normal server (laptop, Fargate) or inside AWS Lambda behind a
+//! function URL (see `lambda`). In the customer's account the base URL apps
+//! use is `https://<proxy>/s/<secret>/a/<app>/<version>/v1`: the secret keeps
+//! strangers out, and the app and version label requests with no code change.
 
 pub mod events;
+pub mod lambda;
 pub mod rules;
 pub mod sse;
 
@@ -11,7 +17,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aq_types::{AppMode, AppRule, Usage, UsageEvent};
 use axum::body::{Body, Bytes};
-use axum::extract::State;
+use std::collections::HashMap;
+
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -22,7 +30,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tracing::{debug, warn};
 
 use crate::events::{EventSender, FlushSettings};
-use crate::rules::{RulesRx, RulesSettings};
+use crate::rules::{RulesHandle, RulesSettings, Waited};
 use crate::sse::UsageScanner;
 
 /// Request headers apps may set to label a request. Removed before forwarding.
@@ -55,6 +63,10 @@ pub struct Config {
     pub rules_interval: Duration,
     /// Longest any request is held, whatever the rules say.
     pub max_hold: Duration,
+    /// If set, requests must use the `/s/<secret>/...` paths (required on a public URL).
+    pub proxy_secret: Option<String>,
+    /// Running inside AWS Lambda: no background tasks between requests.
+    pub lambda: bool,
 }
 
 impl Config {
@@ -76,6 +88,8 @@ impl Config {
             rules_url: var("RULES_URL", "http://127.0.0.1:8083/v1/rules"),
             rules_interval: Duration::from_millis(var("RULES_INTERVAL_MS", "2000").parse().unwrap_or(2000)),
             max_hold: Duration::from_secs(var("MAX_HOLD_S", "300").parse().unwrap_or(300)),
+            proxy_secret: std::env::var("PROXY_SECRET").ok().filter(|s| !s.is_empty()),
+            lambda: std::env::var("AWS_LAMBDA_RUNTIME_API").is_ok(),
         }
     }
 }
@@ -85,40 +99,73 @@ pub struct AppState {
     cfg: Arc<Config>,
     http: reqwest::Client,
     events: EventSender,
-    rules: RulesRx,
+    rules: RulesHandle,
 }
 
-/// Builds the proxy's routes and starts its background usage sender.
+/// Builds the proxy's routes; in server mode also starts its background tasks.
 pub fn build(cfg: Config) -> Router {
     let http = reqwest::Client::builder()
         .pool_idle_timeout(Duration::from_secs(90))
         .build()
         .expect("http client");
-    let events = events::start(
-        http.clone(),
-        FlushSettings {
+    let rules_settings = RulesSettings {
+        url: cfg.rules_url.clone(),
+        api_key: cfg.api_key.clone(),
+        tenant_id: cfg.tenant_id.clone(),
+        interval: cfg.rules_interval,
+    };
+    let (events, rules) = if cfg.lambda {
+        (
+            events::direct(http.clone(), cfg.ingest_url.clone(), cfg.api_key.clone()),
+            rules::lazy(http.clone(), rules_settings),
+        )
+    } else {
+        let flush = FlushSettings {
             ingest_url: cfg.ingest_url.clone(),
             api_key: cfg.api_key.clone(),
             interval: cfg.flush_interval,
             batch_size: cfg.batch_size,
-        },
-    );
-    let rules = rules::start(
-        http.clone(),
-        RulesSettings {
-            url: cfg.rules_url.clone(),
-            api_key: cfg.api_key.clone(),
-            tenant_id: cfg.tenant_id.clone(),
-            interval: cfg.rules_interval,
-        },
-    );
+        };
+        (events::start(http.clone(), flush), rules::start(http.clone(), rules_settings))
+    };
+    let open_routes = cfg.proxy_secret.is_none();
     let state = AppState { cfg: Arc::new(cfg), http, events, rules };
-    Router::new()
-        // OpenAI clients add /chat/completions to whatever base URL they are given.
-        .route("/v1/chat/completions", post(chat))
-        .route("/chat/completions", post(chat))
-        .route("/healthz", get(|| async { "ok" }))
-        .with_state(state)
+    // OpenAI clients add /chat/completions to whatever base URL they are given.
+    let mut router = Router::new()
+        .route("/s/{secret}/v1/chat/completions", post(chat_via_path))
+        .route("/s/{secret}/a/{app}/{version}/v1/chat/completions", post(chat_via_path))
+        .route("/healthz", get(|| async { "ok" }));
+    if open_routes {
+        // Private network or laptop only: no secret needed.
+        router = router.route("/v1/chat/completions", post(chat)).route("/chat/completions", post(chat));
+    }
+    router.with_state(state)
+}
+
+/// Checks the secret in the path and turns path labels into label headers.
+async fn chat_via_path(
+    State(state): State<AppState>,
+    Path(params): Path<HashMap<String, String>>,
+    mut headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let given = params.get("secret").map(String::as_str).unwrap_or_default();
+    match state.cfg.proxy_secret.as_deref() {
+        Some(secret) if constant_time_eq(secret.as_bytes(), given.as_bytes()) => {}
+        Some(_) => return (StatusCode::NOT_FOUND, "not found").into_response(),
+        None => {} // no secret configured (local use)
+    }
+    for (name, key) in [(HDR_APP, "app"), (HDR_VERSION, "version")] {
+        if let Some(v) = params.get(key).and_then(|v| HeaderValue::from_str(v).ok()) {
+            headers.insert(HeaderName::from_static(name), v);
+        }
+    }
+    chat(State(state), headers, body).await
+}
+
+/// Compares secrets without leaking, through timing, how much of a guess was right.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 /// Everything known about a request before the answer arrives.
@@ -134,11 +181,11 @@ struct Pending {
 }
 
 impl Pending {
-    fn record(self, status: u16, usage: Option<Usage>) {
-        self.record_with(status, usage, None);
+    async fn record(self, status: u16, usage: Option<Usage>) {
+        self.record_with(status, usage, None).await;
     }
 
-    fn record_with(self, status: u16, usage: Option<Usage>, finish_reason: Option<String>) {
+    async fn record_with(self, status: u16, usage: Option<Usage>, finish_reason: Option<String>) {
         if usage.is_none() && status < 400 {
             warn!(model = %self.model, "provider answer had no token usage");
         }
@@ -156,7 +203,8 @@ impl Pending {
             streamed: self.streamed,
             ts_ms: self.ts_ms,
             finish_reason,
-        });
+        })
+        .await;
     }
 }
 
@@ -191,7 +239,7 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
                 model,
                 streamed,
             };
-            p.record(429, None);
+            p.record(429, None).await;
             return budget_refusal(&message);
         }
     };
@@ -233,7 +281,7 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         Ok(r) => r,
         Err(e) => {
             warn!(error = %e, "could not reach provider");
-            pending.record(502, None);
+            pending.record(502, None).await;
             return (
                 StatusCode::BAD_GATEWAY,
                 Json(json!({"error": {"message": "proxy could not reach the AI provider"}})),
@@ -268,7 +316,7 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         let parsed = serde_json::from_slice::<Value>(&bytes).ok();
         let usage = parsed.as_ref().and_then(|v| v.get("usage").and_then(Usage::from_openai));
         let reason = parsed.as_ref().and_then(sse::finish_reason);
-        pending.record_with(status.as_u16(), usage, reason);
+        pending.record_with(status.as_u16(), usage, reason).await;
         let mut resp = Response::new(Body::from(bytes));
         *resp.status_mut() = status;
         *resp.headers_mut() = resp_headers;
@@ -283,10 +331,10 @@ fn now_ms() -> u64 {
 /// Waits while the app is on hold. Returns the rule to apply, or the reason
 /// the request is refused.
 async fn wait_for_go(state: &AppState, app: &str, started: Instant) -> Result<AppRule, String> {
-    let mut rx = state.rules.clone();
+    let mut rules = state.rules.clone();
     let mut held = false;
     loop {
-        let rule = rx.borrow_and_update().apps.get(app).cloned().unwrap_or_default();
+        let rule = rules.app_rule(app).await;
         match rule.mode {
             AppMode::Normal | AppMode::Warning => {
                 if held {
@@ -309,13 +357,10 @@ async fn wait_for_go(state: &AppState, app: &str, started: Instant) -> Result<Ap
                 if left.is_zero() {
                     return Err(format!("AI budget reached for {app}; held too long without a decision"));
                 }
-                tokio::select! {
-                    changed = rx.changed() => {
-                        if changed.is_err() {
-                            return Ok(AppRule::default()); // rules task gone: fail open
-                        }
-                    }
-                    _ = tokio::time::sleep(left) => {
+                match rules.wait(left).await {
+                    Waited::Recheck => {}
+                    Waited::Gone => return Ok(AppRule::default()), // rules task gone: fail open
+                    Waited::TimedOut => {
                         return Err(format!("AI budget reached for {app}; held too long without a decision"));
                     }
                 }
@@ -359,7 +404,10 @@ fn stream_back(pending: Pending, status: StatusCode, headers: HeaderMap, upstrea
             }
         }
         let (usage, reason) = scanner.finish();
-        pending.record_with(final_status, usage, reason);
+        // Recorded before `tx` is dropped, so in Lambda the response (and the
+        // invocation) only ends once the usage has been sent.
+        pending.record_with(final_status, usage, reason).await;
+        drop(tx);
     });
     let mut resp = Response::new(Body::from_stream(ReceiverStream::new(rx)));
     *resp.status_mut() = status;

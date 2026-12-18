@@ -49,6 +49,7 @@ func (s *server) getJSON(ctx context.Context, path string, q url.Values, out any
 	if err != nil {
 		return err
 	}
+	req.Header.Set("x-api-key", s.apiKey)
 	resp, err := s.http.Do(req)
 	if err != nil {
 		return err

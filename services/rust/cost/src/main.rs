@@ -22,6 +22,7 @@ async fn main() -> anyhow::Result<()> {
     let tz_offset_min = std::env::var("TZ_OFFSET_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(330);
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     tracing::info!(%listen, %prices_file, "cost service started");
-    axum::serve(listener, cost::api::router(cost::api::ApiState { db, tz_offset_min })).await?;
+    let api_key = std::sync::Arc::new(std::env::var("AQ_API_KEY").unwrap_or_else(|_| "dev-key".into()));
+    axum::serve(listener, cost::api::router(cost::api::ApiState { db, api_key, tz_offset_min })).await?;
     Ok(())
 }

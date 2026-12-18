@@ -38,6 +38,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/optimise" className="text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white">
               Optimise
             </Link>
+            <Link href="/connect" className="ml-auto rounded border border-zinc-300 px-2 py-0.5 text-zinc-700 hover:text-zinc-950 dark:border-zinc-700 dark:text-zinc-300 dark:hover:text-white">
+              Connect AWS
+            </Link>
           </div>
         </nav>
         <AlertBar />

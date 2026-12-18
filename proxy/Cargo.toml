@@ -6,6 +6,7 @@ description = "AI gateway: forwards AI requests, counts usage, applies rules"
 
 [dependencies]
 aq-types.workspace = true
+lambda_http.workspace = true
 axum.workspace = true
 bytes.workspace = true
 futures.workspace = true

@@ -1,7 +1,10 @@
-//! Sends usage events to our platform in the background.
+//! Sends usage events to our platform.
 //!
-//! Fail-open: the app's AI requests never wait for this. If our platform is
-//! unreachable, events are kept up to a limit, then the oldest are dropped.
+//! - **Server** mode: queued and sent in batches by a background task; the
+//!   app's requests never wait. If our platform is unreachable, events are
+//!   kept up to a limit, then the oldest are dropped.
+//! - **Lambda** mode: Lambda freezes between requests, so each event is sent
+//!   before the request finishes (a short wait, at most 2 s; dropped on failure).
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -14,17 +17,41 @@ use tracing::{debug, warn};
 const MAX_BACKLOG: usize = 10_000;
 
 #[derive(Clone)]
-pub struct EventSender {
-    tx: mpsc::Sender<UsageEvent>,
+pub enum EventSender {
+    Queue(mpsc::Sender<UsageEvent>),
+    Direct { http: reqwest::Client, ingest_url: String, api_key: String },
 }
 
 impl EventSender {
-    /// Queues an event. Never blocks; drops it if the queue is full.
-    pub fn send(&self, event: UsageEvent) {
-        if self.tx.try_send(event).is_err() {
-            warn!("usage queue full or closed; dropped one event");
+    /// Hands over an event: queued (server) or sent now (Lambda). Never fails the request.
+    pub async fn send(&self, event: UsageEvent) {
+        match self {
+            EventSender::Queue(tx) => {
+                if tx.try_send(event).is_err() {
+                    warn!("usage queue full or closed; dropped one event");
+                }
+            }
+            EventSender::Direct { http, ingest_url, api_key } => {
+                let sent = http
+                    .post(ingest_url)
+                    .header("x-api-key", api_key)
+                    .json(&EventBatch { events: vec![event] })
+                    .timeout(Duration::from_secs(2))
+                    .send()
+                    .await;
+                match sent {
+                    Ok(r) if r.status().is_success() => {}
+                    Ok(r) => warn!(status = %r.status(), "ingestion refused event; dropped"),
+                    Err(e) => warn!(error = %e, "ingestion unreachable; event dropped"),
+                }
+            }
         }
     }
+}
+
+/// Lambda mode: send each event before the request ends.
+pub fn direct(http: reqwest::Client, ingest_url: String, api_key: String) -> EventSender {
+    EventSender::Direct { http, ingest_url, api_key }
 }
 
 pub struct FlushSettings {
@@ -38,7 +65,7 @@ pub struct FlushSettings {
 pub fn start(http: reqwest::Client, settings: FlushSettings) -> EventSender {
     let (tx, rx) = mpsc::channel(MAX_BACKLOG);
     tokio::spawn(run(rx, http, settings));
-    EventSender { tx }
+    EventSender::Queue(tx)
 }
 
 async fn run(mut rx: mpsc::Receiver<UsageEvent>, http: reqwest::Client, s: FlushSettings) {

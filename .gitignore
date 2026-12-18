@@ -25,3 +25,7 @@ infra/cdk.out/
 research/
 .claude/
 .skills.json
+
+# Build output
+samples/lambda-java/build/
+infra/cdk-outputs.json

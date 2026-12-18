@@ -31,3 +31,4 @@ create decisions
 create alerts
 create detection_state
 create detection_settings
+create connections

@@ -1,15 +1,17 @@
 // Command infra defines all AWS infrastructure for the product with AWS CDK.
 //
-// Two stacks:
+// Stacks:
 //   - PlatformStack: our own platform, deployed to our AWS account in Mumbai.
 //   - CustomerStack: the one-click stack customers run in their own account
 //     (proxy, permission role, sample bucket). Synthesised as a template.
+//   - DemoAppsStack: sample customer apps (Python, Java, and one without AI).
 package main
 
 import (
 	"os"
 
 	"github.com/Klaidoscope14/AlphaQHard/infra/customer"
+	"github.com/Klaidoscope14/AlphaQHard/infra/demo"
 	"github.com/Klaidoscope14/AlphaQHard/infra/platform"
 	"github.com/aws/aws-cdk-go/awscdk/v2"
 	"github.com/aws/jsii-runtime-go"
@@ -35,6 +37,14 @@ func main() {
 	// customer's account and region.
 	customer.NewStack(app, "CustomerStack", &awscdk.StackProps{
 		Description: jsii.String("AI cost platform: proxy, role and sample bucket in the customer's account"),
+	})
+
+	demo.NewStack(app, "DemoAppsStack", &awscdk.StackProps{
+		Env: &awscdk.Environment{
+			Account: jsii.String(os.Getenv("CDK_DEFAULT_ACCOUNT")),
+			Region:  jsii.String(region),
+		},
+		Description: jsii.String("AI cost platform: sample customer apps for the demo"),
 	})
 
 	app.Synth(nil)

@@ -49,6 +49,16 @@ Apps get an OpenAI-style `429` with code `aq_budget_reached` when a call is refu
 - **Month-end forecast** on the Observe page (spent so far + recent daily rate × days left).
 - **Optimise page:** savings ideas from the last 24 hours of requests (each with its formula and any assumption), and AWS GPU prices with your account's GPU limits (read-only AWS calls, using your own AWS sign-in).
 
+## On AWS (Phase 4)
+
+`make deploy` (not run automatically; it costs money) builds the Lambda packages and container images (with Finch), deploys **PlatformStack** and **DemoAppsStack**, and publishes the customer template. `make destroy` removes everything.
+
+- **PlatformStack:** 10 ECS Fargate services (ARM64, public subnets, no NAT), 9 DynamoDB tables, API Gateway HTTP API reaching the services through a VPC link and Cloud Map, Secrets Manager, and the root-cause agent on **Bedrock AgentCore Runtime**.
+- **Customer stack** (the one-click link from **Connect AWS** on the dashboard): our proxy as a Lambda function with a streaming function URL, a role our platform can borrow only with the customer's external ID, and a sample bucket. Apps are connected by changing one setting: `OPENAI_BASE_URL` → `https://<proxy>/s/<secret>/a/<app>/<version>/v1`. **Disconnect** puts their own value back.
+- **DemoAppsStack:** sample customer apps: `gift-shop-python` (Python), `gift-shop-java` (Java 21, Amazon Corretto) and `image-resizer` (no AI; should stay unticked).
+
+Limitation: the customer template points at code stored in our account, so for now the "customer" must be the same AWS account (fine for the demo).
+
 ## Getting started
 
 Needs Rust, Go, Node.js, uv, Docker, AWS CDK CLI.

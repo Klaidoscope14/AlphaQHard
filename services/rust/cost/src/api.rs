@@ -16,11 +16,14 @@ use tracing::warn;
 #[derive(Clone)]
 pub struct ApiState {
     pub db: Client,
+    /// Internal API key every caller must send in `x-api-key`.
+    pub api_key: std::sync::Arc<String>,
     /// Minutes east of UTC that "today" is measured in (India: 330).
     pub tz_offset_min: i64,
 }
 
 pub fn router(state: ApiState) -> Router {
+    let key = state.api_key.clone();
     Router::new()
         .route("/v1/costs", get(costs))
         // Internal: spend so far per app, read by the limit service.
@@ -29,6 +32,13 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/series", get(crate::analytics::series))
         .route("/v1/requests", get(crate::analytics::requests))
         .route("/v1/forecast", get(crate::analytics::forecast))
+        .layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| {
+            let key = key.clone();
+            async move {
+                let ok = req.headers().get("x-api-key").and_then(|v| v.to_str().ok()) == Some(key.as_str());
+                if ok { next.run(req).await } else { (StatusCode::UNAUTHORIZED, "bad api key").into_response() }
+            }
+        }))
         .route("/healthz", get(|| async { "ok" }))
         .with_state(state)
 }

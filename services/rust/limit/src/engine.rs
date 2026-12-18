@@ -201,6 +201,7 @@ impl Engine {
         let spend: SpendResp = self
             .http
             .get(url)
+            .header("x-api-key", &self.settings.api_key)
             .send()
             .await?
             .error_for_status()?

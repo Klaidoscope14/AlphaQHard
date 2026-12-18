@@ -1,5 +1,5 @@
 # Common tasks. Run `make help` to list them.
-.PHONY: help build test dev dev-up dev-down tables synth hive-test traffic
+.PHONY: help build test dev dev-up dev-down tables synth hive-test traffic build-lambdas deploy destroy
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -17,6 +17,7 @@ test: ## Run all tests: Rust, Go, Python (no AI calls, no AWS)
 	cargo test --workspace
 	cd services/go/control && go test ./...
 	cd services/go/optimisation && go test ./...
+	cd services/go/account && go test ./...
 	cd ai && PYTHONPATH=src uv run --no-editable pytest -q
 
 dev: ## Start everything locally: DynamoDB, proxy, ingestion, cost, dashboard
@@ -39,3 +40,12 @@ hive-test: ## Send one small request to Hive (needs HIVE_API_KEY in .env)
 
 traffic: ## Send sample agent traffic through the proxy (costs Hive credits, capped)
 	cd samples/python-app && uv run traffic.py
+
+build-lambdas: ## Build the proxy (Lambda, arm64) and the Java sample app
+	scripts/build-lambdas.sh
+
+deploy: ## Deploy everything to AWS (costs money; see scripts/deploy.sh)
+	scripts/deploy.sh
+
+destroy: ## Remove everything from AWS
+	scripts/destroy.sh

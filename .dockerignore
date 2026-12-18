@@ -1,0 +1,13 @@
+# Keep image builds small and free of secrets.
+.env
+.env.*
+.git
+.dev
+research
+target
+**/node_modules
+dashboard/.next
+infra/cdk.out
+**/.venv
+**/__pycache__
+samples/lambda-java/build
