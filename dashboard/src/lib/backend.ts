@@ -13,7 +13,14 @@ export const SERVICES = {
   account: process.env.ACCOUNT_API_URL ?? "http://127.0.0.1:8088",
 };
 
+// AQ_MOCK=1 answers from sample data instead of the services (npm run dev:mock).
+export const MOCK = process.env.AQ_MOCK === "1";
+
 export async function forward(url: string, init: RequestInit = {}, timeoutMs = 10_000): Promise<Response> {
+  if (MOCK) {
+    const { mockResponse } = await import("./mock");
+    return mockResponse(url, init);
+  }
   try {
     const res = await fetch(url, {
       ...init,
