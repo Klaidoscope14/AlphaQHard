@@ -2,7 +2,7 @@
 //! them, and stores each one exactly once in the `usage_events` table.
 
 use aq_store::keys::{Caller, KeyRing};
-use aq_types::{EventBatch, IngestResult, UsageEvent};
+use aq_types::{EventBatch, IngestResult, MAX_LABEL, UsageEvent, label_ok};
 use aws_sdk_dynamodb::Client;
 use aws_sdk_dynamodb::error::SdkError;
 use aws_sdk_dynamodb::operation::put_item::PutItemError;
@@ -53,10 +53,7 @@ pub fn problem(ev: &UsageEvent, now_ms: u64) -> Option<&'static str> {
     if ev.tenant_id.is_empty() || ev.app.is_empty() || ev.version.is_empty() || ev.model.is_empty() {
         return Some("missing tenant, app, version or model");
     }
-    if [ev.tenant_id.as_str(), ev.app.as_str(), ev.version.as_str(), ev.model.as_str()]
-        .iter()
-        .any(|v| v.len() > 200 || v.contains('#'))
-    {
+    if ![&ev.tenant_id, &ev.app, &ev.version, &ev.model].into_iter().all(|v| label_ok(v)) {
         return Some("label too long or contains '#'");
     }
     if ev.usage.input_tokens > MAX_TOKENS || ev.usage.output_tokens > MAX_TOKENS {
@@ -65,9 +62,9 @@ pub fn problem(ev: &UsageEvent, now_ms: u64) -> Option<&'static str> {
     // These become parts of database keys, or are shown to the owner.
     let odd = |v: &str, max: usize| v.is_empty() || v.len() > max || v.contains('#');
     if ev.loop_info.as_ref().is_some_and(|l| odd(&l.id, 64) || l.tool.len() > 400)
-        || ev.test.as_ref().is_some_and(|t| odd(&t.id, 64) || odd(&t.copy_of, 64) || t.from.as_ref().is_some_and(|m| odd(m, 200)))
+        || ev.test.as_ref().is_some_and(|t| odd(&t.id, 64) || odd(&t.copy_of, 64) || t.from.as_ref().is_some_and(|m| odd(m, MAX_LABEL)))
         || ev.conversation.as_ref().is_some_and(|c| odd(&c.id, 64))
-        || ev.switched_from.as_ref().is_some_and(|m| odd(m, 200))
+        || ev.switched_from.as_ref().is_some_and(|m| odd(m, MAX_LABEL))
     {
         return Some("bad loop, test or conversation details");
     }

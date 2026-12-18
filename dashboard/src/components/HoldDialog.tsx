@@ -150,7 +150,7 @@ export default function HoldDialog() {
         text:
         action === "continue"
           ? `${decision.app} continues. The waiting calls are going through now. New limit ${usd(limit + add)}.`
-          : `${decision.app} is stopped. The waiting calls and new ones get a budget error until you resume it on Control.`,
+          : `${decision.app} is stopped. The waiting calls and new ones get a budget error until you resume it on Control or its next budget period starts.`,
       });
       forced.current = null;
       setDecision(null);

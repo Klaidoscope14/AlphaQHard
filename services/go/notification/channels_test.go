@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -121,6 +122,22 @@ func TestRetriesOnlyWhatCanWork(t *testing.T) {
 		err := o.deliver(context.Background(), Channel{Kind: "slack", To: hook}, Alert{})
 		if n != c.tries || (err == nil) != c.ok {
 			t.Errorf("%v: %d tries, %v", c.codes, n, err)
+		}
+	}
+}
+
+func TestOnlyAdminsDismissAlerts(t *testing.T) {
+	ask := func(roles string) int {
+		// Without an id an admin gets no further than the request check.
+		r := httptest.NewRequest("POST", "/v1/alerts/dismiss", strings.NewReader("{}"))
+		r.Header.Set("x-aq-roles", roles)
+		w := httptest.NewRecorder()
+		(&server{}).dismiss(w, r)
+		return w.Code
+	}
+	for roles, want := range map[string]int{"viewer": 403, "": 403, "viewer,admin": 400} {
+		if got := ask(roles); got != want {
+			t.Errorf("roles %q: %d, want %d", roles, got, want)
 		}
 	}
 }

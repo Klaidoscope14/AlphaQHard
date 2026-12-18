@@ -56,6 +56,9 @@ impl Alternative {
 pub struct Group {
     pub app: String,
     pub model: String,
+    /// Where its newest call went. Empty from an older cost service.
+    #[serde(default)]
+    pub provider: String,
     pub calls: u64,
     /// Left out of every figure here: the provider never said what they used.
     pub unmeasured: u64,

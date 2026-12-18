@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aq_types::pricing::Prices;
 use aq_types::savings::{Alternative, Group, Savings, Verdict};
-use aq_types::{AppMode, AppRule, Rules};
+use aq_types::{AppMode, AppRule, Rules, label_ok};
 use aws_sdk_dynamodb::Client;
 use aq_store::lease::Lease;
 use aq_store::prices::PriceBook;
@@ -21,7 +21,7 @@ use tracing::{info, warn};
 use crate::held::HeldCounts;
 use crate::guard::{Guard, Saved};
 use crate::policy::{Manage, Policies};
-use crate::state::{AppState, Budget, Change, Period, step};
+use crate::state::{AppState, Budget, Change, Period, step, step_without_budget};
 
 pub const BUDGETS: &str = "budgets";
 pub const LIMIT_STATE: &str = "limit_state";
@@ -119,6 +119,9 @@ struct AppSpend {
 #[derive(Deserialize)]
 struct ModelSpend {
     model: String,
+    /// Calls that used tokens we have no price for.
+    #[serde(default)]
+    unpriced: u64,
 }
 
 /// A request to change settings, checked against Cedar first.
@@ -164,6 +167,13 @@ pub fn now_ms() -> u64 {
 
 fn budget_for<'a>(budgets: &'a BTreeMap<String, Budget>, app: &str) -> Option<&'a Budget> {
     budgets.get(app).or_else(|| budgets.get("*"))
+}
+
+/// Today's calls that this app's budget cannot see, if any.
+fn unpriced_calls(a: &AppSpend) -> Option<Change> {
+    let without: Vec<_> = a.models_today.iter().filter(|m| m.unpriced > 0).collect();
+    let calls = without.iter().map(|m| m.unpriced).sum();
+    (calls > 0).then(|| Change::Unpriced { calls, models: without.iter().map(|m| m.model.clone()).collect() })
 }
 
 /// The switch to offer: for the app's most expensive model today that has one.
@@ -331,9 +341,15 @@ impl Engine {
 
             for app in apps {
                 let prev = t.states.get(&app).cloned().unwrap_or_else(|| AppState { app: app.clone(), ..Default::default() });
+                let may_call = |bp, stopped| {
+                    self.policies.may_call(&app, bp, stopped).unwrap_or_else(|e| {
+                        // Fail open: a policy error must not block the customer's app.
+                        warn!(error = %e, "policy check failed; allowing");
+                        crate::policy::CallDecision { allowed: true, reasons: vec!["policy-error".into()] }
+                    })
+                };
                 let Some(budget) = budget_for(&t.budgets, &app).cloned() else {
-                    // No budget: unrestricted, but keep approved model switches.
-                    let s = AppState { mode: AppMode::Normal, hold_until_ms: None, decision_id: None, ..prev.clone() };
+                    let s = step_without_budget(&prev, now, may_call);
                     t.suggestions.remove(&app);
                     if s != prev {
                         updates.push((s, vec![], None, None));
@@ -345,21 +361,12 @@ impl Engine {
                     Period::Day => (a.map_or(0, |a| a.day_nusd), spend.day_start_ms),
                     Period::Month => (a.map_or(0, |a| a.month_nusd), spend.month_start_ms),
                 };
-                let (next, changes) = step(
-                    &prev,
-                    &budget,
-                    spend_nusd,
-                    period_start,
-                    now,
-                    || uuid::Uuid::new_v4().to_string(),
-                    |bp, stopped| {
-                        self.policies.may_call(&app, bp, stopped).unwrap_or_else(|e| {
-                            // Fail open: a policy error must not block the customer's app.
-                            warn!(error = %e, "policy check failed; allowing");
-                            crate::policy::CallDecision { allowed: true, reasons: vec!["policy-error".into()] }
-                        })
-                    },
-                );
+                let (mut next, mut changes) =
+                    step(&prev, &budget, spend_nusd, period_start, now, || uuid::Uuid::new_v4().to_string(), may_call);
+                if let Some(c) = a.and_then(|a| unpriced_calls(a)).filter(|_| next.unpriced_day != Some(spend.day_start_ms)) {
+                    next.unpriced_day = Some(spend.day_start_ms);
+                    changes.push(c);
+                }
                 if next.mode == AppMode::Warning {
                     let models: Vec<String> = a.map(|a| a.models_today.iter().map(|m| m.model.clone()).collect()).unwrap_or_default();
                     warned.push((app.clone(), budget.clone(), next.model_switch.clone(), models));
@@ -433,6 +440,12 @@ impl Engine {
         }
     }
 
+    /// See [`no_price`].
+    pub(crate) async fn price_problem(&self, tenant: &str, app: &str, from: &str, to: &str) -> Option<String> {
+        let groups = self.savings(tenant, false).await;
+        no_price(&*self.prices.of(tenant).await, &groups, (app, from, to))
+    }
+
     // --- telling other services ---
 
     async fn post(&self, url: String, body: serde_json::Value) -> bool {
@@ -488,6 +501,15 @@ impl Engine {
             Change::StoppedAtLimit => {
                 let msg = format!("{} reached its {period} AI budget (${limit:.6}). New AI calls are refused.", s.app);
                 self.alert(tenant, &s.app, "critical", "limit_stopped", msg, json!({})).await;
+            }
+            Change::Unpriced { calls, models } => {
+                let more = if models.len() > 3 { " and others" } else { "" };
+                let msg = format!(
+                    "{}: {calls} AI calls today used a model we have no price for ({}{more}). They count as $0, so the {period} budget cannot stop them. Add the price on the Settings page.",
+                    s.app,
+                    models[..models.len().min(3)].join(", ")
+                );
+                self.alert(tenant, &s.app, "warning", "unpriced", msg, json!({"models": models})).await;
             }
             Change::Released => {
                 let msg = format!("{}: AI calls are flowing again.", s.app);
@@ -662,7 +684,10 @@ impl Engine {
         if !self.policies.may_manage(&req.user, &roles, what, &req.app)? {
             return Ok(Err(format!("{} may not {what:?} for {}", req.user, req.app)));
         }
-        if let Some(why) = switch_problem(&*self.prices.of(&req.tenant).await, &req.action) {
+        // Only a switch needs the savings figures: a Stop must not wait for them.
+        if let ManageAction::SwitchModel { from, to: Some(to) } = &req.action
+            && let Some(why) = self.price_problem(&req.tenant, &req.app, from, to).await
+        {
             return Ok(Err(why));
         }
 
@@ -708,8 +733,8 @@ impl Engine {
 /// Why a budget cannot be saved, if it cannot. Undo restores old budgets
 /// directly, so a budget saved before a rule was added can still come back.
 fn budget_problem(b: &Budget) -> Option<&'static str> {
-    if b.app.is_empty() || b.app.len() > 200 {
-        Some("bad app name")
+    if !label_ok(&b.app) {
+        Some("the app name must be 1 to 200 characters, without '#'")
     } else if b.limit_nusd == 0 {
         // Same rule as the dashboard. A $0 budget for "*" would hold every app at once.
         Some("the limit must be more than $0; to block an app, use Stop")
@@ -722,15 +747,17 @@ fn budget_problem(b: &Budget) -> Option<&'static str> {
     }
 }
 
-/// A switch to a model we have no price for would make the app's spending
-/// look like nothing at all, so it is refused (found by the seeded edge cases).
-fn switch_problem(prices: &Prices, action: &ManageAction) -> Option<String> {
-    match action {
-        ManageAction::SwitchModel { to: Some(to), .. } if prices.find(to).is_none() => {
-            Some(format!("there is no price for {to}; add it on the Settings page first"))
-        }
-        _ => None,
-    }
+/// Why `app` may not be moved from one model to another, if it may not. Calls
+/// on a model without a price would look free (found by the seeded edge cases).
+/// Only the price of the provider these calls go to counts. We know it from the
+/// app's calls this week, or else the customer's; before any call, any price will do.
+fn no_price(prices: &Prices, groups: &[Group], (app, from, to): (&str, &str, &str)) -> Option<String> {
+    let nearest = groups.iter().filter(|g| !g.provider.is_empty()).max_by_key(|g| (g.app == app, g.app == app && g.model == from));
+    let (known, at) = match nearest {
+        Some(g) => (prices.get(&g.provider, to).is_some(), format!(" at {}", g.provider)),
+        None => (prices.find(to).is_some(), String::new()),
+    };
+    (!known).then(|| format!("there is no price for {to}{at}; add it on the Settings page first"))
 }
 
 fn who(app: &str) -> &str {
@@ -832,18 +859,43 @@ mod tests {
         assert!(budget_problem(&budget("*", 0)).unwrap().contains("more than $0"));
         assert!(budget_problem(&budget("", 5)).is_some());
         assert!(budget_problem(&budget(&"a".repeat(201), 5)).is_some());
+        assert!(budget_problem(&budget("a#b", 5)).is_some(), "no call is ever counted under this name");
         assert!(budget_problem(&Budget { warn_pct: 0, ..budget("a", 5) }).is_some());
         assert!(budget_problem(&Budget { hold_timeout_s: 9, ..budget("a", 5) }).is_some());
     }
 
     #[test]
-    fn a_switch_needs_a_price() {
-        let p = Prices::from_json(r#"{"_note": "x", "hive": {"big": {"input": 1.0, "output": 2.0}, "small": {"input": 0.5, "output": 1.0}}}"#).unwrap();
-        let to = |m: Option<&str>| ManageAction::SwitchModel { from: "big".into(), to: m.map(str::to_string) };
-        assert_eq!(switch_problem(&p, &to(Some("small"))), None);
-        assert!(switch_problem(&p, &to(Some("acme/unknown"))).unwrap().contains("no price for acme/unknown"));
-        assert_eq!(switch_problem(&p, &to(None)), None, "switching back is always allowed");
-        assert_eq!(switch_problem(&p, &ManageAction::Stop), None);
+    fn a_switch_needs_a_price_at_the_apps_own_provider() {
+        let p = Prices::from_json(
+            r#"{"_note": "x", "hive": {"big": {"input": 1.0, "output": 2.0}, "small": {"input": 0.5, "output": 1.0}}, "openai": {"big": {"input": 1.0, "output": 2.0}, "gpt": {"input": 1.0, "output": 2.0}}}"#,
+        )
+        .unwrap();
+        let group = |app: &str, model: &str, provider: &str| -> Group {
+            serde_json::from_value(json!({"app": app, "model": model, "provider": provider, "calls": 9, "unmeasured": 0, "unpriced": 0, "hours": 1.0, "cost_usd": 1.0,
+                "monthly_cost_usd": null, "input_tokens": 1, "cached_tokens": 0, "output_tokens": 1, "output_usd": 0.5, "reasoning_usd": 0.0,
+                "cut_off": 0, "cut_off_usd": 0.0, "alternatives": [], "best": null}))
+            .unwrap()
+        };
+        let groups = [group("bot", "big", "hive"), group("bot", "gpt", "openai"), group("web", "gpt", "openai")];
+        let ok = |app: &str, from: &str, to: &str| no_price(&p, &groups, (app, from, to)).is_none();
+        assert!(ok("bot", "big", "small"));
+        assert!(!ok("bot", "big", "gpt"), "only another provider has a price for it");
+        assert!(ok("bot", "gpt", "big") && !ok("bot", "gpt", "small"), "the calls being moved decide");
+        assert!(ok("web", "big", "gpt") && !ok("web", "big", "small"), "or else the app's other calls");
+        assert!(no_price(&p, &groups, ("bot", "big", "acme/unknown")).unwrap().contains("no price for acme/unknown at hive"));
+        // Nothing is known about any call yet, or the cost service is older.
+        for g in [vec![], vec![group("bot", "big", "")]] {
+            assert!(no_price(&p, &g, ("bot", "big", "gpt")).is_none());
+            assert!(no_price(&p, &g, ("bot", "big", "acme/unknown")).is_some());
+        }
+    }
+
+    #[test]
+    fn calls_without_a_price_are_named() {
+        let app = |models: serde_json::Value| serde_json::from_value::<AppSpend>(json!({"app": "bot", "day_nusd": 0, "month_nusd": 0, "models_today": models})).unwrap();
+        assert_eq!(unpriced_calls(&app(json!([{"model": "big"}, {"model": "small", "unpriced": 0}]))), None);
+        let got = unpriced_calls(&app(json!([{"model": "big", "unpriced": 0}, {"model": "new", "unpriced": 3}, {"model": "newer", "unpriced": 2}])));
+        assert_eq!(got, Some(Change::Unpriced { calls: 5, models: vec!["new".into(), "newer".into()] }));
     }
 
     #[test]

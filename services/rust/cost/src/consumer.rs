@@ -320,11 +320,12 @@ impl Consumer {
                 .table_name(aq_store::COST_TESTS)
                 .key("pk", s(tenant))
                 .key("sk", s(sk))
-                .update_expression("ADD #spent :c, #done :done")
+                .update_expression("ADD #spent :c, #done :done, unpriced :u")
                 .expression_attribute_names("#spent", "spent_nusd")
                 .expression_attribute_names("#done", "finished")
                 .expression_attribute_values(":c", n(t.spent))
                 .expression_attribute_values(":done", n(t.finished))
+                .expression_attribute_values(":u", n(t.unpriced))
                 .build()?;
             items.push(TransactWriteItem::builder().update(update).build());
         }

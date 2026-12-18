@@ -168,8 +168,12 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"alerts": alerts})
 }
 
-// POST /v1/alerts/dismiss {tenant, id, ts_ms}
+// POST /v1/alerts/dismiss {tenant, id, ts_ms} — for the whole team, so admins only.
 func (s *server) dismiss(w http.ResponseWriter, r *http.Request) {
+	if !isAdmin(r) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only admins may dismiss alerts"})
+		return
+	}
 	var req struct {
 		Tenant string `json:"tenant"`
 		ID     string `json:"id"`
