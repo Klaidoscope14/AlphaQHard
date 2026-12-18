@@ -346,7 +346,10 @@ def run(ddb: str) -> None:
     done = wait("the test to finish", lambda: next(t for t in call("GET", url["limit"] + "/v1/tests?tenant=acme")[1]["tests"] if t["status"] == "done"))
     check((done["claimed"], done["finished"]) == (10, 10), "25 calls at once, exactly 10 copied")
     check(abs(done["spent_usd"] - 10 * CHEAP_COST) < 1e-9, "the test's own spending is right")
-    _, res = call("GET", url["cost"] + f"/v1/test-result?tenant=acme&test={done['id']}&from_ms={done['created_ms']}&to_ms={int(time.time() * 1000)}")
+    # A copy can be counted before the call it is compared with has arrived.
+    result_of = lambda t: call("GET", url["cost"] + f"/v1/test-result?tenant=acme&test={t['id']}&from_ms={t['created_ms']}&to_ms={int(time.time() * 1000)}")[1]  # noqa: E731, E501
+    all_pairs = lambda t: wait("all 10 pairs", lambda: (lambda o: o if o["pairs"] == 10 else None)(result_of(t)))  # noqa: E731
+    res = all_pairs(done)
     check(res["pairs"] == 10 and abs(res["saving_pct"] - (1 - CHEAP_COST / COST) * 100) < 1e-6, f"measured saving: {res['saving_pct']:.0f}%")
 
     print("8. history and undo")
@@ -411,7 +414,7 @@ def run(ddb: str) -> None:
     for _ in range(12):
         ask("twin")
     t = wait("that test to finish", lambda: next(t for t in get("limit", "/v1/tests?tenant=acme")["tests"] if t["app"] == "twin" and t["status"] == "done"))
-    res = get("cost", f"/v1/test-result?tenant=acme&test={t['id']}&from_ms={t['created_ms']}&to_ms={int(time.time() * 1000)}")
+    res = all_pairs(t)
     check((res["pairs"], res["saving_pct"], res["verdict"]) == (10, 0, "unclear"), "which shows no clear difference")
 
     print("11. a new customer")
