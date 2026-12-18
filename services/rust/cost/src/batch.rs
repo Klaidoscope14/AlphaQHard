@@ -120,11 +120,16 @@ impl<'a> Batch<'a> {
                 .loops
                 .entry((ev.tenant_id.clone(), format!("LOOP#{}", l.id)))
                 .or_insert_with(|| LoopAdd { first_ms: ev.ts_ms, ..LoopAdd::default() });
-            e.app.clone_from(&ev.app);
-            e.version.clone_from(&ev.version);
-            e.tool.clone_from(&l.tool);
-            e.repeats = l.repeats;
-            e.last_ms = ev.ts_ms;
+            // Events can arrive out of call order (ingestion stores a batch's
+            // events in parallel), so the latest repeat wins, not the last event.
+            if (l.repeats, ev.ts_ms) >= (e.repeats, e.last_ms) {
+                e.app.clone_from(&ev.app);
+                e.version.clone_from(&ev.version);
+                e.tool.clone_from(&l.tool);
+                e.repeats = l.repeats;
+                e.last_ms = ev.ts_ms;
+            }
+            e.first_ms = e.first_ms.min(ev.ts_ms);
             e.cost += cost;
             e.calls += u64::from(!l.cut);
             e.cuts += u64::from(l.cut);
@@ -227,10 +232,11 @@ mod tests {
     }
 
     #[test]
-    fn loops_keep_the_last_values_and_the_first_time() {
+    fn loops_keep_the_latest_repeat_and_the_first_time_in_any_order() {
         let p = prices();
         let mut evs = Vec::new();
-        for (n, cut) in [(0, false), (1, false), (2, true)] {
+        // Stored out of call order, as parallel ingestion can.
+        for (n, cut) in [(1, false), (2, true), (0, false)] {
             let mut e = ev(n, "agent", "big");
             e.loop_info = Some(LoopInfo { id: "L".into(), tool: format!("tool{n}"), repeats: n as u32 + 3, cut });
             evs.push(e);
