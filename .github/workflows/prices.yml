@@ -1,0 +1,17 @@
+# Once a day: does our price list still match Hive's public price page?
+# A failure means a person should check the page and update config/prices.json.
+name: Prices
+on:
+  schedule:
+    - cron: "30 3 * * *" # 09:00 in India
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  hive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 scripts/check-prices.py

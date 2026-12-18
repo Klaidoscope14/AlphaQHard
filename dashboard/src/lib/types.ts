@@ -13,11 +13,27 @@ export type Budget = {
   suggest_model: string | null;
 };
 
+export type Alternative = {
+  model: string;
+  breaks_even_at_length: number | null;
+  // From a cost test on the app's own calls. null: nobody knows yet.
+  measured: {
+    verdict: "cheaper" | "dearer" | "unclear" | "measuring";
+    calls: number;
+    saving_pct: number;
+    low_pct: number;
+    high_pct: number;
+    saving_usd: number;
+  } | null;
+};
+
 export type Suggestion = {
   from: string;
   to: string;
-  input_saving_pct: number | null;
-  output_saving_pct: number | null;
+  calls: number;
+  cost_usd: number;
+  chosen: boolean; // by the owner, whatever it costs
+  known: Alternative | null; // null: no price for the model
 };
 
 export type AppView = {
@@ -84,6 +100,13 @@ export async function postJSON(url: string, body: unknown, method = "POST") {
 }
 
 export function savingText(s: Suggestion): string {
-  if (s.input_saving_pct === null || s.output_saving_pct === null) return "saving unknown (no price for one of the models)";
-  return `about ${s.input_saving_pct}% cheaper on input and ${s.output_saving_pct}% on output tokens`;
+  const m = s.known?.measured;
+  if (!s.known) return "we do not know its price";
+  if (!m) return "not tested on this app's calls yet, so we cannot say whether it is cheaper";
+  const range = `${m.low_pct.toFixed(0)}% to ${m.high_pct.toFixed(0)}%`;
+  if (m.verdict !== "cheaper") return `a cost test on ${m.calls} calls did not find it cheaper (likely saving ${range})`;
+  return `a cost test on ${m.calls} calls measured ${m.saving_pct.toFixed(0)}% less (likely ${range}): ${usd(m.saving_usd)} of the last ${usd(s.cost_usd)}`;
 }
+
+/** Offer the switch itself only if it was measured cheaper or the owner chose it. */
+export const canSwitch = (s: Suggestion) => s.chosen || s.known?.measured?.verdict === "cheaper";

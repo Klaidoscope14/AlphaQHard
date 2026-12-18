@@ -15,6 +15,8 @@ export type RequestRow = {
   cached_tokens: number;
   cost_usd: number;
   priced: boolean;
+  /** The provider never said how many tokens the call used. */
+  usage_missing?: boolean;
   status: number;
   finish_reason: string | null;
   /** Missing from older cost services. */

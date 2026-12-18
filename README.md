@@ -15,7 +15,7 @@ Our **proxy** (a Layer 7 AI gateway) runs in the customer's own AWS account. The
 | `proxy/` | The AI gateway | Rust |
 | `services/rust/` | Ingestion, Cost, Limit, Detection | Rust |
 | `services/go/` | Notification, Control, Optimisation, Account | Go |
-| `ai/` | Root cause and recommendation agents | Python (uv) |
+| `ai/` | Root cause agent, spike detection, forecast | Python (uv) |
 | `dashboard/` | Web dashboard | Next.js + TypeScript |
 | `infra/` | AWS infrastructure (PlatformStack, CustomerStack) | AWS CDK in Go |
 | `samples/` | Test apps that call AI through the proxy | Python, Java |
@@ -34,7 +34,7 @@ Open http://127.0.0.1:3000 to watch the cost appear. An app only changes its bas
 
 `make dev` also starts the limit (:8083), control (:8084) and notification (:8085) services. On the dashboard's **Control** page, set a budget per app (or `*` for every app):
 
-- At the warning level (default 80%) an alert suggests a cheaper model. Switching always asks first.
+- At the warning level (default 80%) an alert names a cheaper model with dollars if a cost test found one, or offers to test one. Switching always asks first, and moves all of the app's calls on that model.
 - At 100% the proxy **holds** new calls (or refuses them, if the budget says stop) and asks the owner to **Continue** (raise the limit) or **Stop**. If nobody answers in time, the owner's preset default applies.
 - Budget rules are Cedar policies in `config/policies/limits.cedar`. The decision workflow's Step Functions version is in `infra/stepfunctions/`.
 
@@ -47,7 +47,8 @@ Apps get an OpenAI-style `429` with code `aq_budget_reached` when a call is refu
 - **Spike alerts:** Bayesian online change-point detection on each app's spend per minute gives the probability that spending changed; an alert fires once the rise has lasted the app's wait time (Control page). Each alert carries an explanation.
 - **"Why did cost change?"** (Observe page): code compares two time windows by version, model, user and app, with bootstrapped likely ranges; a Strands agent (Hive DeepSeek, called through our own proxy as app `aq-rca-agent`) decides where to drill down and writes the summary. Every number in its answer is checked against the data; otherwise the calculated summary is shown.
 - **Month-end forecast** on the Observe page (spent so far + recent daily rate × days left).
-- **Optimise page:** savings ideas from the last 24 hours of requests (each with its formula and any assumption), and AWS GPU prices with your account's GPU limits (read-only AWS calls, using your own AWS sign-in).
+- **Optimise page:** models worth testing, from every call of the last 7 days; savings once a cost test has measured them; what your switches really saved; and AWS GPU prices with your account's GPU limits (read-only AWS calls, using your own AWS sign-in), with a break-even where a published speed test exists.
+- **Only some calls are easy?** Send those under their own `x-aq-app` name and switch only that app.
 
 ## On AWS (Phase 4)
 
@@ -66,6 +67,7 @@ Limitation: the customer template points at code stored in our account, so for n
 - **Two copies** of each key service. Leases and conditional writes keep jobs from being done twice; a takeover takes about 15 seconds.
 - **Drift detection:** connected apps are rechecked every 5 minutes. If a deploy disconnects one, you get an alert, a Reconnect button and the line to add to your CDK, Terraform or SAM code.
 - **Checks:** `make test`, `make e2e` (whole platform with a fake AI provider, kills the active copies), `make load` (time the proxy adds), `make audit`. CI runs all but the load test on every push.
+- **Prices:** `make prices` compares `config/prices.json` with Hive's price page (CI does it daily). `scripts/check-bill.py` compares our totals with what Hive charged.
 - [Threat model](docs/threat-model.md): what could go wrong, and what is still open.
 
 To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheaper demo.
@@ -73,7 +75,7 @@ To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheap
 ## Catch waste, prove savings, undo mistakes (Phase 7)
 
 - **Loop guard:** finds an agent that calls the same tool with the same input and gets the same result 5 times in a row. You choose per app: **ask me first** (the default; unanswered, it carries on), **stop it automatically**, or do nothing. Try it: `cd samples/python-app && uv run stuck_agent.py`.
-- **Try before you switch:** copies up to 100 of an app's live calls to another model (or a lower answer limit) and compares real cost, speed and failures. The app's own answers are not touched, the copies are thrown away, and no prompt or provider key is stored. It does not judge answer quality.
+- **Try before you switch:** copies up to 100 of an app's live calls to another model (or a lower answer limit) and compares real cost, speed and failures. The app's own answers are not touched, the copies are thrown away, and no prompt or provider key is stored. It does not judge answer quality. "Cheaper" appears only when the whole likely range is a saving.
 - **Release check:** compares the cost of one request before and after each release, with a likely range, and alerts if the new version is clearly dearer.
 - **Roll back:** moves a Lambda alias or an ECS service to another version that was already connected. Admins only, always confirmed. Functions without an alias cannot be rolled back here, because AWS keeps no earlier version of them.
 - **ECS services** can be found, connected and watched like Lambda functions.
@@ -83,7 +85,7 @@ To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheap
 
 - **Live demo:** visitors open `/demo` and look around a made-up shop. The data goes through the real services, nothing calls an AI model, and nothing can be changed.
 - **Cost per conversation:** one question and every AI call made to answer it. The release check uses it too, because agents usually get dearer by taking more steps.
-- **Savings report:** what model switches saved, from real calls. Stopped loops are counted in calls, not money, because nobody knows how long they would have gone on.
+- **Savings report:** what each model switch really saved or lost: cost per call before it against every call since. Stopped loops are counted in calls, not money, because nobody knows how long they would have gone on.
 - **Alerts in Slack and by email** (Amazon SNS) for what matters, with a test button.
 - **Customers and teams:** the customer list is in the database, so a new one needs no restart. Create a company's first person with `scripts/add-user.sh`; admins then invite their team on the Settings page.
 - **Other providers:** Hive, OpenAI or any OpenAI-compatible address, with your own model prices.

@@ -1,0 +1,13 @@
+{
+  "_note": "Published speed tests of models we price, for comparing self-hosting with the API. Only add a row you can link to. Both tests averaged runs with 250, 500 and 1,000-token prompts; the output length was not stated.",
+  "deepseek-ai/deepseek-v4.1-flash-1017": {
+    "server": "8 x NVIDIA B200", "instance_type": "p6-b200.48xlarge", "engine": "SGLang, 512 requests at once",
+    "total_tokens_per_s": 79910, "output_tokens_per_s": 16282,
+    "source": "https://docs.vultr.com/models/deepseek-v41/deepseek-v4.1-flash-1017.md", "read": "2026-12-18"
+  },
+  "zai-org/glm-5.3-flash": {
+    "server": "8 x NVIDIA B200", "instance_type": "p6-b200.48xlarge", "engine": "vLLM, 512 requests at once",
+    "total_tokens_per_s": 34448, "output_tokens_per_s": 9423,
+    "source": "https://docs.vultr.com/models/zai-glm-53/glm-5.3-flash", "read": "2026-12-18"
+  }
+}

@@ -5,7 +5,7 @@ flowchart LR
     direction TB
     CHECK{"Check rules<br/>from local copy, under 1 ms"}
     LOOP{"Same tool call, same result,<br/>5 times in a row?"}
-    SEND["Forward request<br/>re-sign for Bedrock with customer role"]
+    SEND["Forward request<br/>re-signing for Bedrock is planned"]
     COUNT["Count tokens + cost<br/>tag model, version, optional user label"]
     HOLD["Hold queue<br/>at 100%"]
     CHECK -->|"OK"| LOOP
@@ -16,7 +16,7 @@ flowchart LR
 
   LOOP -->|"yes, and the owner chose<br/>to stop it"| CUT["Call refused<br/>app gets a clear error"]
   LOOP -->|"yes, not decided"| SEND
-  SEND --> MODEL["AI model<br/>Bedrock, OpenAI, Anthropic, Google"]
+  SEND --> MODEL["AI model<br/>any provider with an OpenAI-style API"]
   MODEL -->|"answer"| SEND
   COUNT -->|"answer back to app"| APP
   COUNT -->|"usage numbers, every few seconds<br/>never prompts"| GW["Our API Gateway"]

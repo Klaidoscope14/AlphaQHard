@@ -8,10 +8,12 @@ import LoopGuard from "@/components/LoopGuard";
 import { useAdmin } from "@/components/Me";
 import Releases from "@/components/Releases";
 import SpikeSettings from "@/components/SpikeSettings";
+import { usePoll, useAction } from "@/lib/poll";
+import { ErrorText } from "@/components/ui";
 import StatusBadge from "@/components/StatusBadge";
 import { OPEN_HOLD_EVENT } from "@/components/HoldDialog";
 import { openSwitch } from "@/components/SwitchModelDialog";
-import { type AppView, type Budget, type Decision, NUSD, postJSON, waitingText } from "@/lib/types";
+import { type AppView, type Budget, type Decision, NUSD, canSwitch, postJSON, savingText, waitingText } from "@/lib/types";
 import { duration, modelName, money } from "@/lib/format";
 
 
@@ -125,11 +127,10 @@ function AppCard({ a, decision, onDone }: { a: AppView; decision?: Decision; onD
       {admin && a.suggestion && a.mode !== "holding" && (
         <div className="flex flex-col gap-2 rounded-lg border border-warning/30 bg-warning-subtle p-3 text-sm">
           <span>
-            Cheaper option: <b className="break-all">{modelName(a.suggestion.to)}</b>
-            {a.suggestion.input_saving_pct !== null && <>, about {a.suggestion.input_saving_pct}% cheaper per input token</>}.
+            Another model: <b className="break-all">{modelName(a.suggestion.to)}</b> ({savingText(a.suggestion)}).
           </span>
           <button disabled={busy} onClick={() => openSwitch({ app: a.app, suggestion: a.suggestion!, onDone })} className={`${primaryBtn} self-start`}>
-            <Repeat aria-hidden className="size-4" /> Review switch
+            <Repeat aria-hidden className="size-4" /> {canSwitch(a.suggestion) ? "Review switch" : "Review"}
           </button>
         </div>
       )}
@@ -305,7 +306,7 @@ function BudgetForm({ initial, apps, onSaved, onCancel }: { initial: Budget; app
         <label className="flex flex-col gap-1">
           Warn me at (%)
           <input className={field} type="number" min={1} max={100} value={b.warn_pct} onChange={(e) => setB({ ...b, warn_pct: Number(e.target.value) })} />
-          <span className="text-xs text-muted">You also get a cheaper-model suggestion here, if one is known.</span>
+          <span className="text-xs text-muted">The warning also names a cheaper model if a cost test found one, or one worth testing.</span>
         </label>
         <label className="flex flex-col gap-1">
           When the limit is reached
@@ -355,6 +356,50 @@ function BudgetForm({ initial, apps, onSaved, onCancel }: { initial: Budget; app
         </button>
       </div>
     </form>
+  );
+}
+
+type Suggested = { app: string; full_days: number; days_needed: number; busiest_day_usd: number; daily_usd: number | null };
+
+/** Budgets worked out from real spend, for apps that have none of their own. */
+function SuggestedBudgets({ budgets, onSaved }: { budgets: Budget[]; onSaved: () => void }) {
+  const [data] = usePoll<{ budgets: Suggested[] }>("/api/limits/suggested", 60_000);
+  const { busy, error, run } = useAction();
+  const open = (data?.budgets ?? []).filter((s) => !budgets.some((b) => b.app === s.app));
+  if (open.length === 0) return null;
+  return (
+    <div className="mt-4 grid gap-2 border-t border-border pt-4 text-sm">
+      {open.map((s) => (
+        <div key={s.app} className="flex flex-wrap items-center justify-between gap-3">
+          {s.daily_usd === null ? (
+            <span className="text-muted">
+              {s.app}: we can suggest a budget after {s.days_needed} full days of spend ({s.full_days} so far).
+            </span>
+          ) : (
+            <>
+              <span>
+                {s.app}: suggested budget <b>{money(s.daily_usd)}</b> a day, 1.5 times its busiest of the last {s.full_days} full days (
+                {money(s.busiest_day_usd)}).
+              </span>
+              <button
+                className={ghostBtn}
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    const budget = { ...newBudget, app: s.app, limit_nusd: Math.round((s.daily_usd ?? 0) * NUSD) };
+                    await postJSON("/api/limits/budgets", { budget }, "PUT");
+                    onSaved();
+                  })
+                }
+              >
+                Use this budget
+              </button>
+            </>
+          )}
+        </div>
+      ))}
+      {error && <ErrorText>{error}</ErrorText>}
+    </div>
   );
 }
 
@@ -518,6 +563,7 @@ export default function ControlPage() {
             </table>
           </div>
         )}
+        {admin && <SuggestedBudgets budgets={budgets} onSaved={load} />}
       </section>
 
       {history.length > 0 && (

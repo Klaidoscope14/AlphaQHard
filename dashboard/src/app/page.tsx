@@ -17,6 +17,7 @@ type Totals = {
   input_tokens: number;
   output_tokens: number;
   unpriced_requests: number;
+  unmeasured_requests: number;
 };
 type Labelled = Totals & { label: string };
 type Point = { minute_ms: number; cost_usd: number; requests: number };
@@ -31,6 +32,7 @@ type Recent = {
   cost_usd: number | null;
   costed: boolean;
   priced: boolean;
+  usage_missing: boolean;
   latency_ms: number;
   finish_reason?: string | null;
   status: number;
@@ -180,8 +182,11 @@ function Breakdown({ title, rows }: { title: string; rows: Labelled[] }) {
                 </td>
                 <td className="py-1.5 text-right">
                   {usd(r.cost_usd)}
-                  {r.unpriced_requests > 0 && (
-                    <span className="ml-1 text-warning" title="Some requests used a model with no known price">
+                  {r.unpriced_requests + r.unmeasured_requests > 0 && (
+                    <span
+                      className="ml-1 text-warning"
+                      title={`Not included: ${r.unpriced_requests} calls on a model with no known price, ${r.unmeasured_requests} the provider gave no token counts for`}
+                    >
                       *
                     </span>
                   )}
@@ -274,7 +279,11 @@ export default function ObservePage() {
           <AppsStrip />
 
           <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <Stat label="Spend today" value={usd(data.today.cost_usd)} sub={`${num(data.today.requests)} requests`} />
+            <Stat
+              label="Spend today"
+              value={usd(data.today.cost_usd)}
+              sub={`${num(data.today.requests)} requests${data.today.unmeasured_requests > 0 ? `, plus the cost of ${num(data.today.unmeasured_requests)} that could not be measured` : ""}`}
+            />
             <Stat label="Spend last hour" value={usd(data.last_hour.cost_usd)} sub={`${num(data.last_hour.requests)} requests`} />
             <Stat
               onClick={() => setShowForecast((v) => !v)}
@@ -420,7 +429,11 @@ export default function ObservePage() {
                         </td>
                         <td className="py-1.5 text-right">{(r.latency_ms / 1000).toFixed(2)} s</td>
                         <td className="py-1.5 text-right">
-                          {r.status >= 400 ? (
+                          {r.usage_missing ? (
+                            <span className="text-warning" title="The provider never said how many tokens this call used, so its cost is unknown">
+                              not measured
+                            </span>
+                          ) : r.status >= 400 && !r.cost_usd ? (
                             r.status === 429 && r.finish_reason === "aq_budget_reached" ? (
                               <span className="text-hold" title="Refused by a budget rule (HTTP 429)">Refused: budget</span>
                             ) : (

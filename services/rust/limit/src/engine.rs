@@ -3,9 +3,10 @@
 //! the control and notification services about changes.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aq_types::pricing::Prices;
+use aq_types::savings::{Alternative, Group, Savings, Verdict};
 use aq_types::{AppMode, AppRule, Rules};
 use aws_sdk_dynamodb::Client;
 use aq_store::lease::Lease;
@@ -36,14 +37,42 @@ pub struct Settings {
     pub tick: Duration,
 }
 
-/// A cheaper model to offer at the warning, with what it would save.
+/// How long an answer from the cost service about savings is used.
+const SAVINGS_FRESH: Duration = Duration::from_secs(60);
+
+/// Another model to offer at the warning. The figures come from the cost
+/// service, as on the Optimise page, so the two always agree.
 #[derive(Debug, Clone, Serialize)]
 pub struct Suggestion {
     pub from: String,
     pub to: String,
-    /// Percent cheaper per token; `None` if either price is unknown.
-    pub input_saving_pct: Option<i64>,
-    pub output_saving_pct: Option<i64>,
+    /// The calls looked at, and what they cost.
+    pub calls: u64,
+    pub cost_usd: f64,
+    /// The owner chose `to` in the budget; it is offered whatever it costs.
+    pub chosen: bool,
+    /// What we know about `to`. `None` if we have no price for it.
+    pub known: Option<Alternative>,
+}
+
+impl Suggestion {
+    fn text(&self) -> String {
+        let Self { from, to, .. } = self;
+        let Some(k) = &self.known else {
+            return format!("You chose {to} as the model to switch to; we do not know its price.");
+        };
+        match &k.measured {
+            Some(m) if m.verdict == Verdict::Cheaper => format!(
+                "Switch {from} to {to}? A cost test on {} of this app's calls measured {:.0}% less (likely {:.0}% to {:.0}%): ${:.6} of the ${:.6} its last {} calls cost.",
+                m.calls, m.saving_pct, m.low_pct, m.high_pct, m.saving_usd, self.cost_usd, self.calls
+            ),
+            Some(_) => format!("You chose {to} as the model to switch to, but a cost test on this app's calls did not find it cheaper."),
+            None if k.breaks_even_at_length.is_some() => {
+                format!("{to} has lower prices than {from}, but may write longer answers. Try it on a few calls first: the Optimise page measures both.")
+            }
+            None => format!("You chose {to} as the model to switch to. By its prices it is probably not cheaper for these calls."),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -65,6 +94,8 @@ pub struct Engine {
     pub settings: Settings,
     /// A copy of what is saved, refreshed on every check. DynamoDB is the truth.
     pub(crate) tenants: Mutex<HashMap<String, Tenant>>,
+    /// Last savings answer for each tenant.
+    savings: Mutex<HashMap<String, (Instant, Vec<Group>)>>,
     /// Checks and changes in this process take turns.
     turn: Mutex<()>,
     /// Calls waiting in proxies right now (reported by the proxies).
@@ -135,8 +166,16 @@ fn budget_for<'a>(budgets: &'a BTreeMap<String, Budget>, app: &str) -> Option<&'
     budgets.get(app).or_else(|| budgets.get("*"))
 }
 
-fn saving_pct(old: f64, new: f64) -> Option<i64> {
-    (old > 0.0).then(|| ((1.0 - new / old) * 100.0).round() as i64)
+/// The switch to offer: for the app's most expensive model today that has one.
+fn suggest(groups: &[Group], app: &str, models_today: &[String], budget: &Budget, switched: &BTreeMap<String, String>) -> Option<Suggestion> {
+    models_today.iter().filter(|m| !switched.contains_key(*m)).find_map(|from| {
+        let g = groups.iter().find(|g| g.app == app && g.model == *from && g.calls > 0)?;
+        let (to, chosen, known) = match budget.suggest_model.as_ref().filter(|m| *m != from) {
+            Some(own) => (own.clone(), true, g.alternatives.iter().find(|a| a.model == *own).cloned()),
+            None => (g.best.as_ref()?.model.clone(), false, g.best.clone()),
+        };
+        Some(Suggestion { from: from.clone(), to, calls: g.calls, cost_usd: g.cost_usd, chosen, known })
+    })
 }
 
 impl Engine {
@@ -149,6 +188,7 @@ impl Engine {
             db,
             settings,
             tenants: Mutex::new(HashMap::new()),
+            savings: Mutex::new(HashMap::new()),
             held: Mutex::new(HeldCounts::default()),
             turn: Mutex::new(()),
         };
@@ -272,20 +312,12 @@ impl Engine {
         if decide && let Err(e) = self.check_guard(tenant).await {
             warn!(tenant, error = %e, "loop and test check failed; will retry");
         }
-        let url = reqwest::Url::parse_with_params(&format!("{}/v1/spend", self.settings.cost_url), [("tenant", tenant)])?;
-        let spend: SpendResp = self
-            .http
-            .get(url)
-            .header("x-api-key", &self.settings.api_key)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+        let spend: SpendResp = self.ask_cost("/v1/spend", &[("tenant", tenant)]).await?;
         let now = now_ms();
-        let prices = self.prices.of(tenant).await;
 
         let mut updates: Vec<Update> = Vec::new();
+        // Apps at their warning level, with today's models, dearest first.
+        let mut warned = Vec::new();
         {
             let mut map = self.tenants.lock().await;
             let t = map.entry(tenant.to_string()).or_default();
@@ -328,16 +360,31 @@ impl Engine {
                         })
                     },
                 );
-                let suggestion = a
-                    .and_then(|a| a.models_today.first())
-                    .and_then(|m| suggest(&prices, &m.model, &budget, &next));
-                match &suggestion {
-                    Some(sug) => t.suggestions.insert(app.clone(), sug.clone()),
+                if next.mode == AppMode::Warning {
+                    let models: Vec<String> = a.map(|a| a.models_today.iter().map(|m| m.model.clone()).collect()).unwrap_or_default();
+                    warned.push((app.clone(), budget.clone(), next.model_switch.clone(), models));
+                } else {
+                    t.suggestions.remove(&app);
+                }
+                if next != prev {
+                    updates.push((next, changes, Some(budget), None));
+                }
+            }
+        }
+        if !warned.is_empty() {
+            // An alert must rest on today's figures, not on a minute-old answer.
+            let alerting = updates.iter().any(|(_, changes, ..)| changes.contains(&Change::Warned));
+            let groups = self.savings(tenant, alerting).await;
+            let mut map = self.tenants.lock().await;
+            let t = map.entry(tenant.to_string()).or_default();
+            for (app, budget, switched, models) in warned {
+                match suggest(&groups, &app, &models, &budget, &switched) {
+                    Some(sug) => t.suggestions.insert(app, sug),
                     None => t.suggestions.remove(&app),
                 };
-                if next != prev {
-                    updates.push((next, changes, Some(budget), suggestion));
-                }
+            }
+            for (s, _, _, suggestion) in &mut updates {
+                *suggestion = t.suggestions.get(&s.app).cloned();
             }
         }
         if !decide {
@@ -355,6 +402,35 @@ impl Engine {
         }
         self.register_pending_decisions(tenant).await;
         Ok(())
+    }
+
+    // --- asking the cost service ---
+
+    pub(crate) async fn ask_cost<T: for<'de> Deserialize<'de>>(&self, path: &str, query: &[(&str, &str)]) -> anyhow::Result<T> {
+        let url = reqwest::Url::parse_with_params(&format!("{}{path}", self.settings.cost_url), query)?;
+        Ok(self.http.get(url).header("x-api-key", &self.settings.api_key).send().await?.error_for_status()?.json().await?)
+    }
+
+    /// What each app's calls would cost on other models. Empty if the cost
+    /// service cannot say: a warning must go out even without a suggestion.
+    /// `ask_again`: do not use a recent answer.
+    pub(crate) async fn savings(&self, tenant: &str, ask_again: bool) -> Vec<Group> {
+        if !ask_again
+            && let Some((at, groups)) = self.savings.lock().await.get(tenant)
+            && at.elapsed() < SAVINGS_FRESH
+        {
+            return groups.clone();
+        }
+        match self.ask_cost::<Savings>("/v1/savings", &[("tenant", tenant)]).await {
+            Ok(s) => {
+                self.savings.lock().await.insert(tenant.into(), (Instant::now(), s.groups.clone()));
+                s.groups
+            }
+            Err(e) => {
+                warn!(tenant, error = %e, "no savings figures from the cost service");
+                vec![]
+            }
+        }
     }
 
     // --- telling other services ---
@@ -390,7 +466,7 @@ impl Engine {
             Change::Warned => {
                 let mut msg = format!("{} has used {pct:.0}% of its {period} AI budget (${spent:.6} of ${limit:.6}).", s.app);
                 if let Some(sg) = sug {
-                    msg.push_str(&format!(" Switch {} to {}?", sg.from, sg.to));
+                    msg.push_str(&format!(" {}", sg.text()));
                 }
                 self.alert(tenant, &s.app, "warning", "budget_warning", msg, json!({"suggestion": sug})).await;
             }
@@ -616,7 +692,11 @@ impl Engine {
         let Some((summary, before, after)) = history else {
             anyhow::bail!("this app's limits are changing right now; try again");
         };
-        self.note(&req.tenant, &req.user, &req.app, summary, before, after).await;
+        let predicted = match &req.action {
+            ManageAction::SwitchModel { from, to: Some(to) } => self.predict(&req.tenant, &req.app, from, to).await,
+            _ => None,
+        };
+        self.note_with(&req.tenant, &req.user, &req.app, summary, before, after, predicted).await;
         info!(tenant = %req.tenant, app = %req.app, user = %req.user, action = ?req.action, "owner change applied");
         if let Err(e) = self.tick(&req.tenant, true).await {
             warn!(error = %e, "re-check after change failed; next check will retry");
@@ -685,23 +765,6 @@ fn history_of(
             (summary, saved(switches.get(from).cloned()), saved(to.clone()))
         }
     }
-}
-
-fn suggest(prices: &Prices, current: &str, budget: &Budget, state: &AppState) -> Option<Suggestion> {
-    if state.model_switch.contains_key(current) {
-        return None; // already switched
-    }
-    let to = budget
-        .suggest_model
-        .clone()
-        .filter(|m| m != current)
-        .or_else(|| prices.cheaper_than(current))?;
-    let (old, new) = (prices.find(current).map(|p| p.1), prices.find(&to).map(|p| p.1));
-    let (input_saving_pct, output_saving_pct) = match (old, new) {
-        (Some(o), Some(n)) => (saving_pct(o.input, n.input), saving_pct(o.output, n.output)),
-        _ => (None, None),
-    };
-    Some(Suggestion { from: current.to_string(), to, input_saving_pct, output_saving_pct })
 }
 
 /// What an owner's change does to an app's state, and to its budget if any.
@@ -813,5 +876,52 @@ mod tests {
         assert_eq!(s.mode, AppMode::Holding);
         assert_eq!(s.decision_id.as_deref(), Some("d2"));
         assert!(matches!(changes[..], [Change::Held { .. }]));
+    }
+
+    fn bot_budget(suggest_model: Option<&str>) -> Budget {
+        Budget {
+            app: "bot".into(),
+            period: Period::Day,
+            limit_nusd: 1,
+            warn_pct: 80,
+            at_limit: AtLimit::Hold,
+            hold_timeout_s: 60,
+            on_timeout: OnTimeout::Stop,
+            suggest_model: suggest_model.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn the_warning_offers_what_the_cost_service_found() {
+        let alt = |model: &str, longer: Option<f64>, saving: Option<f64>| json!({"model": model, "same_length_usd": 0.5, "breaks_even_at_length": longer,
+            "measured": saving.map(|s| json!({"verdict": if s > 0.0 { "cheaper" } else { "dearer" }, "calls": 30, "saving_pct": s, "low_pct": s - 5.0, "high_pct": s + 5.0,
+                "saving_usd": s / 100.0, "monthly_saving_usd": null}))});
+        let group = |model: &str, best: serde_json::Value| -> Group {
+            serde_json::from_value(json!({"app": "bot", "model": model, "calls": 9, "unmeasured": 0, "unpriced": 0, "hours": 1.0, "cost_usd": 1.0,
+                "monthly_cost_usd": null, "input_tokens": 1, "cached_tokens": 0, "output_tokens": 1, "output_usd": 0.5, "reasoning_usd": 0.0,
+                "cut_off": 0, "cut_off_usd": 0.0, "alternatives": [alt("small", Some(2.0), Some(60.0)), alt("huge", None, None), alt("wordy", Some(2.0), Some(-87.0))], "best": best}))
+            .unwrap()
+        };
+        let groups = [group("cached", json!(null)), group("big", alt("small", Some(2.0), Some(60.0))), group("new", alt("small", Some(2.0), None))];
+        let today = ["cached", "big", "new"].map(str::to_string);
+        let none = BTreeMap::new();
+
+        // Nothing cheaper for the first model: offer the next one, never a guess.
+        let s = suggest(&groups, "bot", &today, &bot_budget(None), &none).unwrap();
+        assert_eq!((s.from.as_str(), s.to.as_str()), ("big", "small"));
+        assert!(s.text().contains("measured 60% less (likely 55% to 65%): $0.600000 of the $1.000000"), "{}", s.text());
+        // Not tried yet: no figure at all.
+        let s = suggest(&groups, "bot", &today[2..], &bot_budget(None), &none).unwrap();
+        assert!(s.text().contains("Try it on a few calls first") && !s.text().contains('$') && !s.text().contains('%'), "{}", s.text());
+        assert!(suggest(&groups, "bot", &today[..1], &bot_budget(None), &none).is_none());
+        assert!(suggest(&groups, "bot", &today[..2], &bot_budget(None), &BTreeMap::from([("big".to_string(), "small".to_string())])).is_none());
+
+        // The owner's own choice is offered, but a dearer one is called dearer.
+        let s = suggest(&groups, "bot", &today, &bot_budget(Some("huge")), &none).unwrap();
+        assert!(s.chosen && s.text().contains("probably not cheaper"), "{}", s.text());
+        let s = suggest(&groups, "bot", &today, &bot_budget(Some("wordy")), &none).unwrap();
+        assert!(s.text().contains("did not find it cheaper"), "{}", s.text());
+        let s = suggest(&groups, "bot", &today, &bot_budget(Some("unpriced")), &none).unwrap();
+        assert!(s.known.is_none() && s.text().contains("do not know its price"));
     }
 }

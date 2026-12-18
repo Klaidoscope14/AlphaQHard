@@ -1,5 +1,5 @@
 # Common tasks. Run `make help` to list them.
-.PHONY: help build test dev dev-up dev-down tables synth hive-test traffic e2e load load-test load-synth load-spike seed-testenv audit build-lambdas deploy destroy
+.PHONY: help build test dev dev-up dev-down tables prices synth hive-test traffic e2e load load-test load-synth load-spike seed-testenv audit build-lambdas deploy destroy
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -20,6 +20,11 @@ test: ## Run all tests: Rust, Go, Python (no AI calls, no AWS)
 	cd services/go/optimisation && go test ./...
 	cd services/go/account && go test ./...
 	cd ai && PYTHONPATH=src uv run --no-editable pytest -q
+	python3 scripts/check-prices.py --self-test
+	python3 scripts/check-bill.py --self-test
+
+prices: ## Compare our price list with Hive's public price page
+	python3 scripts/check-prices.py
 
 dev: ## Start everything locally: DynamoDB, proxy, ingestion, cost, dashboard
 	scripts/dev.sh
@@ -56,6 +61,7 @@ e2e: ## Whole platform on this machine with a fake AI provider (needs Docker)
 	mkdir -p .dev/bin
 	go build -o .dev/bin/control ./services/go/control
 	go build -o .dev/bin/notification ./services/go/notification
+	go build -o .dev/bin/optimisation ./services/go/optimisation
 	python3 tests/e2e/run.py
 
 load: ## How much time the proxy adds at 50 requests a second

@@ -169,7 +169,7 @@ function AppDetail() {
                   onClick={() => openSwitch({ app, suggestion: view.suggestion! })}
                   className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border-input px-4 text-sm font-medium hover:bg-surface-muted"
                 >
-                  <Repeat aria-hidden className="size-4" /> Cheaper model: {modelName(view.suggestion.to)}
+                  <Repeat aria-hidden className="size-4" /> Another model: {modelName(view.suggestion.to)}
                 </button>
               )}
               <Link href="/control" className="inline-flex min-h-10 items-center px-2 text-sm text-primary hover:underline">

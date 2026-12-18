@@ -18,6 +18,7 @@ pub struct ApiState {
     pub db: Client,
     /// Internal API key every caller must send in `x-api-key`.
     pub api_key: std::sync::Arc<String>,
+    pub prices: aq_store::prices::PriceBook,
     /// Minutes east of UTC that "today" is measured in (India: 330).
     pub tz_offset_min: i64,
 }
@@ -32,7 +33,10 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/series", get(crate::analytics::series))
         .route("/v1/requests", get(crate::analytics::requests))
         .route("/v1/test-result", get(crate::trials::result))
-        .route("/v1/savings", get(crate::analytics::savings))
+        .route("/v1/savings", get(crate::savings::savings))
+        .route("/v1/switch-result", get(crate::savings::switch_result))
+        .route("/v1/suggested-budgets", get(crate::savings::suggested_budgets))
+        .route("/v1/switch-counts", get(crate::analytics::switch_counts))
         .route("/v1/forecast", get(crate::analytics::forecast))
         .layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| {
             let key = key.clone();
@@ -57,6 +61,8 @@ pub struct Totals {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub unpriced_requests: u64,
+    /// Calls whose tokens the provider never reported; their cost is missing above.
+    pub unmeasured_requests: u64,
 }
 
 #[derive(Serialize)]
@@ -82,11 +88,12 @@ struct Recent {
     model: String,
     input_tokens: u64,
     output_tokens: u64,
-    /// Set once the cost service has priced the event; `None` while waiting
-    /// or when the model has no known price (see `priced`).
+    /// Set once the cost service has priced the event; `None` while waiting,
+    /// when the model has no known price, or when its usage is missing.
     cost_usd: Option<f64>,
     costed: bool,
     priced: bool,
+    usage_missing: bool,
     latency_ms: u64,
     status: u64,
     /// "aq_budget_reached" marks a call refused by a budget rule.
@@ -126,6 +133,7 @@ impl Totals {
         self.input_tokens += num(item, "input_tokens");
         self.output_tokens += num(item, "output_tokens");
         self.unpriced_requests += num(item, "unpriced");
+        self.unmeasured_requests += num(item, "unmeasured");
     }
 }
 
@@ -331,6 +339,7 @@ async fn summary(state: &ApiState, tenant: &str) -> anyhow::Result<Summary> {
             },
             costed: it.contains_key("costed"),
             priced: it.get("priced").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
+            usage_missing: it.contains_key("usage_missing"),
             latency_ms: num(it, "latency_ms"),
             status: num(it, "status"),
             finish_reason: it.get("finish_reason").and_then(|v| v.as_s().ok()).cloned(),

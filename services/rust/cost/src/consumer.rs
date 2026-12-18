@@ -23,7 +23,7 @@ use tracing::{debug, info, warn};
 
 use aq_store::prices::PriceBook;
 
-use crate::batch::{self, Batch, Priced};
+use crate::batch::{self, Batch};
 
 /// Loops are forgotten this long after their last call.
 const LOOP_KEEP_DAYS: u64 = 7;
@@ -47,6 +47,7 @@ pub enum Applied {
     Added,
     AlreadyCounted,
 }
+
 
 impl Consumer {
     /// Runs forever, polling the stream about once a second.
@@ -226,8 +227,7 @@ impl Consumer {
         let n = |v: u64| AttributeValue::N(v.to_string());
         let s = |v: &str| AttributeValue::S(v.to_string());
         let mut items = Vec::with_capacity(b.items());
-        for (ev, p) in &b.events {
-            let Priced { cost, .. } = *p;
+        for (ev, cost) in &b.events {
             let mark = Update::builder()
                 .table_name(aq_store::USAGE_EVENTS)
                 .key("pk", s(&ev.tenant_id))
@@ -250,7 +250,7 @@ impl Consumer {
                 .key("pk", s(tenant))
                 .key("sk", s(sk))
                 .update_expression(
-                    "ADD #cost :c, #req :req, #in :in, #out :out, #unpriced :up, #saved :saved, #sw :sw, #cuts :cuts \
+                    "ADD #cost :c, #req :req, #in :in, #out :out, #unpriced :up, #unmeasured :um, #sw :sw, #cuts :cuts \
                      SET #app = :app, #ver = :ver, #model = :model, #minute = :min",
                 )
                 .expression_attribute_names("#cost", "cost_nusd")
@@ -262,10 +262,10 @@ impl Consumer {
                 .expression_attribute_names("#ver", "version")
                 .expression_attribute_names("#model", "model")
                 .expression_attribute_names("#minute", "minute")
-                .expression_attribute_names("#saved", "saved_nusd")
+                .expression_attribute_names("#unmeasured", "unmeasured")
                 .expression_attribute_names("#sw", "switched")
                 .expression_attribute_names("#cuts", "loop_cuts")
-                .expression_attribute_values(":saved", AttributeValue::N(m.saved.to_string()))
+                .expression_attribute_values(":um", n(m.unmeasured))
                 .expression_attribute_values(":sw", n(m.switched))
                 .expression_attribute_values(":cuts", n(m.cuts))
                 .expression_attribute_values(":c", n(m.cost))
@@ -331,7 +331,7 @@ impl Consumer {
         let result = self.db.transact_write_items().set_transact_items(Some(items)).send().await;
         let applied = match result {
             Ok(_) => {
-                let cost: u64 = b.events.iter().map(|(_, p)| p.cost.unwrap_or(0)).sum();
+                let cost: u64 = b.events.iter().map(|(_, cost)| cost.unwrap_or(0)).sum();
                 info!(events = b.events.len(), rows = b.minutes.len(), cost_nusd = cost, "events costed");
                 Applied::Added
             }

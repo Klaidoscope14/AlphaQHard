@@ -9,15 +9,16 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
     let prices_file = std::env::var("PRICES_FILE").unwrap_or_else(|_| "config/prices.json".into());
-    let prices = cost::pricing::Prices::from_json(&std::fs::read_to_string(&prices_file)?)?;
+    let shared = cost::pricing::Prices::from_json(&std::fs::read_to_string(&prices_file)?)?;
     let db = aq_store::dynamodb().await;
+    let prices = PriceBook::new(db.clone(), shared);
 
     let lease = Lease::new(db.clone(), "cost-stream");
     lease.keep();
     let consumer = cost::consumer::Consumer {
         db: db.clone(),
         streams: aq_store::dynamodb_streams().await,
-        prices: PriceBook::new(db.clone(), prices),
+        prices: prices.clone(),
         lease: lease.clone(),
         metrics: std::env::var("AQ_METRICS").is_ok_and(|v| v == "1"),
     };
@@ -27,7 +28,7 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     tracing::info!(%listen, %prices_file, "cost service started");
     let api_key = std::sync::Arc::new(std::env::var("AQ_API_KEY").unwrap_or_else(|_| "dev-key".into()));
-    axum::serve(listener, cost::api::router(cost::api::ApiState { db, api_key, tz_offset_min }))
+    axum::serve(listener, cost::api::router(cost::api::ApiState { db, api_key, prices, tz_offset_min }))
         .with_graceful_shutdown(runtime::stop_signal())
         .await?;
     lease.release().await;

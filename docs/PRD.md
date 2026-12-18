@@ -19,7 +19,7 @@ It has three parts:
 |---|---|
 | **Observability** | What are we spending, on what, and why did it change? |
 | **Controllability** | How do we stop spend going over budget without breaking the product? |
-| **Optimisation** | How do we spend less for the same result? |
+| **Optimisation** | How do we spend less on the same calls? (We measure cost; the customer checks the answers.) |
 
 ---
 
@@ -77,7 +77,7 @@ Sources: [Cloudflare spend limits](https://developers.cloudflare.com/ai-gateway/
 **Not unique to us:** cost tracking, per-user spend limits, switching to a cheaper model at a limit, loop detection.
 
 **Our differentiators** (not found in the products checked; not an exhaustive search):
-1. **The proxy runs inside the customer's AWS account.** Prompts never leave it, and Bedrock requests are re-signed with the customer's own role.
+1. **The proxy runs inside the customer's AWS account.** Prompts never leave it. Re-signing Bedrock requests with the customer's own role is planned.
 2. **Cost per product version**, with **rollback** and a **pre-launch cost check** before a new version goes live.
 3. **One-click discovery** of the AI apps in an AWS account.
 4. **Self-host vs API advice** using real GPU prices and the customer's real GPU limits, with a "Launch for me" option.
@@ -107,12 +107,12 @@ Sources: [Cloudflare spend limits](https://developers.cloudflare.com/ai-gateway/
 4. **Done.** We change one setting on each ticked app so its AI calls go to the proxy. Costs appear within a minute.
 
 ### 6.2 Later, only when useful
-- A budget is **suggested** from real spend after a few days, accepted with one click.
+- A budget is **suggested** from real spend after three full days (1.5 times the busiest of the last 7 full days), accepted with one click.
 - Slack/Teams alerts, rollback and GPU features are offered when first needed.
 
 ### 6.3 Example: Christmas sale day
 1. Traffic jumps tenfold. After 10 minutes of high spend, a **spike alert** arrives with an AI explanation: "92% of the increase comes from the gift-recommendation feature in version 2.3."
-2. At **80%** of budget, Slack suggests a cheaper model; one click switches it within seconds.
+2. At **80%** of budget, the alert names a cheaper model if a cost test found one, with dollars; one click switches all of that app's calls within seconds. A model not tested yet is offered as a test.
 3. At **100%**, new requests are held and the user chooses **Stop** or **Continue**.
 4. Before launching version 2.4, the **pre-launch check** shows it will cost 18% less.
 
@@ -127,7 +127,7 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 **F1. Cost dashboard** (P0)
 - Shows spend now, forecast to month end, and cost per product version, model and end user.
 - "Why did cost change?" button gives a plain-English answer from the root cause agent.
-- *Acceptance:* a request through the proxy appears on the dashboard within 10 seconds with correct cost (tokens × current price).
+- *Acceptance:* a request through the proxy appears on the dashboard within 10 seconds with correct cost (tokens × current price). A call whose token counts the provider never sent is shown as **not measured**, never as $0.
 
 **F2. Spike alerts with a wait time** (P0)
 - Alert only if spend stays above normal for X minutes (customer sets X).
@@ -142,7 +142,9 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 The customer sets rules once; we enforce them automatically. We never act without a rule the customer set or accepted.
 
 **F4. Early warning at 80%** (P0)
-- Notify the user and suggest a cheaper model with the estimated saving; one-click switch, or automatic if the rule says so.
+- Notify the user and suggest a cheaper model. If a cost test measured it, show the saving in dollars and a one-click switch; if not, offer to try it on a few calls and claim nothing. The Optimise page shows the same figure (F8).
+- If no model can be cheaper, or a test found it is not, the alert suggests none. A model the owner chose in advance is still offered, with what we know about it.
+- Switching automatically by rule: **planned**.
 - *Acceptance:* after "Switch", new requests use the new model within 10 seconds.
 
 **F5. At 100%: hold, then stop or continue** (P0)
@@ -155,17 +157,27 @@ The customer sets rules once; we enforce them automatically. We never act withou
 
 **F7. Pre-launch cost check** (P1)
 - Copies about 30 live calls to the new model or answer limit, throws the copies away, and reports measured cost versus current. No prompts or keys are stored (this replaced replaying saved requests).
+- The copies are a sample spread over about an hour, or the very next calls if the owner wants a quick answer.
+- A copy that failed counts as its own cost plus the original call's. A pair without token counts is left out and reported.
+- "Cheaper" appears only when the whole likely (95%) range is a saving.
+- *Acceptance:* a model tested against itself shows no clear difference.
 
 ### 7.3 Optimisation
 
 **F8. Saving suggestions** (P1)
-- Daily recommendations: cheaper model for easy requests, Bedrock **Flex** (50% cheaper on supported models), **Batch** for answers that can wait 24h+, prompt caching.
-- Only suggests Flex for models whose model card lists it.
+- **Cheaper model:** two steps. Every call of the last 7 days is priced again on each other model of the same provider; a model that could save money with nothing cached is **worth testing**, without a figure. A cost test (F7) then gives the saving. Prices alone are not enough: on Hive, GLM's lower prices suggested 51% less, but its longer answers made short questions 91% dearer. A monthly figure needs a day of calls.
+- **Notes without a saving:** answers cut off, long answers and hidden reasoning, prompts that are rarely cached, calls not measured, models without a price. They show what these cost, not a guess at what could be saved.
+- **What a switch really saved:** cost per call before and after each switch, with its likely range, next to what the cost test said. Losses count.
+- Savings are labelled **Measured** (cost test) or **Confirmed** (after a switch); an estimate is never shown as a saving. We do not judge answers.
+- A switch moves all of an app's calls on a model. Customers who know which calls are easy can send them under their own `x-aq-app` name and switch only those.
+- **Planned:** finding easy requests, Bedrock **Flex**, **Batch**, and an agent that words the ideas (rules produce every number).
+- *Acceptance:* F4 and F8 always name the same model and dollars.
 
 **F9. Self-host vs API and GPU launcher** (P1 cards, P2 launch)
-- Customer enters expected users and what the agent does; we list options with monthly cost (API, GPU on-demand, GPU Spot).
+- We compare the app's real cost per call with renting a server, and show the calls per month at which the server pays off. This needs a published speed test of that model on that server (`config/gpu-benchmarks.json`, with sources) and its AWS price; without both we give **no verdict**.
+- Cards show on-demand prices. GPU Spot prices: **planned**.
 - We check the customer's GPU limit through Service Quotas.
-  - **Limit high enough:** cards with a **Launch for me** button; starts after the user confirms the hourly cost; auto-stops when idle.
+  - **Limit high enough:** cards; a **Launch for me** button is **planned**: starts after the user confirms the hourly cost; auto-stops when idle.
   - **Limit 0 or too low:** read-only cards with a link to request a higher limit and steps to start it themselves.
 - Example Mumbai prices (AWS Price List, Dec 2026): g4dn.xlarge $0.58/hr, g6.xlarge $0.97/hr, g5.xlarge $1.21/hr, g6e.xlarge $2.24/hr, p4d.24xlarge $26.34/hr, p5.48xlarge $66.05/hr.
 
@@ -182,7 +194,7 @@ The customer sets rules once; we enforce them automatically. We never act withou
 Full diagrams: `architecture/00-overview.mmd` (start here) and one file per part.
 
 ### 8.1 Customer side
-- **Proxy:** Layer 7 HTTPS reverse proxy (AI gateway), Rust, 2 copies on ECS Fargate in the customer's private network. Reads requests in OpenAI, Anthropic and Bedrock formats; re-signs Bedrock requests (SigV4) with the customer role; passes streaming answers through; counts tokens; applies rules from a local copy refreshed every few seconds; holds requests at 100%.
+- **Proxy:** Layer 7 HTTPS reverse proxy (AI gateway), Rust, 2 copies on ECS Fargate in the customer's private network. Reads requests in OpenAI format (Anthropic and Bedrock formats, and re-signing Bedrock requests with the customer role, are planned); passes streaming answers through; counts tokens; applies rules from a local copy refreshed every few seconds; holds requests at 100%.
 - **Permission role:** used by our platform for app discovery, GPU checks/launch, code rollback, bill reconciliation.
 
 ### 8.2 Our platform (AWS, Mumbai)
@@ -192,14 +204,14 @@ Full diagrams: `architecture/00-overview.mmd` (start here) and one file per part
 | Service | Language / runtime | Job |
 |---|---|---|
 | Ingestion | Rust, Fargate | Receive usage from proxies, validate, put on Kinesis |
-| Cost | Rust, Lambda | Tokens × price; per-minute totals; daily bill check |
+| Cost | Rust, Lambda | Tokens × price; per-minute totals; all savings figures; bill check (script) |
 | Limit | Rust, Fargate | Budgets and rules (Cedar); serves rules to proxies |
 | Detection | Rust, Lambda | Spikes (with wait time), loops |
 | Notification | Go, Lambda | Email/SMS (SNS), Slack/Teams, live dashboard (AppSync Events) |
 | Control | Go, Lambda + Step Functions | User decisions, rollback, pre-launch check, GPU launch |
-| Optimisation | Go, Lambda + EC2 benchmark | Price list, Flex support, self-host calculator |
+| Optimisation | Go, Lambda | Words the savings ideas, GPU prices, self-host break-even |
 | Account | Go, Lambda + RDS | Sign-up, organisations, keys, CloudFormation link, discovery |
-| AI | Python, AgentCore + SageMaker | Root cause and recommendation agents (Strands), forecast model |
+| AI | Python, AgentCore + SageMaker | Root cause agent (Strands), forecast; recommendation agent planned |
 
 - **Communication:** API Gateway for outside callers; Kinesis for usage; EventBridge for business events (`spend.updated`, `limit.close`, `limit.hit`, `spike.detected`, `loop.detected`, `decision.made`, `model.switched`, `price.updated`, `rca.completed`, `recommendations.ready`, `forecast.updated`); read-only internal APIs for agent tools. Every message carries customer ID and a unique ID; failures go to dead-letter queues.
 - **AI layer access:** agents read through AgentCore Gateway MCP tools (`get_costs`, `get_versions`, `get_prices`, `query_history`, `search_events`), read-only, enforced by Cedar policy.
@@ -209,7 +221,7 @@ Full diagrams: `architecture/00-overview.mmd` (start here) and one file per part
 ### 8.3 Tools from the Winter Hacks list
 Open source: Strands Agents, Cedar, SAM CLI, LocalStack, Finch, Corretto, OpenSearch, PartyRock, Firecracker (indirect, under Lambda/Fargate), EKS Anywhere (later).
 AWS: Lambda, API Gateway, ECS Fargate, EC2, Lightsail, Amplify, S3, DynamoDB, RDS, Cognito, SageMaker AI.
-Plus: Bedrock, AgentCore, Kinesis, Firehose, EventBridge, Step Functions, SQS, SNS, AppSync, Athena, Glue, CloudFront, WAF, ECR, CDK, CloudFormation, IAM, KMS, Secrets Manager, CloudWatch, X-Ray, CloudTrail, GuardDuty, Cost Explorer, Price List API, Service Quotas.
+Plus: Bedrock, AgentCore, Kinesis, Firehose, EventBridge, Step Functions, SQS, SNS, AppSync, Athena, Glue, CloudFront, WAF, ECR, CDK, CloudFormation, IAM, KMS, Secrets Manager, CloudWatch, X-Ray, CloudTrail, GuardDuty, Price List API, Service Quotas.
 See `architecture/16-tool-checklist.mmd`.
 
 ---
@@ -224,7 +236,7 @@ See `architecture/16-tool-checklist.mmd`.
 | Privacy | Prompts and answers never leave the customer's account; only numbers (tokens, cost, model, version, IDs) reach us |
 | Security | Borrowed IAM role (no stored keys); customer can revoke by deleting the role; KMS encryption; CloudTrail logging |
 | Freshness | Usage visible on dashboard within 10 s; rules reach proxies within 10 s |
-| Accuracy | Our computed cost reconciled daily against AWS billing data |
+| Accuracy | Within 1% of the provider's bill. Hive documents no billing API, so a person compares them with `scripts/check-bill.py`; an automatic daily check is planned. Our price list is compared with Hive's price page daily |
 | Multi-tenancy | Every record keyed by customer ID; per-customer rate limits at API Gateway |
 
 ---
@@ -234,7 +246,7 @@ See `architecture/16-tool-checklist.mmd`.
 **Product**
 - Time from sign-up to first cost on dashboard: under 2 minutes (median).
 - Share of customers who set at least one rule in week 1.
-- Savings accepted: total estimated monthly saving from applied recommendations.
+- Savings from applied switches: measured cost per call before and after, losses included.
 - Zero customer outages caused by the proxy.
 
 **Hackathon**
@@ -247,7 +259,7 @@ See `architecture/16-tool-checklist.mmd`.
 
 | Build for the demo (P0) | Show as designed, not built (P1/P2) |
 |---|---|
-| Proxy (Rust) for Bedrock + OpenAI-format APIs, on Fargate | EKS discovery, code rollback |
+| Proxy (Rust) for OpenAI-format APIs | EKS discovery, code rollback |
 | One-click CloudFormation stack + Lambda app discovery | EKS Anywhere on-premise edition |
 | Ingestion, Cost, Limit (Cedar), Detection (spike), Notification (email + dashboard) | Daily bill reconciliation |
 | Control: switch model, hold → stop/continue (Step Functions) | GPU "Launch for me" |
@@ -300,7 +312,7 @@ Ordered so a working demo exists as early as possible; each phase adds to someth
 | Exact (plain code, tested) | Probabilistic |
 |---|---|
 | Cost per request, totals, budgets, forecast arithmetic | **Spike detection:** Bayesian online change-point detection gives the probability that an app's spending pattern changed; alert when it stays high for the owner's wait time and spend is above the expected range |
-| Savings estimates (tokens × price difference; any assumption is shown) | **Cause breakdown:** contribution of each version / model / user / app with bootstrapped confidence ranges, and a "within normal variation" test |
+| Which models are worth testing (each call priced again on the other model) | **Cause breakdown:** contribution of each version / model / user / app with bootstrapped confidence ranges, and a "within normal variation" test |
 | GPU prices and quota (AWS APIs) | **Investigation and wording:** a Strands agent chooses where to drill down and writes the explanation |
 | Every action (hold, stop, switch, cut) needs a rule or the owner's click | |
 

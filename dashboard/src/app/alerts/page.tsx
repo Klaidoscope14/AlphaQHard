@@ -171,7 +171,7 @@ export default function AlertsPage() {
                       onClick={() => openSwitch({ app: a.app, suggestion: a.extra!.suggestion!, onDone: () => dismiss(a) })}
                       className="inline-flex min-h-10 items-center gap-1 rounded-md border border-border-input px-3 text-sm hover:bg-surface-muted"
                     >
-                      <Repeat aria-hidden className="size-4" /> Cheaper model…
+                      <Repeat aria-hidden className="size-4" /> Another model…
                     </button>
                   )}
                   {a.kind === "spike" && (

@@ -13,8 +13,11 @@ control and cost) on their own ports, then checks:
   6. an agent stuck in a loop is reported, and stopped only when told to
   7. a cost test copies the right number of calls and compares them
   8. changes are written down and can be undone
-  9. a customer added to the database is served without a restart, at their own prices
-  10. the active copy of each service is killed -> the other takes over
+  9. the 80% warning and the Optimise page give the same advice, and neither
+     calls a switch that raises the bill a saving
+ 10. a switch's real result is compared with what we said it would save
+ 11. a customer added to the database is served without a restart, at their own prices
+ 12. the active copy of each service is killed -> the other takes over
 
 Build first (`make e2e` does): cargo build, go build into .dev/bin.
 """
@@ -40,6 +43,15 @@ PRICES = json.loads((REPO / "config" / "prices.json").read_text())["hive"]
 TOKENS = {"prompt_tokens": 1000, "completion_tokens": 1000}
 COST = (1000 * PRICES[MODEL]["input"] + 1000 * PRICES[MODEL]["output"]) / 1e6  # a request on MODEL
 CHEAP_COST = (1000 * PRICES[CHEAP]["input"] + 1000 * PRICES[CHEAP]["output"]) / 1e6
+# An agent whose long prompts are mostly cached, as Hive reports it.
+CACHED = {"prompt_tokens": 10_000, "completion_tokens": 100, "prompt_tokens_details": {"cached_tokens": 9_500}, "completion_tokens_details": {"reasoning_tokens": 60}}
+
+
+def price(model: str, usage: dict) -> float:
+    p, cached = PRICES[model], usage.get("prompt_tokens_details", {}).get("cached_tokens", 0)
+    return ((usage["prompt_tokens"] - cached) * p["input"] + cached * p["cached_input"] + usage["completion_tokens"] * p["output"]) / 1e6
+
+
 procs: dict[str, subprocess.Popen] = {}
 logs = pathlib.Path(tempfile.mkdtemp(prefix="aq-e2e-"))
 provider_calls = 0
@@ -51,8 +63,14 @@ class Provider(BaseHTTPRequestHandler):
         global provider_calls, provider_cost
         asked = json.loads(self.rfile.read(int(self.headers["content-length"])))
         provider_calls += 1
-        provider_cost += CHEAP_COST if asked["model"] == CHEAP else COST
-        body = json.dumps({"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}], "usage": TOKENS}).encode()
+        kind = next((m["content"] for m in asked["messages"] if m["role"] == "system"), "")
+        usage = CACHED if kind == "cached" else TOKENS
+        answer = {"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}], "usage": usage}
+        if kind == "silent":
+            del answer["usage"]  # works, but never says what it used
+        else:
+            provider_cost += price(asked["model"], usage)
+        body = json.dumps(answer).encode()
         self.send_response(200)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))
@@ -185,12 +203,13 @@ def run(ddb: str) -> None:
     provider = serve(Provider)
     bal = {s: type(f"B_{s}", (Balancer,), {"targets": []}) for s in ("cost", "limit", "control")}
     url = {s: f"http://127.0.0.1:{serve(h)}" for s, h in bal.items()}
-    ports = {s: free_port() for s in ("ingestion", "notification", "proxy", "cost-a", "cost-b", "limit-a", "limit-b", "control-a", "control-b")}
-    url |= {s: f"http://127.0.0.1:{ports[s]}" for s in ("ingestion", "notification", "proxy")}
+    ports = {s: free_port() for s in ("ingestion", "notification", "optimisation", "proxy", "cost-a", "cost-b", "limit-a", "limit-b", "control-a", "control-b")}
+    url |= {s: f"http://127.0.0.1:{ports[s]}" for s in ("ingestion", "notification", "optimisation", "proxy")}
     at = lambda s: f"127.0.0.1:{ports[s]}"  # noqa: E731
 
     start("ingestion", ["target/debug/ingestion"], {**base, "INGEST_LISTEN": at("ingestion")})
     start("notification", [".dev/bin/notification"], {**base, "NOTIFY_LISTEN": at("notification")})
+    start("optimisation", [".dev/bin/optimisation"], {**base, "OPTIMISE_LISTEN": at("optimisation"), "COST_URL": url["cost"], "LIMIT_URL": url["limit"]})
     for c in ("a", "b"):
         start(f"cost-{c}", ["target/debug/cost"], {**base, "COST_LISTEN": at(f"cost-{c}")})
         start(f"limit-{c}", ["target/debug/limit"], {**base, "LIMIT_LISTEN": at(f"limit-{c}"), "LIMIT_TICK_MS": "400",
@@ -209,8 +228,9 @@ def run(ddb: str) -> None:
     for s, p in ports.items():
         wait(f"{s} to start", lambda p=p: urllib.request.urlopen(f"http://127.0.0.1:{p}/healthz", timeout=2).status == 200)
 
-    def ask(app="bot", timeout=60):
-        return call("POST", url["proxy"] + "/v1/chat/completions", {"model": MODEL, "messages": []}, timeout=timeout, x_aq_app=app)
+    def ask(app="bot", timeout=60, kind=None):
+        messages = [{"role": "system", "content": kind}] if kind else []
+        return call("POST", url["proxy"] + "/v1/chat/completions", {"model": MODEL, "messages": messages}, timeout=timeout, x_aq_app=app)
 
     def spent():
         return call("GET", url["cost"] + "/v1/costs?tenant=acme")[1]["today"]
@@ -326,7 +346,10 @@ def run(ddb: str) -> None:
     done = wait("the test to finish", lambda: next(t for t in call("GET", url["limit"] + "/v1/tests?tenant=acme")[1]["tests"] if t["status"] == "done"))
     check((done["claimed"], done["finished"]) == (10, 10), "25 calls at once, exactly 10 copied")
     check(abs(done["spent_usd"] - 10 * CHEAP_COST) < 1e-9, "the test's own spending is right")
-    _, res = call("GET", url["cost"] + f"/v1/test-result?tenant=acme&test={done['id']}&from_ms={done['created_ms']}&to_ms={int(time.time() * 1000)}")
+    # A copy can be counted before the call it is compared with has arrived.
+    result_of = lambda t: call("GET", url["cost"] + f"/v1/test-result?tenant=acme&test={t['id']}&from_ms={t['created_ms']}&to_ms={int(time.time() * 1000)}")[1]  # noqa: E731, E501
+    all_pairs = lambda t: wait("all 10 pairs", lambda: (lambda o: o if o["pairs"] == 10 else None)(result_of(t)))  # noqa: E731
+    res = all_pairs(done)
     check(res["pairs"] == 10 and abs(res["saving_pct"] - (1 - CHEAP_COST / COST) * 100) < 1e-6, f"measured saving: {res['saving_pct']:.0f}%")
 
     print("8. history and undo")
@@ -339,14 +362,69 @@ def run(ddb: str) -> None:
     check(undo(changes[0]["id"], **admin) == 200 and app_state("shop")["model_switch"] == {}, "undone")
     check(undo(changes[0]["id"], **admin) == 409, "an old change cannot be undone over a newer one")
 
-    print("9. a new customer")
+    print("9. one answer about savings")
+    for _ in range(12):
+        ask("adviser")
+        ask("cached-agent", kind="cached")
+    get = lambda s, path: call("GET", url[s] + path)[1]  # noqa: E731
+    group = lambda app: next(g for g in get("cost", "/v1/savings?tenant=acme")["groups"] if g["app"] == app)  # noqa: E731
+    wait("the calls to be counted", lambda: group("adviser")["calls"] == 12 and group("cached-agent")["calls"] == 12)
+    g, ds, glm = group("cached-agent"), price(MODEL, CACHED), price(CHEAP, CACHED)
+    same = next(a for a in g["alternatives"] if a["model"] == CHEAP)
+    check(abs(g["cost_usd"] - 12 * ds) < 1e-9 and abs(same["same_length_usd"] - 12 * glm) < 1e-9 and glm > ds, f"cached agent: {CHEAP} would cost {glm / ds - 1:.0%} more")
+    recs = lambda app: {r["kind"]: r for r in get("optimisation", "/v1/recommendations?tenant=acme")["recommendations"] if r["app"] == app}  # noqa: E731
+    check(not {"cheaper_model", "worth_testing"} & set(recs("cached-agent")), "so the Optimise page does not mention it")
+    r = recs("adviser")
+    check(r["worth_testing"]["to"] == CHEAP and all(x["saving_usd"] is None for x in r.values()), "an untested model is worth testing, with no saving claimed")
+    check(start_test(app="adviser")[0] == 200, "so we test it")
+    time.sleep(1)  # let the proxy fetch the test
+    for _ in range(10):
+        ask("adviser")
+    wait("the test's result", lambda: group("adviser")["calls"] == 22 and (group("adviser")["best"] or {}).get("measured"))
+    almost = lambda app, total: put({**budget, "app": app, "limit_nusd": int(total / 0.86 * 1e9)}, **admin)  # past 80%  # noqa: E731
+    almost("cached-agent", 12 * ds), almost("adviser", 22 * COST + 10 * CHEAP_COST)
+    warned = lambda app: next((a for a in alerts("budget_warning") if a["app"] == app), None)  # noqa: E731
+    a = wait("the cached agent's warning", lambda: warned("cached-agent"))
+    check(a["extra"]["suggestion"] is None, "and its 80% warning suggests nothing")
+    a = wait("the adviser's warning", lambda: warned("adviser"))
+    f4, f8, saved = a["extra"]["suggestion"], recs("adviser")["cheaper_model"], 22 * (COST - CHEAP_COST)
+    check(f4["to"] == f8["to"] == CHEAP and abs(f4["known"]["measured"]["saving_usd"] - f8["saving_usd"]) < 1e-12, "the warning and the Optimise page agree on model and dollars")
+    check(abs(f8["saving_usd"] - saved) < 1e-9 and f"${saved:.6f}" in a["message"], f"the saving is the measured one, and the alert says it: {a['message']}")
+    check(f8["monthly_saving_usd"] is None, "no monthly figure from a few seconds of calls")
+    before = spent()
+    ask("quiet", kind="silent")
+    wait("the silent call", lambda: spent()["requests"] == before["requests"] + 1)
+    check((spent()["unmeasured_requests"], spent()["cost_usd"]) == (1, before["cost_usd"]), "a call without token counts is shown as not measured")
+
+    print("10. what a switch really saved")
+    manage = lambda to: call("POST", url["control"] + "/v1/manage", {"tenant": "acme", "app": "adviser", "action": "switch_model", "from": MODEL, "to": to}, **admin)[0]  # noqa: E731, E501
+    check(manage(CHEAP) == 200, "switched")
+    time.sleep(1)  # let the proxy fetch the rule
+    for _ in range(12):
+        ask("adviser")
+    s = next(s for s in reversed(get("limit", "/v1/switches?tenant=acme")["switches"]) if s["app"] == "adviser")
+    expected = (1 - CHEAP_COST / COST) * 100
+    check(abs(s["predicted"]["saving_pct"] - expected) < 1e-6, f"the test had said {expected:.0f}% less")
+    result = lambda: get("cost", f"/v1/switch-result?tenant=acme&app=adviser&from={MODEL}&to={CHEAP}&at_ms={s['at_ms']}&until_ms=0")  # noqa: E731
+    r = wait("the calls since", lambda: (lambda r: r if r["calls_after"] == 12 else None)(result()))
+    check(abs(r["saving_pct"] - expected) < 1e-6 and abs(r["saved_usd"] - 12 * (COST - CHEAP_COST)) < 1e-9, f"it saved {r['saving_pct']:.0f}% (${r['saved_usd']:.6f})")
+    check(not [r for r in recs("adviser").values() if r["model"] == MODEL], "the old model is no longer something to save on")
+    check(start_test(app="twin", to=MODEL)[0] == 200, "a model can be tested against itself")
+    time.sleep(1)
+    for _ in range(12):
+        ask("twin")
+    t = wait("that test to finish", lambda: next(t for t in get("limit", "/v1/tests?tenant=acme")["tests"] if t["app"] == "twin" and t["status"] == "done"))
+    res = all_pairs(t)
+    check((res["pairs"], res["saving_pct"], res["verdict"]) == (10, 0, "unclear"), "which shows no clear difference")
+
+    print("11. a new customer")
     for table, row in (("tenants", {"pk": {"S": "TENANT"}, "sk": {"S": "newco"}, "data": {"S": "{}"}}),):
         subprocess.run(["aws", "dynamodb", "put-item", "--endpoint-url", ddb, "--table-name", table, "--item", json.dumps(row)],
                        env={**os.environ, **aws}, check=True)  # fmt: skip
-    price = lambda p, **who: call("PUT", url["limit"] + "/v1/prices", {"tenant": "newco", "provider": "hive", "model": MODEL, "price": p}, **who)[0]  # noqa: E731, E501
-    check(price({"input": 1, "output": 1}, x_aq_user="ravi", x_aq_roles="viewer") == 403, "a viewer cannot set prices")
-    check(price({"input": -1, "output": 1}, **admin) == 409, "a negative price is refused")
-    check(price({"input": 1, "output": 2}, **admin) == 200, "an admin can")
+    set_price = lambda p, **who: call("PUT", url["limit"] + "/v1/prices", {"tenant": "newco", "provider": "hive", "model": MODEL, "price": p}, **who)[0]  # noqa: E731, E501
+    check(set_price({"input": 1, "output": 1}, x_aq_user="ravi", x_aq_roles="viewer") == 403, "a viewer cannot set prices")
+    check(set_price({"input": -1, "output": 1}, **admin) == 409, "a negative price is refused")
+    check(set_price({"input": 1, "output": 2}, **admin) == 200, "an admin can")
     newco = {"tenant": "newco", "budget": {**budget, "app": "bot", "limit_nusd": 1}}
     check(call("PUT", url["limit"] + "/v1/budgets", newco, **admin)[0] == 200, "and a budget")
     time.sleep(16)  # services remember the customer list and prices for 15 s
@@ -360,12 +438,13 @@ def run(ddb: str) -> None:
     state = lambda t: call("GET", url["limit"] + f"/v1/state?tenant={t}")[1]["apps"]  # noqa: E731
     wait("its budget to hold", lambda: any(a["mode"] == "holding" for a in state("newco")))
     check(not any(a["app"] == "bot" and a["mode"] == "holding" for a in state("acme")), "another customer's app of the same name is not touched")
-    saved = call("GET", url["cost"] + "/v1/savings?tenant=newco")[1]["total"]
-    check(saved["switched_calls"] == 3 and abs(saved["saved_usd"] - 3 * (CHEAP_COST - 0.003)) < 1e-9, "a switch to a dearer model shows as a loss")
+    check(get("cost", "/v1/switch-counts?tenant=newco")["total"]["switched_calls"] == 3, "calls on a switched model are counted")
+    g = next(g for g in get("cost", "/v1/savings?tenant=newco")["groups"] if g["app"] == "bot")
+    check(abs(g["cost_usd"] - 3 * 0.003) < 1e-9, "and savings are worked out at its own price too")
     own = call("GET", url["cost"] + f"/v1/requests?tenant=newco&from_ms={now - 1000}&to_ms={now + 1000}")[1]["requests"]
     check([(r["conversation"], r["step"]) for r in own] == [("c1", 0), ("c1", 1), ("c1", 2)], "calls keep their conversation")
 
-    print("10. the active copies die")
+    print("12. the active copies die")
     active = {s: next(c for c in "ab" if "this copy is now active" in (logs / f"{s}-{c}.log").read_text()) for s in ("cost", "limit")}
     # Paid requests so far. (Refused ones are listed too, at no cost.)
     counted = lambda: abs(spent()["cost_usd"] - provider_cost) < 1e-9  # noqa: E731

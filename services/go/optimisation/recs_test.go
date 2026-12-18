@@ -7,24 +7,6 @@ import (
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
-func prices() Prices {
-	cached := 0.006
-	return Prices{"hive": {
-		"big":   {Input: 0.30, Output: 1.20, CachedInput: &cached},
-		"small": {Input: 0.15, Output: 0.50},
-	}}
-}
-
-func reqs(n int, model string, in, out float64, finish string) []Request {
-	var rs []Request
-	for i := 0; i < n; i++ {
-		f := finish
-		rs = append(rs, Request{App: "shop", Model: model, InputTokens: in, OutputTokens: out,
-			CostUSD: (in*0.30 + out*1.20) / 1e6, Priced: true, Status: 200, FinishReason: &f})
-	}
-	return rs
-}
-
 func find(recs []Rec, kind string) *Rec {
 	for i := range recs {
 		if recs[i].Kind == kind {
@@ -34,61 +16,76 @@ func find(recs []Rec, kind string) *Rec {
 	return nil
 }
 
-func TestCheaperModelSavingIsExact(t *testing.T) {
-	r := find(recommend(reqs(10, "big", 100, 200, "stop"), prices(), 1), "cheaper_model")
-	if r == nil {
-		t.Fatal("expected a cheaper-model idea")
+func TestOnlyACheaperModelCarriesASaving(t *testing.T) {
+	month, longer := 3.16, 2.2
+	g := Group{App: "shop", Model: "big", Calls: 10, CostUSD: 2, InputTokens: 20_000, OutputTokens: 9_000, OutputUSD: 1.6, ReasoningUSD: 1.1, CutOff: 4, CutOffUSD: 0.8, Unmeasured: 2,
+		Best: &Alternative{Model: "small", BreaksEvenAtLongerBy: &longer, Measured: &Measured{Verdict: "cheaper", Calls: 30, SavingUSD: 1.1, SavingPct: 55, LowPct: 40, HighPct: 60, MonthlySavingUSD: &month}}}
+	recs := recommend([]Group{g})
+	if r := recs[0]; r.Kind != "cheaper_model" || *r.SavingUSD != 1.1 || *r.MonthlySavingUSD != month || r.To != "small" {
+		t.Fatalf("the saving must be the cost service's own figure, first: %+v", r)
 	}
-	// per request: big = (100*0.30 + 200*1.20)/1e6 = 0.00027; small = (100*0.15 + 200*0.50)/1e6 = 0.000115
-	want := 10 * (0.00027 - 0.000115) * 30
-	if !near(*r.MonthlySavingUSD, want) {
-		t.Fatalf("saving %v, want %v", *r.MonthlySavingUSD, want)
+	// Not tried yet: worth testing, with no figure.
+	g.Best = &Alternative{Model: "small", BreaksEvenAtLongerBy: &longer}
+	recs = recommend([]Group{g})
+	if find(recs, "cheaper_model") != nil {
+		t.Error("a saving nobody measured")
 	}
-}
-
-func TestCutOffAnswersAreReported(t *testing.T) {
-	rs := append(reqs(3, "big", 50, 120, "length"), reqs(7, "big", 50, 80, "stop")...)
-	r := find(recommend(rs, prices(), 1), "cut_off_answers")
-	if r == nil || r.MonthlySavingUSD != nil {
-		t.Fatalf("expected a cut-off note without a made-up saving, got %+v", r)
-	}
-}
-
-func TestShorterAnswersOnlyWhenOutputDominates(t *testing.T) {
-	if find(recommend(reqs(5, "big", 2000, 50, "stop"), prices(), 1), "shorter_answers") != nil {
-		t.Fatal("input-heavy traffic should not get a shorter-answers idea")
-	}
-	if find(recommend(reqs(5, "big", 50, 600, "stop"), prices(), 1), "shorter_answers") == nil {
-		t.Fatal("output-heavy traffic should get one")
+	for _, kind := range []string{"worth_testing", "cut_off_answers", "long_answers", "prompt_caching", "unmeasured"} {
+		if r := find(recs, kind); r == nil || r.SavingUSD != nil || r.MonthlySavingUSD != nil {
+			t.Errorf("%s: want a note without a saving, got %+v", kind, r)
+		}
 	}
 }
 
-func TestPromptCachingForLongUncachedPrompts(t *testing.T) {
-	r := find(recommend(reqs(4, "big", 2000, 50, "stop"), prices(), 1), "prompt_caching")
-	if r == nil {
-		t.Fatal("expected a caching idea")
-	}
-	want := 0.5 * 8000 * (0.30 - 0.006) / 1e6 * 30
-	if !near(*r.MonthlySavingUSD, want) {
-		t.Fatalf("saving %v, want %v", *r.MonthlySavingUSD, want)
+func TestNoIdeaWithoutASaving(t *testing.T) {
+	if recs := recommend([]Group{{App: "shop", Model: "big", Calls: 10, CostUSD: 1, InputTokens: 10, OutputTokens: 10}}); len(recs) != 0 {
+		t.Fatalf("got %+v", recs)
 	}
 }
 
 func TestUnpricedModelGetsAPriceReminderOnly(t *testing.T) {
-	rs := []Request{{App: "shop", Model: "glm", InputTokens: 10, OutputTokens: 10, Status: 200}}
-	recs := recommend(rs, prices(), 1)
+	recs := recommend([]Group{{App: "shop", Model: "glm", Unpriced: 3}})
 	if len(recs) != 1 || recs[0].Kind != "unpriced" {
 		t.Fatalf("got %+v", recs)
 	}
 }
 
-func TestFailedRequestsAreIgnored(t *testing.T) {
-	rs := reqs(5, "big", 100, 200, "stop")
-	for i := range rs {
-		rs[i].Status = 429
+func TestSelfHostNeedsASpeedTestAndAPrice(t *testing.T) {
+	benchmarks, err := loadBenchmarks("../../../config/gpu-benchmarks.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(recommend(rs, prices(), 1)) != 0 {
-		t.Fatal("refused requests cost nothing and should give no ideas")
+	const ds = "deepseek-ai/deepseek-v4.1-flash-1017"
+	// A million calls of 1,000 in and 300 out: $205 at today's prices.
+	calls := func(hours float64) []Group {
+		return []Group{{Model: ds, Calls: 1e6, InputTokens: 1e9, OutputTokens: 3e8, CostUSD: 205, Hours: hours}, {Model: "x", Calls: 1, CostUSD: 1}}
+	}
+	server := func(usdPerHour float64) []GPUCard {
+		return []GPUCard{{InstanceType: "p6-b200.48xlarge", USDPerMonth: usdPerHour * HoursPerMonth}}
+	}
+	for _, c := range []struct {
+		name    string
+		groups  []Group
+		cards   []GPUCard
+		verdict string
+	}{
+		{"no calls", nil, server(60), ""},
+		{"no speed test", []Group{{Model: "x", Calls: 1, CostUSD: 1, InputTokens: 1}}, server(60), ""},
+		{"no price for that server", calls(730), []GPUCard{{InstanceType: "p5.48xlarge", USDPerMonth: 48_216}}, ""},
+		// At most 16,282/300 = 54.3 calls a second, worth $40 an hour.
+		{"dearer even when full", calls(730), server(60), "api_cheaper"},
+		{"AWS's Mumbai price on 18 Dec 2026", calls(730), server(160.64525), "api_cheaper"},
+		{"too few calls", calls(730), server(20), "below_break_even"},
+		{"enough calls", calls(10 * 24), server(0.5), "server_cheaper"},
+		{"volume not known yet", calls(3), server(20), ""},
+	} {
+		if got := compareSelfHost(c.groups, benchmarks, c.cards, "ap-south-1"); got.Verdict != c.verdict || got.Reason == "" {
+			t.Errorf("%s: got %+v", c.name, got)
+		}
+	}
+	got := compareSelfHost(calls(730), benchmarks, server(20), "ap-south-1")
+	if !near(got.BreakEvenCalls/(20*730/0.000205), 1) || !near(got.MostCalls/(16282.0/300*730*3600), 1) {
+		t.Fatalf("got %+v", got)
 	}
 }
 

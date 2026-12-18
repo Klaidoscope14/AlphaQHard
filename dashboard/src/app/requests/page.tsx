@@ -290,7 +290,7 @@ function RequestsLog() {
                         <td className="py-2 pr-3 text-right">
                           {count(r.input_tokens)} / {count(r.output_tokens)}
                         </td>
-                        <td className="py-2 pr-3 text-right">{r.priced ? money(r.cost_usd) : <span className="text-warning">no price</span>}</td>
+                        <td className="py-2 pr-3 text-right">{r.priced ? money(r.cost_usd) : <span className="text-warning">{r.usage_missing ? "not measured" : "no price"}</span>}</td>
                         <td className={`py-2 pr-3 whitespace-nowrap ${tone[st.tone]}`}>{st.label}</td>
                         <td className="py-1 pr-2">
                           <button
@@ -323,7 +323,7 @@ function RequestsLog() {
                               </div>
                               <div>
                                 <dt className="text-muted">Cost</dt>
-                                <dd>{r.priced ? `$${r.cost_usd.toFixed(6)}` : "No price known for this model"}</dd>
+                                <dd>{r.priced ? `$${r.cost_usd.toFixed(6)}` : r.usage_missing ? "The provider never said how many tokens this call used" : "No price known for this model"}</dd>
                               </div>
                               <div>
                                 <dt className="text-muted">Result</dt>

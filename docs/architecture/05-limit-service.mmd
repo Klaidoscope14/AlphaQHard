@@ -13,6 +13,7 @@ flowchart LR
   EVAL -->|"under 80%"| OK["Nothing to do"]
   EVAL -->|"80% or more"| CLOSE["limit close event"]
   EVAL -->|"100%"| HIT["limit hit event<br/>proxy starts holding requests"]
+  COST["Cost service<br/>/v1/savings"] -.->|"cheaper model, with the measured saving, if any"| CLOSE
   CLOSE --> BUSOUT["Event bus"]
   HIT --> BUSOUT
   EVAL --> DB[("Limit state + rules<br/>DynamoDB")]

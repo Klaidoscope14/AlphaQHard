@@ -87,6 +87,12 @@ pub fn event_to_item(ev: &UsageEvent) -> HashMap<String, AttributeValue> {
     if let Some(f) = &ev.finish_reason {
         item.insert("finish_reason".into(), s(f));
     }
+    if let Some(m) = &ev.switched_from {
+        item.insert("switched_from".into(), s(m));
+    }
+    if ev.usage_missing {
+        item.insert("usage_missing".into(), AttributeValue::Bool(true));
+    }
     if let Some(l) = &ev.loop_info {
         item.insert("loop_id".into(), s(&l.id));
         item.insert("loop_tool".into(), s(&l.tool));
@@ -96,13 +102,13 @@ pub fn event_to_item(ev: &UsageEvent) -> HashMap<String, AttributeValue> {
     if let Some(t) = &ev.test {
         item.insert("test_id".into(), s(&t.id));
         item.insert("copy_of".into(), s(&t.copy_of));
+        if let Some(m) = &t.from {
+            item.insert("test_from".into(), s(m));
+        }
     }
     if let Some(c) = &ev.conversation {
         item.insert("conversation".into(), s(&c.id));
         item.insert("step".into(), n(c.step.into()));
-    }
-    if let Some(m) = &ev.switched_from {
-        item.insert("switched_from".into(), s(m));
     }
     item
 }
@@ -125,6 +131,8 @@ pub fn item_to_event(item: &HashMap<String, AttributeValue>) -> Option<UsageEven
             reasoning_tokens: get_n("reasoning_tokens").unwrap_or(0),
             cached_tokens: get_n("cached_tokens").unwrap_or(0),
         },
+        switched_from: get_s("switched_from"),
+        usage_missing: item.get("usage_missing").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
         latency_ms: get_n("latency_ms").unwrap_or(0),
         status: get_n("status").unwrap_or(0) as u16,
         streamed: item.get("streamed").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
@@ -136,9 +144,8 @@ pub fn item_to_event(item: &HashMap<String, AttributeValue>) -> Option<UsageEven
             repeats: get_n("loop_repeats").unwrap_or(0) as u32,
             cut: item.get("loop_cut").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
         }),
-        test: get_s("test_id").map(|id| TestInfo { id, copy_of: get_s("copy_of").unwrap_or_default() }),
+        test: get_s("test_id").map(|id| TestInfo { id, copy_of: get_s("copy_of").unwrap_or_default(), from: get_s("test_from") }),
         conversation: get_s("conversation").map(|id| ConversationInfo { id, step: get_n("step").unwrap_or(0) as u32 }),
-        switched_from: get_s("switched_from"),
     })
 }
 
@@ -157,15 +164,16 @@ mod tests {
             provider: "hive".into(),
             model: "m".into(),
             usage: Usage { input_tokens: 38, output_tokens: 18, reasoning_tokens: 13, cached_tokens: 2 },
+            switched_from: Some("big".into()),
+            usage_missing: true,
             latency_ms: 1490,
             status: 200,
             streamed: true,
             ts_ms: 1_766_000_000_000,
             finish_reason: Some("length".into()),
             loop_info: Some(LoopInfo { id: "ab".into(), tool: "lookup".into(), repeats: 3, cut: true }),
-            test: Some(TestInfo { id: "t".into(), copy_of: "e0".into() }),
+            test: Some(TestInfo { id: "t".into(), copy_of: "e0".into(), from: Some("big".into()) }),
             conversation: Some(ConversationInfo { id: "c1".into(), step: 2 }),
-            switched_from: Some("big".into()),
         };
         assert_eq!(item_to_event(&event_to_item(&ev)), Some(ev));
     }

@@ -106,6 +106,7 @@ pub fn router(engine: Arc<Engine>, keys: KeyRing) -> Router {
         .route("/v1/tests/stop", post(stop_test))
         .route("/v1/prices", get(list_prices).put(put_price))
         .route("/v1/changes", get(list_changes))
+        .route("/v1/switches", get(list_switches))
         .route("/v1/changes/undo", post(undo))
         // For the control and account services.
         .route("/internal/manage", post(manage))
@@ -217,6 +218,13 @@ async fn put_price(State(e): State<Arc<Engine>>, headers: HeaderMap, Json(b): Js
 async fn list_changes(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {
     match e.history(&tenant(q.tenant)).await {
         Ok(changes) => Json(json!({"changes": changes})).into_response(),
+        Err(err) => failed(err),
+    }
+}
+
+async fn list_switches(State(e): State<Arc<Engine>>, Query(q): Query<TenantQuery>) -> Response {
+    match e.switches(&tenant(q.tenant)).await {
+        Ok(switches) => Json(json!({"switches": switches})).into_response(),
         Err(err) => failed(err),
     }
 }

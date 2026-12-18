@@ -3,7 +3,7 @@
 // so hold/continue/stop, budgets and alerts behave like the demo story.
 // Server-only: imported by lib/backend.ts.
 
-import type { AppView, Budget, Decision, Alert } from "./types";
+import type { AppView, Budget, Decision, Alert, Suggestion } from "./types";
 
 const NUSD = 1e9;
 const MIN = 60_000;
@@ -23,6 +23,12 @@ type Store = {
 };
 
 const g = globalThis as unknown as { __aqMock?: Store };
+
+/** A switch a (sample) cost test measured as cheaper. */
+function suggestion(from: string, to: string): Suggestion {
+  const measured = { verdict: "cheaper" as const, calls: 30, saving_pct: 61, low_pct: 55, high_pct: 66, saving_usd: 14.3 };
+  return { from, to, calls: 9_120, cost_usd: 23.4, chosen: false, known: { model: to, breaks_even_at_length: 3.4, measured } };
+}
 
 function budget(app: string, limit: number): Budget {
   return {
@@ -78,7 +84,7 @@ function store(): Store {
         ts_ms: now - 4 * MIN,
         dismissed: false,
         extra: {
-          suggestion: { from: "deepseek-ai/deepseek-v4-0925", to: "deepseek-ai/deepseek-v4.1-flash-1017", input_saving_pct: 75, output_saving_pct: 72 },
+          suggestion: suggestion("deepseek-ai/deepseek-v4-0925", "deepseek-ai/deepseek-v4.1-flash-1017"),
         },
       },
       {
@@ -135,6 +141,7 @@ function costs() {
     input_tokens: Math.round(cost * 2_900_000),
     output_tokens: Math.round(cost * 610_000),
     unpriced_requests: 0,
+    unmeasured_requests: 0,
   });
   const extra = connectedTraffic().map((app, i) => ({
     ts_ms: now - 2000 - i * 1000,
@@ -281,7 +288,7 @@ function state() {
         mode === "holding" && d ? Math.max(1, Math.round((12 * Math.min(now - (d.deadline_ms - 5 * MIN), 5 * MIN)) / MIN)) : 0,
       suggestion:
         mode === "warning" && !s.modelSwitch[app]
-          ? { from: MODELS[0], to: MODELS[1], input_saving_pct: 75, output_saving_pct: 72 }
+          ? suggestion(MODELS[0], MODELS[1])
           : null,
     };
   });
@@ -364,39 +371,45 @@ function explain() {
 }
 
 function recommendations() {
+  const none = { saving_usd: null, saving_pct: null, monthly_saving_usd: null };
   return {
     requests_analysed: 18_420,
+    days: 7,
     recommendations: [
       {
         id: "r1",
         app: "gift-shop-python",
         model: MODELS[0],
         kind: "cheaper_model",
-        title: "Use deepseek-v4.1-flash for gift-shop-python",
-        detail: "Most requests are short product questions. The flash model costs about 75% less per token.",
+        title: "Switch to deepseek-v4.1-flash-1017",
+        to: MODELS[1],
+        detail: "That is $14.30 of the $23.40 the last 9,120 calls cost. A switch moves all of this app's calls on this model.",
+        saving_usd: 14.3,
+        saving_pct: 61,
         monthly_saving_usd: 61.2,
-        basis: "Last 7 days of traffic at current prices",
-        assumption: "Answer quality is acceptable for short questions",
+        basis: "Measured by a cost test on 30 of this app's calls; likely between 55% and 66% less.",
+        limit: "The test did not check the answers. Do that before you switch.",
       },
       {
         id: "r2",
         app: "gift-shop-python",
         model: MODELS[0],
-        kind: "prompt_size",
-        title: "Trim the v2.4 system prompt",
-        detail: "v2.4 sends about 3,400 input tokens per request, up from 900 in v2.3.",
-        monthly_saving_usd: 38.5,
-        basis: "Input tokens per request, v2.3 vs v2.4",
+        kind: "unmeasured",
+        title: "Some calls could not be measured",
+        detail: "12 of 9,132 calls ended without the provider saying how many tokens they used. Your bill may be higher than shown.",
+        ...none,
+        basis: "Calls that reached the provider but returned no token usage.",
       },
       {
         id: "r3",
         app: "support-bot",
         model: MODELS[0],
-        kind: "caching",
-        title: "Cache repeated questions in support-bot",
-        detail: "31% of questions in the last day were exact repeats.",
-        monthly_saving_usd: null,
-        basis: "Exact-match prompts, last 24 hours",
+        kind: "worth_testing",
+        title: `Worth testing: ${MODELS[1]}`,
+        to: MODELS[1],
+        detail: "Its prices are lower, but a switch pays only if its answers, hidden reasoning included, stay under 3.4 times as long as now.",
+        ...none,
+        basis: "Each of these calls priced again on the new model, with nothing cached.",
       },
     ],
   };
@@ -412,8 +425,7 @@ function gpus() {
     ],
     quotas: { g_and_vt_vcpus: 8, p_vcpus: 0, known: true },
     warning: "Sample data: prices are illustrative.",
-    api_month_end_usd: 148.3 + Object.values(store().spend).reduce((a, b) => a + b, 0) + 13 * 10.1,
-    api_daily_rate_usd: 10.1,
+    self_host: { model: MODELS[1], verdict: "", reason: "Sample data: no comparison for these models." },
     hours_per_month: 730,
     quota_request_url: "https://console.aws.amazon.com/servicequotas/",
   };
@@ -619,8 +631,12 @@ export async function mockResponse(url: string, init: RequestInit = {}): Promise
       return json({ tests: [] });
     case "/v1/models":
       return json({ models: ["deepseek-ai/deepseek-v4.1-1017", "deepseek-ai/deepseek-v4.1-flash-1017"], apps: { "gift-shop-python": ["deepseek-ai/deepseek-v4.1-1017"] } });
-    case "/v1/savings":
-      return json({ total: { saved_usd: 12.4, switched_calls: 3120, loop_calls_refused: 18 }, apps: {} });
+    case "/v1/switch-counts":
+      return json({ total: { switched_calls: 3120, loop_calls_refused: 18 } });
+    case "/v1/switches":
+      return json({ switches: [] });
+    case "/v1/suggested-budgets":
+      return json({ budgets: [] });
     case "/v1/conversations":
       return json({ apps: { "support-bot": { conversations: 214, avg_cost_usd: 0.021, avg_calls: 3.4, max_cost_usd: 0.37, max_calls: 41 } } });
     case "/v1/disconnect/apps":

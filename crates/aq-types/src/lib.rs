@@ -4,6 +4,7 @@
 //! numbers about one AI request, never the prompt or the answer.
 
 pub mod pricing;
+pub mod savings;
 
 use std::collections::BTreeMap;
 
@@ -43,6 +44,9 @@ pub struct TestInfo {
     pub id: String,
     /// Event id of the app's own call that was copied.
     pub copy_of: String,
+    /// The model the app uses now, if only the model was changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 /// One AI request, as counted by the proxy.
@@ -63,8 +67,15 @@ pub struct UsageEvent {
     pub provider: String,
     /// Model id as sent to the provider.
     pub model: String,
+    /// The model this call asked for, if an owner's switch changed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switched_from: Option<String>,
     #[serde(flatten)]
     pub usage: Usage,
+    /// The provider did the work but never said how many tokens it used, so
+    /// the cost is unknown. Not the same as a call that cost nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub usage_missing: bool,
     /// Total time from request received to last byte sent back.
     pub latency_ms: u64,
     /// HTTP status returned by the provider.
@@ -84,9 +95,6 @@ pub struct UsageEvent {
     pub test: Option<TestInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<ConversationInfo>,
-    /// The model the app asked for, if the owner's switch replaced it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub switched_from: Option<String>,
 }
 
 /// Token counts reported by the provider.
@@ -114,7 +122,9 @@ impl Usage {
         let reasoning_tokens = usage
             .get("completion_tokens_details")
             .and_then(|d| n(d, "reasoning_tokens"))
-            .unwrap_or(0);
+            .or_else(|| n(usage, "reasoning_tokens")) // where Hive puts it for GLM
+            .unwrap_or(0)
+            .min(output_tokens); // GLM can report more reasoning than output
         let cached_tokens = usage
             .get("prompt_tokens_details")
             .and_then(|d| n(d, "cached_tokens"))
@@ -190,6 +200,9 @@ pub struct TestRule {
     /// Also try a lower answer limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u64>,
+    /// Copy one call in this many, so the sample is spread out (0 or 1: every call).
+    #[serde(default)]
+    pub one_in: u64,
 }
 
 /// Rules the proxy applies to one app.
@@ -246,6 +259,25 @@ mod tests {
         assert_eq!(
             Usage::from_openai(&u),
             Some(Usage { input_tokens: 38, output_tokens: 18, reasoning_tokens: 13, cached_tokens: 0 })
+        );
+    }
+
+    #[test]
+    fn events_from_older_proxies_still_load() {
+        let old = json!({"event_id": "e", "tenant_id": "t", "app": "a", "version": "v", "provider": "hive", "model": "m",
+            "input_tokens": 1, "output_tokens": 2, "latency_ms": 3, "status": 200, "streamed": false, "ts_ms": 4});
+        let ev: UsageEvent = serde_json::from_value(old).unwrap();
+        assert_eq!((ev.usage_missing, ev.switched_from), (false, None));
+    }
+
+    #[test]
+    fn reads_glm_usage() {
+        // A real answer from Hive, 18 Dec 2026.
+        let u = json!({"prompt_tokens": 17, "total_tokens": 77, "completion_tokens": 60,
+            "prompt_tokens_details": {"cached_tokens": 0}, "reasoning_tokens": 62});
+        assert_eq!(
+            Usage::from_openai(&u),
+            Some(Usage { input_tokens: 17, output_tokens: 60, reasoning_tokens: 60, cached_tokens: 0 })
         );
     }
 

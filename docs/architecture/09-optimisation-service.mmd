@@ -1,17 +1,24 @@
 flowchart LR
-  subgraph OPT["OPTIMISATION SERVICE - Go on Lambda"]
+  subgraph OPT["OPTIMISATION SERVICE - Go"]
     direction TB
-    PU["Price updater, daily<br/>AWS Price List API + outside API prices"]
-    CALC["Self-host vs API calculator"]
-    RECS["Recommendations store"]
+    RECS["Savings ideas<br/>words the Cost service's figures<br/>works out no prices itself"]
+    CALC["Self-host vs API<br/>calls a month to break even"]
+    CARDS["GPU cards<br/>price and account limit"]
   end
 
-  BENCH["Benchmark runner - EC2 Graviton<br/>measures real speed of small open models<br/>feeds the calculator with real numbers"]
+  COST["Cost service<br/>/v1/savings"] --> RECS
+  COST -->|"real cost per call"| CALC
+  BENCH["Published speed tests<br/>config/gpu-benchmarks.json, with sources"] --> CALC
+  AWS["AWS Price List API<br/>Service Quotas"] --> CARDS
+  CARDS -->|"price of the tested server"| CALC
+  CALC -->|"speed test and price"| VERDICT["Verdict and break-even"]
+  CALC -->|"either is missing"| NONE["No verdict, and why"]
+  GW["API Gateway<br/>/v1/recommendations, /v1/gpus"] --> RECS
+  GW --> CARDS
 
-  PU --> PDB[("Price list<br/>DynamoDB, incl. Flex support")]
-  BENCH --> PDB
-  GW["API Gateway<br/>/v1/optimise"] -->|"expected users, what the agent does"| CALC
-  CALC --> PDB
-  CALC --> LIST["List of options with monthly cost<br/>API, EC2 GPU, SageMaker AI endpoint<br/>user picks"]
-  BUS["Event bus<br/>recommendations from AI Service"] --> RECS
-  GW -->|"show savings ideas"| RECS
+  subgraph LATER["PLANNED"]
+    direction TB
+    P1["Flex and Batch prices"]
+    P2["GPU Spot prices"]
+    P3["Our own speed tests"]
+  end

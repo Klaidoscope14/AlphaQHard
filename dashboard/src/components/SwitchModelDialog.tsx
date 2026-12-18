@@ -1,12 +1,14 @@
 "use client";
 
-// Switch-model card: from, to, saving, Switch / Not now. Replaces the browser
+// Switch-model card: from, to, what a cost test measured, Switch / Not now. A model
+// nobody tested on this app's calls can only be tried, not switched to. Replaces the browser
 // confirm() so the choice can be reviewed on a phone like the hold sheet.
 // Open it from anywhere with openSwitch(app, suggestion).
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, Repeat } from "lucide-react";
-import { type Suggestion, postJSON } from "@/lib/types";
+import { ArrowDown, FlaskConical, Repeat } from "lucide-react";
+import { type Suggestion, canSwitch, postJSON, savingText } from "@/lib/types";
 import { modelName } from "@/lib/format";
 
 const EVENT = "aq:switch-model";
@@ -54,10 +56,8 @@ export default function SwitchModelDialog() {
   }
 
   const s = d?.suggestion;
-  const saving =
-    s && s.input_saving_pct !== null && s.output_saving_pct !== null
-      ? `About ${s.input_saving_pct}% cheaper on input tokens and ${s.output_saving_pct}% on output tokens.`
-      : "Saving unknown: one of the models has no price yet.";
+  const ready = s ? canSwitch(s) : false;
+  const known = s ? savingText(s) : "";
 
   return (
     <dialog
@@ -72,7 +72,7 @@ export default function SwitchModelDialog() {
       {d && s && (
         <div className="flex flex-col gap-4 p-5 sm:p-6">
           <h2 id="sw-title" className="flex items-center gap-2 text-lg font-semibold">
-            <Repeat aria-hidden className="size-5 text-primary" /> Switch {d.app} to a cheaper model?
+            <Repeat aria-hidden className="size-5 text-primary" /> {ready ? `Switch ${d.app} to another model?` : `Try another model for ${d.app}?`}
           </h2>
           <div className="rounded-lg border border-border p-3 text-sm">
             <p className="text-muted">Now</p>
@@ -81,9 +81,11 @@ export default function SwitchModelDialog() {
             <p className="text-muted">After</p>
             <p className="break-all font-medium">{modelName(s.to)}</p>
           </div>
-          <p className="text-sm">{saving}</p>
+          <p className="text-sm">{known.charAt(0).toUpperCase() + known.slice(1)}.</p>
           <p className="text-sm text-muted">
-            Applies to new calls straight away, without a deploy. Answers may differ in quality; you can undo it on the Control page.
+            {ready
+              ? "Applies to all new calls on the old model straight away, without a deploy. We do not check the answers, so do that yourself. You can undo it on the Control page."
+              : "Lower prices do not always mean a lower bill, because models write answers of different lengths. A test copies a few live calls and measures both."}
           </p>
           {error && (
             <p role="alert" className="text-sm text-critical">
@@ -91,13 +93,23 @@ export default function SwitchModelDialog() {
             </p>
           )}
           <div className="flex flex-col gap-2 sm:flex-row-reverse">
-            <button
-              onClick={confirm}
-              disabled={busy}
-              className="min-h-11 flex-1 rounded-md bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
-            >
-              {busy ? "Switching…" : "Switch model"}
-            </button>
+            {ready ? (
+              <button
+                onClick={confirm}
+                disabled={busy}
+                className="min-h-11 flex-1 rounded-md bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
+              >
+                {busy ? "Switching…" : "Switch model"}
+              </button>
+            ) : (
+              <Link
+                href="/optimise#new-test"
+                onClick={() => setD(null)}
+                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover"
+              >
+                <FlaskConical aria-hidden className="size-4" /> Try it on a few calls
+              </Link>
+            )}
             <button onClick={() => setD(null)} className="min-h-11 rounded-md border border-border-input px-4 hover:bg-surface-muted">
               Not now
             </button>

@@ -65,7 +65,7 @@ pub fn problem(ev: &UsageEvent, now_ms: u64) -> Option<&'static str> {
     // These become parts of database keys, or are shown to the owner.
     let odd = |v: &str, max: usize| v.is_empty() || v.len() > max || v.contains('#');
     if ev.loop_info.as_ref().is_some_and(|l| odd(&l.id, 64) || l.tool.len() > 400)
-        || ev.test.as_ref().is_some_and(|t| odd(&t.id, 64) || odd(&t.copy_of, 64))
+        || ev.test.as_ref().is_some_and(|t| odd(&t.id, 64) || odd(&t.copy_of, 64) || t.from.as_ref().is_some_and(|m| odd(m, 200)))
         || ev.conversation.as_ref().is_some_and(|c| odd(&c.id, 64))
         || ev.switched_from.as_ref().is_some_and(|m| odd(m, 200))
     {

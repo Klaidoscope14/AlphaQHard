@@ -49,6 +49,11 @@ fn variant(body: &Value, rule: &TestRule) -> Value {
     v
 }
 
+/// Whether this call is in the sample. Event ids are random, so this is a fair draw.
+fn drawn(event_id: &str, one_in: u64) -> bool {
+    one_in <= 1 || uuid::Uuid::parse_str(event_id).is_ok_and(|id| id.as_u128() % u128::from(one_in) == 0)
+}
+
 /// Asks our platform for one of the test's calls. Counted there, so all copies
 /// of the proxy together never go over the owner's number.
 async fn claim(state: &AppState, id: &str) -> bool {
@@ -86,7 +91,7 @@ pub fn start(
     headers: &HeaderMap,
     original: Original,
 ) -> Option<tokio::task::JoinHandle<()>> {
-    if state.finished_tests.has(&rule.id) || body["model"] != json!(rule.from) {
+    if state.finished_tests.has(&rule.id) || body["model"] != json!(rule.from) || !drawn(&original.event_id, rule.one_in) {
         return None;
     }
     let (state, rule) = (state.clone(), rule.clone());
@@ -98,19 +103,21 @@ pub fn start(
         let (started, ts_ms) = (Instant::now(), now_ms());
         let url = format!("{}/chat/completions", state.cfg.upstream_base.trim_end_matches('/'));
         let sent = state.http.post(&url).headers(headers).json(&body).timeout(COPY_TIMEOUT).send().await;
-        let (status, answer) = match sent {
+        // `worked`: the provider took the call on, so it may charge for it.
+        let (status, worked, answer) = match sent {
             Ok(r) => {
                 let status = r.status().as_u16();
                 match r.json::<Value>().await {
-                    Ok(v) => (status, Some(v)),
-                    Err(_) => (if status < 400 { 502 } else { status }, None),
+                    Ok(v) => (status, status < 400, Some(v)),
+                    Err(_) => (if status < 400 { 502 } else { status }, status < 400, None),
                 }
             }
             Err(e) => {
                 warn!(error = %e, "copied call failed");
-                (502, None)
+                (502, !e.is_connect(), None)
             }
         };
+        let usage = answer.as_ref().and_then(|v| v.get("usage")).and_then(Usage::from_openai);
         debug!(test = %rule.id, status, "copied call measured");
         state
             .events
@@ -122,12 +129,13 @@ pub fn start(
                 end_user: original.end_user,
                 provider: state.cfg.provider.clone(),
                 model: rule.model,
-                usage: answer.as_ref().and_then(|v| v.get("usage")).and_then(Usage::from_openai).unwrap_or_default(),
+                usage: usage.unwrap_or_default(),
+                usage_missing: worked && usage.is_none(),
                 latency_ms: started.elapsed().as_millis() as u64,
                 status,
                 ts_ms,
                 finish_reason: answer.as_ref().and_then(sse::finish_reason),
-                test: Some(TestInfo { id: rule.id, copy_of: original.event_id }),
+                test: Some(TestInfo { id: rule.id, copy_of: original.event_id, from: rule.max_tokens.is_none().then_some(rule.from) }),
                 ..Default::default()
             })
             .await;
@@ -139,7 +147,14 @@ mod tests {
     use super::*;
 
     fn rule(max_tokens: Option<u64>) -> TestRule {
-        TestRule { id: "t".into(), from: "big".into(), model: "small".into(), max_tokens }
+        TestRule { id: "t".into(), from: "big".into(), model: "small".into(), max_tokens, one_in: 1 }
+    }
+
+    #[test]
+    fn the_sample_is_spread_out() {
+        let hits = (0..10_000).filter(|_| drawn(&uuid::Uuid::new_v4().to_string(), 20)).count();
+        assert!((350..650).contains(&hits), "about 1 in 20, got {hits}");
+        assert!(drawn("any", 0) && drawn("any", 1));
     }
 
     #[test]

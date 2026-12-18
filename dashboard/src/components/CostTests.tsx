@@ -15,6 +15,7 @@ type Test = {
   from: string;
   to: string;
   max_tokens: number | null;
+  one_in: number;
   calls: number;
   cap_nusd: number;
   created_ms: number;
@@ -33,10 +34,13 @@ type Side = {
   avg_latency_ms: number;
   avg_input_tokens: number;
   avg_output_tokens: number;
+  cached_pct: number;
   cut_off_pct: number;
 };
 type Outcome = {
   pairs: number;
+  unknown: number;
+  verdict: "measuring" | "cheaper" | "dearer" | "unclear";
   current: Side;
   candidate: Side;
   saving_pct: number | null;
@@ -48,9 +52,10 @@ export type Idea = { app: string; from: string; to: string };
 const short = (m: string) => m.split("/").pop() ?? m;
 
 function Verdict({ o }: { o: Outcome }) {
-  if (o.saving_pct === null) return <Tag>Measuring</Tag>;
-  const v = Math.abs(o.saving_pct).toFixed(0);
-  return o.saving_pct >= 0 ? <Tag tone="mint">{v}% cheaper</Tag> : <Tag tone="red">{v}% dearer</Tag>;
+  const v = Math.abs(o.saving_pct ?? 0).toFixed(0);
+  if (o.verdict === "cheaper") return <Tag tone="mint">Measured: {v}% cheaper</Tag>;
+  if (o.verdict === "dearer") return <Tag tone="red">Measured: {v}% dearer</Tag>;
+  return <Tag>{o.verdict === "unclear" ? "No clear difference" : "Too few calls to say"}</Tag>;
 }
 
 function TestCard({ t, onChange }: { t: Test; onChange: () => void }) {
@@ -67,6 +72,7 @@ function TestCard({ t, onChange }: { t: Test; onChange: () => void }) {
     ["Cost per call", (s) => usd(s.avg_cost_usd)],
     ["Time per call", (s) => `${(s.avg_latency_ms / 1000).toFixed(1)} s`],
     ["Answer length", (s) => `${s.avg_output_tokens.toFixed(0)} tokens`],
+    ["Input from cache", (s) => `${s.cached_pct.toFixed(0)}%`],
     ["Answers cut off", (s) => `${s.cut_off_pct.toFixed(0)}%`],
     ["Failed calls", (s) => `${s.failed} of ${s.calls}`],
   ];
@@ -74,7 +80,8 @@ function TestCard({ t, onChange }: { t: Test; onChange: () => void }) {
     <article className="card text-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-lg tracking-tight break-all">
-          {t.app}: {t.to === t.from ? `answers up to ${t.max_tokens} tokens` : `try ${short(t.to)}`}
+          {t.app}:{" "}
+          {t.to !== t.from ? `try ${short(t.to)}` : t.max_tokens ? `answers up to ${t.max_tokens} tokens` : `${short(t.to)} against itself`}
         </h3>
         {o && <Verdict o={o} />}
       </div>
@@ -110,10 +117,13 @@ function TestCard({ t, onChange }: { t: Test; onChange: () => void }) {
             </table>
           </div>
           <p className="mt-3 text-xs text-muted">
-            The same {o.pairs} calls on both.{" "}
+            The same {o.pairs} calls on both,{" "}
+            {t.one_in > 1 ? `one in every ${t.one_in} the app made` : "taken one after another, so other times of day may differ"}.{" "}
             {o.saving_low_pct !== null && o.saving_high_pct !== null
               ? `Likely saving: ${o.saving_low_pct.toFixed(0)}% to ${o.saving_high_pct.toFixed(0)}%. `
               : "Too few calls for a likely range. "}
+            {o.candidate.failed > 0 && "A failed copy counts as its own cost plus the original call's, because it saves nothing. "}
+            {o.unknown > 0 && `${o.unknown} more were left out because the provider gave no token counts. `}
             This measures cost and speed, not whether the answers are as good. Check that yourself before switching.
           </p>
         </>
@@ -125,7 +135,7 @@ function TestCard({ t, onChange }: { t: Test; onChange: () => void }) {
             <button className="btn" disabled={busy} onClick={() => run(async () => { await postJSON("/api/tests/stop", { id: t.id }); onChange(); })}>
               End test
             </button>
-          ) : t.to !== t.from && o?.saving_pct != null && o.saving_pct > 0 ? (
+          ) : t.to !== t.from && t.max_tokens === null && o?.verdict === "cheaper" ? (
             switched ? (
               <span className="text-mint-ink">Switched. You can undo it in the history on the Control page.</span>
             ) : (
@@ -133,7 +143,7 @@ function TestCard({ t, onChange }: { t: Test; onChange: () => void }) {
                 className="btn btn-main"
                 disabled={busy}
                 onClick={async () => {
-                  if (!window.confirm(`Switch ${t.app} from ${t.from} to ${t.to}?`)) return;
+                  if (!window.confirm(`Switch all of ${t.app}'s calls on ${t.from} to ${t.to}?`)) return;
                   const ok = await run(() => postJSON("/api/control/manage", { app: t.app, action: "switch_model", from: t.from, to: t.to }));
                   if (ok) setSwitched(true);
                 }}
@@ -154,7 +164,7 @@ function TestCard({ t, onChange }: { t: Test; onChange: () => void }) {
 function NewTest({ idea, onStarted }: { idea: Idea | null; onStarted: () => void }) {
   const [known] = usePoll<{ models: string[]; apps: Record<string, string[]> }>("/api/optimise/models", 60_000);
   const { busy, error, run } = useAction();
-  const [form, setForm] = useState({ app: idea?.app ?? "", from: idea?.from ?? "", to: idea?.to ?? "", max: "", calls: 30, cap: 0.05 });
+  const [form, setForm] = useState({ app: idea?.app ?? "", from: idea?.from ?? "", to: idea?.to ?? "", max: "", calls: 30, cap: 0.05, spread: true });
   const apps = known?.apps ?? {};
   const app = form.app || Object.keys(apps)[0] || "";
   const used = apps[app] ?? [];
@@ -171,7 +181,7 @@ function NewTest({ idea, onStarted }: { idea: Idea | null; onStarted: () => void
       onSubmit={async (e) => {
         e.preventDefault();
         const max_tokens = form.max ? Number(form.max) : null;
-        if (await run(() => postJSON("/api/tests", { app, from, to, max_tokens, calls: form.calls, cap_usd: form.cap }))) onStarted();
+        if (await run(() => postJSON("/api/tests", { app, from, to, max_tokens, calls: form.calls, cap_usd: form.cap, spread: form.spread }))) onStarted();
       }}
     >
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -200,6 +210,13 @@ function NewTest({ idea, onStarted }: { idea: Idea | null; onStarted: () => void
         <label>
           Calls to copy
           <input type="number" min={5} max={100} required className="field mt-1 block w-full" value={form.calls} onChange={(e) => setForm({ ...form, calls: Number(e.target.value) })} />
+        </label>
+        <label>
+          Which calls
+          <select className="field mt-1 block w-full" value={form.spread ? "spread" : "next"} onChange={(e) => setForm({ ...form, spread: e.target.value === "spread" })}>
+            <option value="spread">A sample over about an hour (more typical)</option>
+            <option value="next">The very next calls (quick)</option>
+          </select>
         </label>
         <label>
           Spend at most (USD)

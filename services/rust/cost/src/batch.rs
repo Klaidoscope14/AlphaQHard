@@ -19,20 +19,10 @@ pub const MAX_ITEMS: usize = 100;
 /// The most actions one event can add: its mark, a minute row, a loop, a test.
 const PER_EVENT: usize = 4;
 
-/// The price of one event, and what the model the app asked for would have cost.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Priced {
-    pub cost: Option<u64>,
-    pub saved: i128,
-}
-
-pub fn price(prices: &Prices, ev: &UsageEvent) -> Priced {
-    let cost = prices.cost_nusd(&ev.provider, &ev.model, &ev.usage);
-    let saved = match (cost, &ev.switched_from) {
-        (Some(now), Some(from)) => prices.cost_nusd(&ev.provider, from, &ev.usage).map_or(0, |was| was as i128 - now as i128),
-        _ => 0,
-    };
-    Priced { cost, saved }
+/// What a call cost, or `None` if we cannot know: the provider never reported
+/// its tokens, or we have no price for the model.
+pub fn price(prices: &Prices, ev: &UsageEvent) -> Option<u64> {
+    if ev.usage_missing { None } else { prices.cost_nusd(&ev.provider, &ev.model, &ev.usage) }
 }
 
 /// Additions to one `cost_by_minute` row.
@@ -47,7 +37,7 @@ pub struct MinuteAdd {
     pub input: u64,
     pub output: u64,
     pub unpriced: u64,
-    pub saved: i128,
+    pub unmeasured: u64,
     pub switched: u64,
     pub cuts: u64,
 }
@@ -76,7 +66,7 @@ pub struct TestAdd {
 /// Events to count together, and what they add. Keys are (tenant, sort key).
 #[derive(Debug, Default)]
 pub struct Batch<'a> {
-    pub events: Vec<(&'a UsageEvent, Priced)>,
+    pub events: Vec<(&'a UsageEvent, Option<u64>)>,
     pub minutes: BTreeMap<(String, String), MinuteAdd>,
     pub loops: BTreeMap<(String, String), LoopAdd>,
     pub tests: BTreeMap<(String, String), TestAdd>,
@@ -97,8 +87,8 @@ impl<'a> Batch<'a> {
         self.items() + PER_EVENT <= MAX_ITEMS
     }
 
-    pub fn add(&mut self, ev: &'a UsageEvent, p: Priced) {
-        let cost = p.cost.unwrap_or(0);
+    pub fn add(&mut self, ev: &'a UsageEvent, known: Option<u64>) {
+        let cost = known.unwrap_or(0);
         let cut = ev.loop_info.as_ref().is_some_and(|l| l.cut);
         let m = self.minutes.entry((ev.tenant_id.clone(), minute_key(ev))).or_insert_with(|| MinuteAdd {
             app: ev.app.clone(),
@@ -111,8 +101,8 @@ impl<'a> Batch<'a> {
         m.requests += 1;
         m.input += ev.usage.input_tokens;
         m.output += ev.usage.output_tokens;
-        m.unpriced += u64::from(p.cost.is_none());
-        m.saved += p.saved;
+        m.unpriced += u64::from(known.is_none() && !ev.usage_missing);
+        m.unmeasured += u64::from(ev.usage_missing);
         m.switched += u64::from(ev.switched_from.is_some() && ev.status < 400);
         m.cuts += u64::from(cut);
         if let Some(l) = &ev.loop_info {
@@ -139,12 +129,12 @@ impl<'a> Batch<'a> {
             e.spent += cost;
             e.finished += 1;
         }
-        self.events.push((ev, p));
+        self.events.push((ev, known));
     }
 }
 
 /// Splits events, in order, into batches that each fit one transaction.
-pub fn split<'a>(events: &'a [UsageEvent], prices: impl Fn(&UsageEvent) -> Priced) -> Vec<Batch<'a>> {
+pub fn split<'a>(events: &'a [UsageEvent], prices: impl Fn(&UsageEvent) -> Option<u64>) -> Vec<Batch<'a>> {
     let mut out = vec![Batch::default()];
     for ev in events {
         if !out.last().is_some_and(Batch::has_room) {
@@ -174,6 +164,7 @@ mod tests {
             provider: "hive".into(),
             model: model.into(),
             usage: Usage { input_tokens: 1000, output_tokens: 100, reasoning_tokens: 0, cached_tokens: 0 },
+            usage_missing: false,
             latency_ms: 1,
             status: 200,
             streamed: false,
@@ -214,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn unpriced_and_savings_match_one_by_one() {
+    fn unpriced_unmeasured_and_switched_are_counted_apart() {
         let p = prices();
         let mut sw = ev(0, "a", "small");
         sw.switched_from = Some("big".into());
@@ -222,11 +213,16 @@ mod tests {
         failed.switched_from = Some("big".into());
         failed.status = 500;
         let unknown = ev(2, "a", "nobody/knows");
-        let evs = vec![sw, failed, unknown];
+        let mut silent = ev(3, "a", "small");
+        (silent.usage, silent.usage_missing) = (Usage::default(), true);
+        let mut refused = ev(4, "a", "small");
+        (refused.usage, refused.status) = (Usage::default(), 429);
+        assert_eq!((price(&p, &silent), price(&p, &refused)), (None, Some(0)), "not knowing a cost is not the same as no cost");
+        let evs = vec![sw, failed, unknown, silent, refused];
         let b = &split(&evs, |e| price(&p, e))[0];
         let small = &b.minutes[&("t".into(), minute_key(&evs[0]))];
-        // Big costs 1.2M, small 0.6M: each switched call saved 0.6M.
-        assert_eq!((small.saved, small.switched), (1_200_000, 1), "a failed call counts its saving but not as switched");
+        assert_eq!((small.requests, small.unmeasured, small.unpriced, small.cost), (4, 1, 0, 1_200_000));
+        assert_eq!(small.switched, 1, "a failed call does not count as switched");
         let un = &b.minutes[&("t".into(), minute_key(&evs[2]))];
         assert_eq!((un.unpriced, un.cost, un.requests), (1, 0, 1));
     }
@@ -253,7 +249,7 @@ mod tests {
         let p = prices();
         let mut evs = vec![ev(0, "a", "small"), ev(1, "a", "small")];
         for e in &mut evs {
-            e.test = Some(TestInfo { id: "T".into(), copy_of: "x".into() });
+            e.test = Some(TestInfo { id: "T".into(), copy_of: "x".into(), from: None });
         }
         let b = &split(&evs, |e| price(&p, e))[0];
         assert_eq!(b.tests[&("t".into(), "TEST#T".into())], TestAdd { spent: 1_200_000, finished: 2 });
@@ -267,7 +263,7 @@ mod tests {
             .map(|n| {
                 let mut e = ev(n, &format!("app{n}"), "big");
                 e.loop_info = Some(LoopInfo { id: format!("L{n}"), tool: "t".into(), repeats: 3, cut: false });
-                e.test = Some(TestInfo { id: format!("T{n}"), copy_of: "x".into() });
+                e.test = Some(TestInfo { id: format!("T{n}"), copy_of: "x".into(), from: None });
                 e
             })
             .collect();

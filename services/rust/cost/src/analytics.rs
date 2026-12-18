@@ -89,6 +89,7 @@ struct Req {
     cached_tokens: u64,
     cost_usd: f64,
     priced: bool,
+    usage_missing: bool,
     status: u64,
     finish_reason: Option<String>,
     /// Time from the proxy receiving the call to the end of the answer.
@@ -135,6 +136,7 @@ pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQue
                 cached_tokens: num(it, "cached_tokens"),
                 cost_usd: usd(num(it, "cost_nusd")),
                 priced: it.get("priced").and_then(|v| v.as_bool().ok()).copied().unwrap_or(false),
+                usage_missing: it.contains_key("usage_missing"),
                 status: num(it, "status"),
                 finish_reason: it.get("finish_reason").and_then(|v| v.as_s().ok()).cloned(),
                 latency_ms: num(it, "latency_ms"),
@@ -155,13 +157,12 @@ pub async fn requests(State(state): State<ApiState>, Query(q): Query<RequestsQue
     Json(json!({"requests": out, "truncated": out.len() >= limit})).into_response()
 }
 
-// ---------- savings this month ----------
+// ---------- what the owner's choices did this month, in calls ----------
+// What a switch saved in money is in `savings::switch_result`: it compares real
+// costs, because another model uses different numbers of tokens.
 
 #[derive(Debug, Default, PartialEq, Serialize)]
-struct Saved {
-    /// Cost of the same tokens on the model the app asked for, minus what was
-    /// paid. Negative if a switch made things dearer.
-    saved_usd: f64,
+struct Counts {
     /// Calls that used a model the owner switched to.
     switched_calls: u64,
     /// Calls refused because an agent was stuck. What they would have cost is
@@ -169,37 +170,21 @@ struct Saved {
     loop_calls_refused: u64,
 }
 
-fn signed(item: &HashMap<String, AttributeValue>, k: &str) -> i64 {
-    item.get(k).and_then(|v| v.as_n().ok()).and_then(|v| v.parse().ok()).unwrap_or(0)
+fn add_counts(rows: &[HashMap<String, AttributeValue>]) -> Counts {
+    rows.iter().fold(Counts::default(), |c, row| Counts {
+        switched_calls: c.switched_calls + num(row, "switched"),
+        loop_calls_refused: c.loop_calls_refused + num(row, "loop_cuts"),
+    })
 }
 
-fn add_savings(rows: &[HashMap<String, AttributeValue>]) -> (Saved, BTreeMap<String, Saved>) {
-    let (mut total, mut apps) = (Saved::default(), BTreeMap::<String, Saved>::new());
-    for row in rows {
-        let (nusd, calls, cuts) = (signed(row, "saved_nusd"), num(row, "switched"), num(row, "loop_cuts"));
-        if nusd == 0 && calls == 0 && cuts == 0 {
-            continue;
-        }
-        for s in [&mut total, apps.entry(text(row, "app")).or_default()] {
-            s.saved_usd += nusd as f64 / 1e9;
-            s.switched_calls += calls;
-            s.loop_calls_refused += cuts;
-        }
-    }
-    (total, apps)
-}
-
-/// GET /v1/savings?tenant=dev — since the start of the month.
-pub async fn savings(State(state): State<ApiState>, Query(p): Query<crate::api::Params>) -> Response {
+/// GET /v1/switch-counts?tenant=dev — since the start of the month.
+pub async fn switch_counts(State(state): State<ApiState>, Query(p): Query<crate::api::Params>) -> Response {
     let tenant = p.tenant.unwrap_or_else(|| "dev".into());
     let now_min = (now_ms() / 60_000) as i64;
     let from = month_start_minute(now_min, state.tz_offset_min);
     match minute_rows(&state.db, &tenant, from, now_min).await {
-        Ok(rows) => {
-            let (total, apps) = add_savings(&rows);
-            Json(json!({"since_ms": from * 60_000, "total": total, "apps": apps})).into_response()
-        }
-        Err(e) => unavailable("savings", e),
+        Ok(rows) => Json(json!({"since_ms": from * 60_000, "total": add_counts(&rows)})).into_response(),
+        Err(e) => unavailable("switch counts", e),
     }
 }
 
@@ -293,21 +278,11 @@ mod tests {
     }
 
     #[test]
-    fn savings_can_be_negative_and_are_per_app() {
-        let row = |app: &str, saved: &str, calls: u64, cuts: u64| {
-            HashMap::from([
-                ("app".to_string(), AttributeValue::S(app.into())),
-                ("saved_nusd".to_string(), AttributeValue::N(saved.into())),
-                ("switched".to_string(), AttributeValue::N(calls.to_string())),
-                ("loop_cuts".to_string(), AttributeValue::N(cuts.to_string())),
-            ])
-        };
-        // Rows written before savings existed have none of the fields.
-        let old = HashMap::from([("app".to_string(), AttributeValue::S("old".into()))]);
-        let (total, apps) = add_savings(&[row("a", "3000000000", 2, 0), row("a", "-1000000000", 1, 0), row("b", "0", 0, 4), old]);
-        assert_eq!(apps["a"], Saved { saved_usd: 2.0, switched_calls: 3, loop_calls_refused: 0 });
-        assert_eq!(total, Saved { saved_usd: 2.0, switched_calls: 3, loop_calls_refused: 4 });
-        assert_eq!(apps.len(), 2);
+    fn switched_and_refused_calls_add_up() {
+        let row = |k: &str, v: u64| HashMap::from([(k.to_string(), AttributeValue::N(v.to_string()))]);
+        // Rows written before these counts existed have neither field.
+        let c = add_counts(&[row("switched", 2), row("switched", 1), row("loop_cuts", 4), HashMap::new()]);
+        assert_eq!(c, Counts { switched_calls: 3, loop_calls_refused: 4 });
     }
 
     #[test]
