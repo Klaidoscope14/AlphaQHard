@@ -28,6 +28,7 @@ flowchart TB
       direction LR
       F1["Lambda + function URL<br/>our proxy"]
       F2["IAM role<br/>we borrow it"]
+      F3["EC2 GPU server<br/>only if the customer allows it,<br/>3 hours at most"]
     end
     EDGE --> RUN --> KEEP --> SAFE
   end
@@ -37,7 +38,7 @@ flowchart TB
     L1["WAF + status page"]:::planned
     L2["Kinesis, Athena, OpenSearch"]:::planned
     L3["SageMaker AI forecast"]:::planned
-    L4["GPU server launch on EC2"]:::planned
+    L4["Larger GPU servers"]:::planned
   end
   IAC ~~~ LATER
 

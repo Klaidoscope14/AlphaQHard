@@ -3,7 +3,7 @@ flowchart TB
     direction LR
     CAPP["Customer's AI app<br/>Lambda or ECS, any language<br/>one setting changed"]
     PROXY["Our proxy - AI gateway, Layer 7<br/>Rust on Lambda, answers stream back<br/>counts tokens, applies rules:<br/>switch model, hold, stop, stop loops"]
-    ROLE["Our permission role<br/>find apps, connect them, roll back, GPU limits"]
+    ROLE["Our permission role<br/>find apps, connect them, roll back, GPU limits,<br/>start a GPU server if allowed"]
     CAPP -->|"AI request"| PROXY
   end
 

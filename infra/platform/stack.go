@@ -387,7 +387,7 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 			})}},
 		{name: "account", port: 8088, copies: 1, health: binary, cpu: 256, memMiB: 512, image: goImg("account"), tables: []string{"connections", "api_keys", "changes", "tenants"},
 			env: map[string]string{"ACCOUNT_LISTEN": "0.0.0.0:8088", "PLATFORM_ACCOUNT_ID": *stack.Account(), "PLATFORM_API_URL": apiURL,
-				"CUSTOMER_TEMPLATE_URL": templateURL, "UPSTREAM_BASE_URL": hiveBase, "NOTIFY_URL": url("notification", 8085), "LIMIT_URL": url("limit", 8083),
+				"CUSTOMER_TEMPLATE_URL": templateURL, "UPSTREAM_BASE_URL": hiveBase, "NOTIFY_URL": url("notification", 8085), "LIMIT_URL": url("limit", 8083), "OPTIMISE_URL": url("optimisation", 8087),
 				"CUSTOMER_CODE_BUCKET": *downloads.BucketName(), "USER_POOL_ID": *users.UserPoolId()},
 			extra: []awsiam.PolicyStatement{awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 				Actions: jsii.Strings("cognito-idp:AdminCreateUser", "cognito-idp:AdminDeleteUser", "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup",

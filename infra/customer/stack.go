@@ -4,6 +4,7 @@
 //   - a permission role our platform may borrow, only with this customer's
 //     external ID, to find AI apps, change their AI address setting, and (when
 //     an admin asks) go back to an earlier version;
+//   - only if the customer says yes: permission to start one small GPU server (gpu.go).
 //
 // Apps point their OPENAI_BASE_URL at the ProxyBaseUrl output (the Connect
 // wizard does this for them).
@@ -128,6 +129,8 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 		Actions:   jsii.Strings("servicequotas:GetServiceQuota", "pricing:GetProducts"),
 		Resources: jsii.Strings("*"),
 	}))
+
+	allowGPU(stack, role)
 
 	// The function URL ends with "/"; apps use <url>s/<secret> as their base.
 	awscdk.NewCfnOutput(stack, jsii.String("ProxyBaseUrl"), &awscdk.CfnOutputProps{

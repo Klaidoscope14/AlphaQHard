@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { FlaskConical } from "lucide-react";
 import CostTests, { type Idea } from "@/components/CostTests";
+import { type GpuAnswer, GpuLaunchButton, GpuServer } from "@/components/GpuLaunch";
 import SwitchResults from "@/components/SwitchResults";
 import { useAdmin } from "@/components/Me";
+import { usePoll } from "@/lib/poll";
 import SwitchCounts from "@/components/SwitchCounts";
 import { Tag } from "@/components/ui";
 import { money } from "@/lib/format";
@@ -37,7 +39,6 @@ type Card = {
   usd_per_hour: number;
   usd_per_month: number;
   quota_group: string;
-  fits_quota: boolean;
 };
 
 type SelfHost = {
@@ -55,7 +56,6 @@ type SelfHost = {
 type Gpus = {
   region: string;
   cards: Card[];
-  quotas: { g_and_vt_vcpus: number; p_vcpus: number; known: boolean; error?: string };
   warning: string;
   self_host: SelfHost;
   hours_per_month: number;
@@ -97,6 +97,9 @@ export default function OptimisePage() {
   const [recsFailed, setRecsFailed] = useState(false);
   const [gpus, setGpus] = useState<Gpus | null>(null);
   const [gpuError, setGpuError] = useState<string | null>(null);
+  // Limits come from the connected account; ours would say nothing about theirs.
+  const limits = usePoll<GpuAnswer>("/api/gpu", 60_000)[0]?.limits ?? null;
+  const fits = (c: Card) => !!limits && c.vcpus <= (c.quota_group === "P" ? limits.p_vcpus : limits.g_and_vt_vcpus);
   const [idea, setIdea] = useState<Idea | null>(null);
   const admin = useAdmin();
 
@@ -187,6 +190,8 @@ export default function OptimisePage() {
 
       <CostTests idea={idea} />
 
+      <GpuServer />
+
       <details className="group mt-8 panel p-5">
         <summary className="flex min-h-10 cursor-pointer items-center justify-between gap-2 font-medium">
           Self-host on a GPU instead of paying per request?
@@ -199,17 +204,17 @@ export default function OptimisePage() {
           <>
             <p className="mb-3 text-sm text-muted">
               AWS on-demand Linux prices in {gpus.region}, {gpus.hours_per_month} hours a month.{" "}
-              {gpus.quotas.known ? (
+              {limits ? (
                 <>
-                  Your account may run {gpus.quotas.g_and_vt_vcpus} vCPUs of G/VT GPUs and {gpus.quotas.p_vcpus} of P GPUs.{" "}
-                  {gpus.quotas.g_and_vt_vcpus === 0 && gpus.quotas.p_vcpus === 0 && (
+                  Your account may run {limits.g_and_vt_vcpus} vCPUs of G/VT GPUs and {limits.p_vcpus} of P GPUs.{" "}
+                  {limits.g_and_vt_vcpus === 0 && limits.p_vcpus === 0 && (
                     <a href={gpus.quota_request_url} target="_blank" rel="noreferrer" className="underline">
                       Request a higher GPU limit
                     </a>
                   )}
                 </>
               ) : (
-                <>GPU limits unknown{gpus.quotas.error ? `: ${gpus.quotas.error}` : ""}.</>
+                <>Connect your AWS account to see which of these it may run.</>
               )}
               {gpus.warning && <span className="text-warning"> {gpus.warning}</span>}
             </p>
@@ -221,13 +226,7 @@ export default function OptimisePage() {
                 <div key={c.instance_type} className="panel p-5 text-sm">
                   <div className="flex items-center justify-between">
                     <h3 className="font-medium">{c.instance_type}</h3>
-                    <span
-                      className={`rounded px-2 py-0.5 text-xs ${ c.fits_quota ?"bg-success-subtle text-success"
-                          : "bg-surface-muted text-muted"
-                      }`}
-                    >
-                      {c.fits_quota ? "Within your limit" : "Needs a higher limit"}
-                    </span>
+                    {limits && <Tag tone={fits(c) ? "mint" : "plain"}>{fits(c) ? "Within your limit" : "Needs a higher limit"}</Tag>}
                   </div>
                   <p className="mt-1 text-muted">
                     {c.gpus >= 1 ? `${c.gpus} GPU` : `1/${Math.round(1 / c.gpus)} of a GPU`} · {c.gpu_memory} GPU memory · {c.vcpus} vCPU ·{" "}
@@ -236,6 +235,7 @@ export default function OptimisePage() {
                   <p className="mt-2 tabular-nums">
                     <b>${c.usd_per_hour.toFixed(3)}</b>/hour · {money(c.usd_per_month)}/month
                   </p>
+                  <GpuLaunchButton type={c.instance_type} usdPerHour={c.usd_per_hour} fits={fits(c)} />
                 </div>
               ))}
             </div>

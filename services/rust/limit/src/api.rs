@@ -245,6 +245,7 @@ async fn may(
     let what = match action.as_str() {
         "roll_back" => Some(Manage::RollBack),
         "manage_team" => Some(Manage::ManageTeam),
+        "launch_gpu" => Some(Manage::LaunchGpu),
         _ => None,
     };
     let allowed = what.is_some_and(|w| e.may(&user, &roles, w, &q.app));

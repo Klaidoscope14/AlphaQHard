@@ -124,7 +124,7 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 
 ### 7.0 Built or planned (19 Dec 2026)
 
-"Built" means it works on our own machines and is covered by tests. Nothing has run on AWS yet.
+"Built" means it works on our own machines and is covered by tests. The platform itself has not been deployed to AWS yet. On 19 Dec the GPU launch, and the borrowed role it needs, were tested on real AWS between two accounts (`docs/testing/gpu-launch.md`).
 
 | Feature | Built | Planned |
 |---|---|---|
@@ -136,7 +136,7 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 | F6 Roll back | Model switches, budgets, loop settings; code through a Lambda alias or ECS | Rolling back prompts |
 | F7 Cost check before switching | Yes, on live calls, with a likely range; after a switch, shows what it really saved | |
 | F8 Savings ideas | Cheaper models worth testing, then the measured saving; notes on long answers, caching and cut-off answers | Flex and Batch prices; a model per request type; recommendation agent |
-| F9 GPU | Prices, limit check, self-host break-even from a published speed test | Launch button; Spot prices; stop when idle |
+| F9 GPU | Prices, the connected account's own limit, self-host break-even from a published speed test; **Launch for me** for one small server (g4dn.xlarge), 3 hours at most | Larger servers, Spot prices, stop when idle, installing a model |
 | F10 App discovery | Lambda and ECS | EKS |
 | F11 Notifications | Dashboard, Slack, email | Teams |
 | F12 Accounts | Open sign-up with email or Google, a workspace each, separate customers, team invites, admin and viewer roles, a key per customer | Organisations with several teams |
@@ -197,7 +197,7 @@ The customer sets rules once; we enforce them automatically. We never act withou
 - We compare the app's real cost per call with renting a server, and show the calls per month at which the server pays off. This needs a published speed test of that model on that server (`config/gpu-benchmarks.json`, with sources) and its AWS price; without both we give **no verdict**.
 - Cards show on-demand prices. GPU Spot prices: **planned**.
 - We check the customer's GPU limit through Service Quotas.
-  - **Limit high enough:** cards; a **Launch for me** button is **planned**: starts after the user confirms the hourly cost; auto-stops when idle.
+  - **Limit high enough:** cards; a **Launch for me** button on the g4dn.xlarge card, for admins, if the customer allowed it when connecting. It starts after they confirm the price and a time limit of 1 to 3 hours, and deletes itself then. Stopping when idle is **planned**.
   - **Limit 0 or too low:** read-only cards with a link to request a higher limit and steps to start it themselves.
 - Example Mumbai prices (AWS Price List, Dec 2026): g4dn.xlarge $0.58/hr, g6.xlarge $0.97/hr, g5.xlarge $1.21/hr, g6e.xlarge $2.24/hr, p4d.24xlarge $26.34/hr, p5.48xlarge $66.05/hr.
 
@@ -215,7 +215,7 @@ Full diagrams: `architecture/00-overview.mmd` (start here) and one file per part
 
 ### 8.1 Customer side
 - **Proxy:** Layer 7 HTTPS reverse proxy (AI gateway), Rust, on AWS Lambda with a streaming function URL. Reads requests in the OpenAI format; passes streaming answers through; counts tokens; applies rules from a local copy refreshed every 2 seconds; holds requests at 100%. Apps keep their own provider key, which is never stored.
-- **Permission role:** used by our platform for app discovery, connecting apps, code rollback and GPU limits.
+- **Permission role:** used by our platform for app discovery, connecting apps, code rollback, GPU limits and, only if the customer says yes, starting one small GPU server.
 
 ### 8.2 Our platform (AWS, Mumbai)
 - **Front door:** API Gateway (HTTP API) with request limits, a private link to an internal load balancer, and Cognito for sign-in.
@@ -243,7 +243,7 @@ Full diagrams: `architecture/00-overview.mmd` (start here) and one file per part
 - **Kinesis, Firehose, S3 + Athena and OpenSearch** for very large volumes and old history.
 - **EventBridge** as an event bus between services.
 - **SageMaker AI** forecast, once there are weeks of data to learn from. The forecast is arithmetic today.
-- **EC2** GPU launch, and measuring a GPU server's real speed.
+- Measuring a GPU server's real speed, and larger servers on **EC2**.
 - **WAF**, a status page, EKS discovery, the on-premise edition (EKS Anywhere), and an automatic daily check against the provider's bill.
 
 ### 8.3 Tools

@@ -142,7 +142,7 @@ func (o *outbox) finish(most time.Duration) {
 	}
 }
 
-var pageFor = map[string]string{"drift": "/connect", "cost_test": "/optimise"}
+var pageFor = map[string]string{"drift": "/connect", "cost_test": "/optimise", "gpu": "/optimise"}
 
 func (o *outbox) link(a Alert) string {
 	page := "/control"

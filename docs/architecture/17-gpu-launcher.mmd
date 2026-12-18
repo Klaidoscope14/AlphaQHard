@@ -1,18 +1,22 @@
 flowchart TB
-  STATE["STATUS<br/>built: GPU prices and limit check, read-only<br/>planned: everything from Launch for me onwards"]
-  STATE ~~~ START
-  START["User: I want to run my model on a GPU"] --> NEED["User picks model size<br/>we suggest a GPU type"]
-  NEED --> CHECK{"Optimisation Service checks the user's AWS account<br/>Service Quotas: GPU vCPU limit<br/>EC2: is this GPU offered in the region?"}
+  START["Optimise page: GPU cards<br/>price per hour and month in Mumbai"] --> CHECK{"Connected AWS account?<br/>its own GPU limit is read"}
+  CHECK -->|"limit too low"| ASK["Card says so<br/>link to ask AWS for more"]
+  CHECK -->|"g4dn.xlarge fits"| LAUNCH{"Admin presses Launch for me<br/>1 to 3 hours, sees the most it can cost"}
 
-  CHECK -->|"limit is high enough"| CARDS1["GPU cards<br/>type, GPUs, GPU memory, price per hour and month<br/>on-demand; Spot is planned"]
-  CARDS1 --> LAUNCH{"PLANNED: user clicks Launch for me<br/>and confirms the hourly cost"}
-  LAUNCH -->|"yes"| RUN["Control Service starts the server<br/>via our role in the customer account<br/>launch permission is opt-in<br/>Deep Learning AMI, tagged for cost tracking"]
-  RUN --> STOP["Auto-stop when idle<br/>EventBridge Scheduler<br/>budget limits still apply"]
-  LAUNCH -->|"no"| CARDS1
+  LAUNCH -->|"yes"| WRITE["Account Service writes it down first<br/>one server at a time"]
+  WRITE --> RUN["Server starts in the customer's account<br/>through our role, only if the customer<br/>set AllowGpuLaunch = yes<br/>no public address, tagged"]
+  RUN --> PROOF["Server prints its GPU while it starts<br/>shown on the page"]
 
-  CHECK -->|"limit is 0 or too low"| CARDS2["Same GPU cards, read-only<br/>with price per hour and month"]
-  CARDS2 --> PICK["User selects a card"]
-  PICK --> GUIDE["We show:<br/>1 link to request a higher GPU limit<br/>2 steps to start the server themselves"]
+  subgraph END["THREE WAYS IT ENDS, each without the others"]
+    direction LR
+    E1["It deletes itself<br/>timer set at first start"]
+    E2["We check every minute<br/>and end it when late"]
+    E3["Stop now"]
+  end
+  PROOF --> END
+  END --> DONE["Deleted with its disk<br/>cost and reason in the history"]
 
-  class LAUNCH,RUN,STOP planned
+  LATER["Other types, Spot prices, stop when idle,<br/>installing a model<br/>planned"]:::planned
+  LAUNCH ~~~ LATER
+
   classDef planned stroke-dasharray: 5 5,opacity:0.6

@@ -69,6 +69,7 @@ export default function ConnectPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const connectedAt = useRef<number | null>(null);
+  const [allowGpu, setAllowGpu] = useState(false);
   const [statusFailed, setStatusFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [touched, setTouched] = useState(false);
@@ -130,7 +131,7 @@ export default function ConnectPage() {
     setBusy(true);
     setError(null);
     try {
-      const b = await postJSON("/api/connect/start", { account_id: account.trim(), provider, upstream: provider === "other" ? upstream.trim() : "" });
+      const b = await postJSON("/api/connect/start", { account_id: account.trim(), provider, upstream: provider === "other" ? upstream.trim() : "", allow_gpu: allowGpu });
       setLink(b.connect_url);
       setConn(b.connection);
     } catch (err) {
@@ -280,6 +281,10 @@ export default function ConnectPage() {
                   <li>
                     price GPU advice: <code className="font-mono">servicequotas:GetServiceQuota</code>, <code className="font-mono">pricing:GetProducts</code>
                   </li>
+                  <li>
+                    only if you tick the GPU option: start one <code className="font-mono">g4dn.xlarge</code> from Amazon&apos;s own images, without a
+                    public address, and end it. It cannot end servers it did not start.
+                  </li>
                 </ul>
               </li>
             </ul>
@@ -365,6 +370,15 @@ export default function ConnectPage() {
             >
               {busy ? "Starting…" : "Continue"}
             </button>
+            <label className="flex w-full items-start gap-3">
+              <input type="checkbox" className="mt-1 size-4 accent-primary" checked={allowGpu} onChange={(e) => setAllowGpu(e.target.checked)} />
+              <span>
+                Also let admins launch one small GPU server from the Optimise page
+                <span className="block text-xs text-muted">
+                  Optional. AWS charges you about $0.60 an hour while it runs. It deletes itself after 3 hours at most.
+                </span>
+              </span>
+            </label>
           </form>
         )}
       </Step>

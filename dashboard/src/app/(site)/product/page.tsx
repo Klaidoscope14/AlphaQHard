@@ -32,7 +32,7 @@ const PARTS = [
     rows: [
       ["Cost tests", "We copy about 30 real calls to a cheaper model. Your users still get the original answers."],
       ["Real savings", "You see a dollar figure only when the test finds one. After a switch, we show what it really did."],
-      ["Your own server", "GPU prices near you, and how many calls it takes for a server to pay off."],
+      ["Your own server", "GPU prices near you, and how many calls it takes for a server to pay off. Start a small one from here; it deletes itself after 3 hours at most."],
     ],
   },
 ] as const;
@@ -64,7 +64,7 @@ export default function ProductPage() {
             ["Apps", "AWS Lambda and Amazon ECS, in any language."],
             ["AI providers", "Anything with an OpenAI-style API. Tested with Hive."],
             ["Alerts", "The dashboard, Slack and email."],
-            ["Not yet", "Amazon EKS, Microsoft Teams, Bedrock and Anthropic formats, starting GPU servers for you."],
+            ["Not yet", "Amazon EKS, Microsoft Teams, Bedrock and Anthropic formats."],
           ]}
         />
       </section>

@@ -188,7 +188,7 @@ test("viewers can look but not change anything", async () => {
     ["POST", "/api/connect/disconnect"], ["GET", "/api/connect/apps"],
     ["GET", "/api/channels"], ["PUT", "/api/channels"], ["DELETE", "/api/channels?kind=slack"], ["POST", "/api/channels/test"],
     ["GET", "/api/team"], ["PUT", "/api/team"], ["DELETE", "/api/team?email=a@b.test"], ["PUT", "/api/prices"], ["GET", "/api/connect/discover"],
-    ["POST", "/api/alerts/dismiss"],
+    ["POST", "/api/alerts/dismiss"], ["POST", "/api/gpu/launch"], ["POST", "/api/gpu/stop"],
   ];
   for (const [method, path] of changes) {
     const r = await call(path, { cookie, method, body: ["POST", "PUT"].includes(method) ? "{}" : undefined });

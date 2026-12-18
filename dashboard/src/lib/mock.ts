@@ -17,6 +17,7 @@ type Store = {
   modelSwitch: Record<string, Record<string, string>>;
   decisions: Decision[];
   alerts: Alert[];
+  gpu: Record<string, unknown> & { status: string; started_ms: number } | null;
   connection: { account_id: string; region: string; provider: string; status: "waiting" | "connected" } | null;
   connected: Set<string>;
   detection: Record<string, { wait_minutes: number; min_usd_per_min: number }>;
@@ -98,6 +99,7 @@ function store(): Store {
       },
     ],
     connection: null,
+    gpu: null,
     connected: new Set(),
     detection: {},
   };
@@ -419,6 +421,7 @@ function gpus() {
   return {
     region: "ap-south-1",
     cards: [
+      { instance_type: "g4dn.xlarge", gpus: 1, gpu_memory: "16 GB", vcpus: 4, memory: "16 GiB", usd_per_hour: 0.579, usd_per_month: 423, quota_group: "G and VT", fits_quota: true },
       { instance_type: "g6.xlarge", gpus: 1, gpu_memory: "24 GB", vcpus: 4, memory: "16 GiB", usd_per_hour: 0.98, usd_per_month: 715, quota_group: "G and VT", fits_quota: true },
       { instance_type: "g5.xlarge", gpus: 1, gpu_memory: "24 GB", vcpus: 4, memory: "16 GiB", usd_per_hour: 1.21, usd_per_month: 883, quota_group: "G and VT", fits_quota: true },
       { instance_type: "g6e.xlarge", gpus: 1, gpu_memory: "48 GB", vcpus: 4, memory: "32 GiB", usd_per_hour: 2.24, usd_per_month: 1635, quota_group: "G and VT", fits_quota: false },
@@ -541,6 +544,19 @@ export async function mockResponse(url: string, init: RequestInit = {}): Promise
       return json({ defaults: { wait_minutes: 5, min_usd_per_min: 0.00005 }, apps: s.detection });
     case "/v1/recommendations":
       return json(recommendations());
+    case "/v1/gpu": {
+      const g = s.gpu;
+      if (g && g.status === "starting" && Date.now() - g.started_ms > 8000) Object.assign(g, { status: "running", gpu: "Tesla T4, 15360 MiB, 580.95.05" });
+      return json({ server: g, type: "g4dn.xlarge", max_hours: 3, limits: s.connection?.status === "connected" ? { g_and_vt_vcpus: 4, p_vcpus: 0 } : null });
+    }
+    case "/v1/gpu/launch": {
+      const now = Date.now();
+      s.gpu = { instance_id: "i-0123456789abcdef0", type: "g4dn.xlarge", region: "ap-south-1", status: "starting", by: "you@example.com", started_ms: now, ends_ms: now + body.hours * 3_600_000, usd_per_hour: body.usd_per_hour };
+      return json({ server: s.gpu, type: "g4dn.xlarge", max_hours: 3, limits: s.connection?.status === "connected" ? { g_and_vt_vcpus: 4, p_vcpus: 0 } : null });
+    }
+    case "/v1/gpu/stop":
+      Object.assign(s.gpu ?? {}, { status: "ended", ended_ms: Date.now(), why: "stopped by you@example.com" });
+      return json({ server: s.gpu, type: "g4dn.xlarge", max_hours: 3, limits: s.connection?.status === "connected" ? { g_and_vt_vcpus: 4, p_vcpus: 0 } : null });
     case "/v1/gpus":
       return json(gpus());
     case "/v1/connect/status":

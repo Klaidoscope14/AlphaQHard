@@ -16,6 +16,7 @@ flowchart LR
     C4["S3 - files customers connect with"]
     C5["DynamoDB - all data"]
     C6["Cognito - sign-in"]
+    C7["EC2 - GPU server launch"]
   end
 
   subgraph EXTRA["USED - OTHER AWS SERVICES"]
@@ -31,7 +32,6 @@ flowchart LR
 
   subgraph LATER["PLANNED - not used today"]
     direction TB
-    L1["EC2 - GPU server launch"]:::planned
     L2["Amplify - public website"]:::planned
     L3["SageMaker AI - forecast"]:::planned
     L4["OpenSearch, Kinesis, Athena - large volumes"]:::planned

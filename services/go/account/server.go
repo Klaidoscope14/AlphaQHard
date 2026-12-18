@@ -13,6 +13,9 @@ package main
 //   POST /v1/rollback        change to one of them (admins)
 //   GET/PUT/DELETE /v1/team  the people of one customer (admins change)
 //   POST /v1/signup          a workspace for someone who just signed up
+//   GET  /v1/gpu             the GPU server we started for a customer, if any
+//   POST /v1/gpu/launch      start one for a few hours (admins)
+//   POST /v1/gpu/stop        end it now (admins)
 //
 // We only ever act inside the customer's account through the role their
 // stack creates, which trusts our account with a per-customer external ID.
@@ -29,6 +32,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Klaidoscope14/AlphaQHard/services/go/kit"
@@ -40,6 +44,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
@@ -63,6 +68,8 @@ type Connection struct {
 	CreatedMs    int64  `json:"created_ms"`
 	// Hash of the customer's API key, to revoke it if they connect afresh.
 	KeyHash string `json:"key_hash,omitempty"`
+	// Whether they chose to let us start a GPU server. Their stack decides.
+	AllowGPU bool `json:"allow_gpu,omitempty"`
 }
 
 // public is what the dashboard may show: no secrets.
@@ -85,6 +92,10 @@ type server struct {
 	templateURL string
 	upstream    string
 	notifyURL   string
+	optimiseURL string
+	cloud       func(Connection) gpuCloud
+	limits      func(context.Context, Connection) (GPULimits, error)
+	limitCache  sync.Map // of *GPULimits
 	limitURL    string
 	region      string // ours; a customer's Lambda code must come from the same region
 	codeBucket  string
@@ -192,6 +203,7 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		Replace   bool   `json:"replace"`
 		Provider  string `json:"provider"`
 		Upstream  string `json:"upstream"`
+		AllowGPU  bool   `json:"allow_gpu"`
 	}
 	if json.NewDecoder(r.Body).Decode(&req) != nil || !ValidAccountID(req.AccountID) {
 		fail(w, http.StatusBadRequest, "account_id must be the 12-digit AWS account ID")
@@ -218,6 +230,10 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil || c.AccountID != req.AccountID || c.Region != region || req.Replace {
+		if g, ok, err := s.loadGPU(ctx, tenant); err == nil && ok && g.active() {
+			fail(w, http.StatusConflict, "stop the GPU server in the old account first; we could not reach it any more")
+			return
+		}
 		if c.KeyHash != "" {
 			if err := s.revokeKey(ctx, c.KeyHash); err != nil {
 				fail(w, http.StatusServiceUnavailable, "storage unavailable")
@@ -233,7 +249,11 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		c = Connection{Tenant: tenant, AccountID: req.AccountID, Region: region, ExternalID: uuid.NewString(), Status: "waiting", CreatedMs: time.Now().UnixMilli()}
 		secret = randomHex(16)
 	}
-	c.Provider, c.Upstream = provider, upstream
+	c.Provider, c.Upstream, c.AllowGPU = provider, upstream, req.AllowGPU
+	allowGPU := "no"
+	if c.AllowGPU {
+		allowGPU = "yes"
+	}
 	key := customerKey(s.apiKey, tenant, c.ExternalID)
 	c.KeyHash = hashKey(key)
 	if err := s.allowKey(ctx, c.KeyHash, tenant); err != nil {
@@ -254,6 +274,7 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		"UpstreamBaseUrl":   upstream,
 		"Provider":          provider,
 		"CodeBucket":        s.codeBucket,
+		"AllowGpuLaunch":    allowGPU,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"connection": c.public(), "connect_url": link, "stack_name": StackName(tenant)})
 }
@@ -540,6 +561,7 @@ func serve() {
 		upstream:    env("UPSTREAM_BASE_URL", "https://api-cdn.thehive.ai/api/v3"),
 		notifyURL:   env("NOTIFY_URL", "http://127.0.0.1:8085"),
 		limitURL:    env("LIMIT_URL", "http://127.0.0.1:8083"),
+		optimiseURL: env("OPTIMISE_URL", "http://127.0.0.1:8087"),
 		region:      region,
 		codeBucket:  env("CUSTOMER_CODE_BUCKET", "example-invalid"),
 		http:        &http.Client{Timeout: 5 * time.Second},
@@ -547,6 +569,11 @@ func serve() {
 	if pool := os.Getenv("USER_POOL_ID"); pool != "" {
 		s.people = cognitoPeople{api: cognitoidentityprovider.NewFromConfig(awsCfg), pool: pool}
 	}
+	s.cloud = func(c Connection) gpuCloud { return ec2Cloud{ec2.NewFromConfig(s.customerConfig(c))} }
+	s.limits = func(ctx context.Context, c Connection) (GPULimits, error) {
+		return readGPULimits(ctx, s.customerConfig(c))
+	}
+	go s.watchGPUs(ctx, tenants.New(s.db, env("TENANTS", "dev")), time.Minute)
 	go s.watchDrift(ctx, tenants.New(s.db, env("TENANTS", "dev")), 5*time.Minute)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
@@ -561,6 +588,9 @@ func serve() {
 	mux.HandleFunc("PUT /v1/team", s.authed(s.putMember))
 	mux.HandleFunc("DELETE /v1/team", s.authed(s.deleteMember))
 	mux.HandleFunc("POST /v1/signup", s.authed(s.signup))
+	mux.HandleFunc("GET /v1/gpu", s.authed(s.getGPU))
+	mux.HandleFunc("POST /v1/gpu/launch", s.authed(s.launchGPU))
+	mux.HandleFunc("POST /v1/gpu/stop", s.authed(s.stopGPU))
 	mux.HandleFunc("GET /v1/rollback", s.authed(s.rollbackChoices))
 	mux.HandleFunc("POST /v1/rollback", s.authed(s.rollback))
 	slog.Info("account service started", "listen", listen)
