@@ -4,8 +4,8 @@ package main
 //
 //   POST /v1/connect/start   account ID -> one-click CloudFormation link
 //   GET  /v1/connect/status  has the customer's stack finished? (we try its role)
-//   GET  /v1/discover        Lambda functions and ECS services, scored for AI clues
-//   POST /v1/connect/apps    point the ticked apps' AI address at the proxy
+//   GET  /v1/discover        Lambda functions, ECS services and EKS apps, scored for AI clues
+//   POST /v1/connect/apps    point the ticked apps' AI address at the proxy (on EKS: check that the owner did)
 //   GET  /v1/connect/apps    connected apps, and whether a deploy disconnected one
 //   PUT  /v1/connect/apps    keep an app's version label up to date (opt-in)
 //   POST /v1/disconnect/apps put their own address back
@@ -175,12 +175,16 @@ func (s *server) load(ctx context.Context, tenant string) (Connection, string, e
 	return st.Connection, st.Secret, nil
 }
 
+// role is the one the customer's stack made for us.
+func (c Connection) role() string {
+	return fmt.Sprintf("arn:aws:iam::%s:role/%s", c.AccountID, RoleName(c.Tenant))
+}
+
 // customerConfig borrows the role in the customer's account.
 func (s *server) customerConfig(c Connection) aws.Config {
 	cfg := s.aws.Copy()
 	cfg.Region = c.Region
-	arn := fmt.Sprintf("arn:aws:iam::%s:role/%s", c.AccountID, RoleName(c.Tenant))
-	cfg.Credentials = aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(sts.NewFromConfig(s.aws), arn, func(o *stscreds.AssumeRoleOptions) {
+	cfg.Credentials = aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(sts.NewFromConfig(s.aws), c.role(), func(o *stscreds.AssumeRoleOptions) {
 		o.ExternalID = aws.String(c.ExternalID)
 		o.RoleSessionName = "aq-platform"
 		o.Duration = 15 * time.Minute
@@ -393,11 +397,17 @@ func (s *server) discover(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("could not list ECS services", "tenant", c.Tenant, "err", err)
 		note = "We could not list your ECS services. If you created our stack a while ago, update it to add the permission."
 	}
+	clusters, found, err := discoverEKS(ctx, eksIn(cfg, c.role()), c.Region, c.ProxyBaseURL)
+	cands = append(cands, found...)
+	if err != nil {
+		slog.Warn("could not list EKS clusters", "tenant", c.Tenant, "err", err)
+		clusters, note = nil, strings.TrimSpace(note+" We could not look for Kubernetes clusters. If you use Amazon EKS and created our stack a while ago, update it to add the permission.")
+	}
 	SortCandidates(cands)
 	if cands == nil {
 		cands = []Candidate{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"region": c.Region, "functions": cands, "note": note})
+	writeJSON(w, http.StatusOK, map[string]any{"region": c.Region, "functions": cands, "clusters": clusters, "note": note})
 }
 
 // discoverECS scores every ECS service, up to a sensible number.
@@ -454,7 +464,10 @@ func discoverECS(ctx context.Context, api *ecs.Client, iamc *iam.Client, roleTex
 }
 
 // targetIn finds what an app id stands for in the customer's account.
-func targetIn(cfg aws.Config, id string) target {
+func targetIn(cfg aws.Config, c Connection, id string) target {
+	if app, ok := splitEKS(id); ok {
+		return eksTarget{eksIn(cfg, c.role()), app}
+	}
 	if cluster, service, ok := splitECS(id); ok {
 		return ecsTarget{api: ecs.NewFromConfig(cfg), cluster: cluster, service: service}
 	}
@@ -491,15 +504,12 @@ func (s *server) change(w http.ResponseWriter, r *http.Request, connect bool) {
 	}
 	var results []result
 	for _, fn := range req.Functions {
-		t := targetIn(cfg, fn)
+		t := targetIn(cfg, c, fn)
 		was, err := t.Read(ctx)
 		if err == nil && was.Busy {
 			err = refusal("a deploy is in progress; try again when it is done")
 		}
-		next := DisconnectEnv(was.Env)
-		if connect {
-			next = ConnectEnv(was.Env, c.ProxyBaseURL, Label(fn), was.Version)
-		}
+		next := wanted(fn, was, c.ProxyBaseURL, connect)
 		// Values are used here only and never stored or logged.
 		if err == nil && !maps.Equal(next, was.Env) {
 			err = t.Write(ctx, was, next)

@@ -172,7 +172,7 @@ func (s *server) checkTenant(ctx context.Context, tenant string) error {
 	}
 	cfg := s.customerConfig(c)
 	for _, a := range apps {
-		next, ok := s.checkApp(ctx, targetIn(cfg, a.Function), c, a)
+		next, ok := s.checkApp(ctx, targetIn(cfg, c, a.Function), c, a)
 		if !ok {
 			continue
 		}

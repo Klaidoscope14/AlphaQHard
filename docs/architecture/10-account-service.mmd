@@ -8,7 +8,7 @@ flowchart LR
     TEAM["Team<br/>invite, roles, remove"]
     AID["AWS account ID + AI provider"]
     STACK["One-click CloudFormation link<br/>this customer's own key filled in"]
-    FIND["Find AI apps in Lambda and ECS<br/>scores clues, customer ticks the list"]
+    FIND["Find AI apps in Lambda, ECS and EKS<br/>scores clues, customer ticks the list"]
     WATCH["Recheck every 5 minutes<br/>alert + Reconnect if a deploy undid it"]
     BACK["Roll back<br/>Lambda alias or ECS service"]
     WORK --> AID --> STACK --> FIND --> WATCH
@@ -19,6 +19,9 @@ flowchart LR
   SET --> CONF["First AI call seen<br/>costs on dashboard"]
   ACC --> DB[("Customers, people, hashed keys<br/>DynamoDB")]
 
-  EKS["Find apps in EKS<br/>planned, see docs/plans/kubernetes.md"]:::planned -.-> FIND
+  FIND --> LINE["On EKS we only look:<br/>the owner adds one line, we check it"]
+  LINE --> CONF
+
+  EKS["Connect EKS apps with a click<br/>planned, see docs/plans/kubernetes.md"]:::planned -.-> LINE
 
   classDef planned stroke-dasharray: 5 5,opacity:0.6

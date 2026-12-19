@@ -6,6 +6,7 @@ import { every } from "@/lib/live";
 import Link from "next/link";
 import { Check, ExternalLink, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import Kubernetes, { type Cluster } from "@/components/Kubernetes";
 import { useAdmin, useMe } from "@/components/Me";
 import WatchedApps from "@/components/WatchedApps";
 import { postJSON } from "@/lib/types";
@@ -26,8 +27,19 @@ type Candidate = {
   clues: string[];
   recommended: boolean;
   connected: boolean;
+  // On Kubernetes the owner adds the setting themselves.
+  manual?: boolean;
+  cluster?: string;
+  setting?: string;
+  value?: string;
 };
 type Result = { function: string; ok: boolean; error?: string };
+
+/** The name an app has in costs, from the id we use when connecting. */
+function inCosts(id: string): string {
+  const eks = /^eks:[^/]+\/([^/]+)\/[^/]+\/(.+)$/.exec(id);
+  return eks ? `${eks[2]}.${eks[1]}` : id.replace(/^ecs:.*\//, "");
+}
 
 function Step({ n, title, done, current, children }: { n: number; title: string; done: boolean; current: boolean; children: React.ReactNode }) {
   return (
@@ -64,6 +76,8 @@ export default function ConnectPage() {
   const [conn, setConn] = useState<Connection | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
   const [apps, setApps] = useState<Candidate[] | null>(null);
+  const [clusters, setClusters] = useState<Cluster[]>([]);
+  const [note, setNote] = useState("");
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [results, setResults] = useState<Result[] | null>(null);
   const [firstCall, setFirstCall] = useState<string | null>(null);
@@ -103,8 +117,7 @@ export default function ConnectPage() {
   // After connecting apps, wait for their first AI call to show up.
   useEffect(() => {
     if (!results?.some((r) => r.ok)) return;
-    // ECS services are named ecs:<cluster>/<service> here, but <service> in costs.
-    const names = new Set(results.filter((r) => r.ok).map((r) => r.function.replace(/^ecs:.*\//, "")));
+    const names = new Set(results.filter((r) => r.ok).map((r) => inCosts(r.function)));
     const long = setTimeout(() => setWaitedLong(true), 45_000);
     const end = every(3000, async () => {
       const c = await fetch("/api/costs", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
@@ -147,7 +160,9 @@ export default function ConnectPage() {
         return j;
       });
       setApps(b.functions);
-      setTicked(new Set((b.functions as Candidate[]).filter((f) => f.recommended && !f.connected).map((f) => f.name)));
+      setClusters(b.clusters ?? []);
+      setNote(b.note ?? "");
+      setTicked(new Set((b.functions as Candidate[]).filter((f) => f.recommended && !f.connected && !f.manual).map((f) => f.name)));
     } catch (err) {
       setError(err instanceof Error ? err.message : "could not look for apps");
     } finally {
@@ -155,12 +170,12 @@ export default function ConnectPage() {
     }
   }
 
-  async function connectApps() {
+  async function connectApps(names = [...ticked]) {
     setBusy(true);
     setError(null);
     try {
       connectedAt.current = Date.now();
-      const b = await postJSON("/api/connect/apps", { functions: [...ticked] });
+      const b = await postJSON("/api/connect/apps", { functions: names });
       setResults(b.results);
       setChanges((n) => n + 1);
       discover();
@@ -185,7 +200,8 @@ export default function ConnectPage() {
     }
     discover();
   }
-  const stillProxied = (apps ?? []).filter((a) => a.connected).map((a) => a.name);
+  const stillProxied = (apps ?? []).filter((a) => a.connected && !a.manual).map((a) => a.name);
+  const ours = (apps ?? []).filter((a) => !a.manual); // the ones we can connect
 
   const connected = conn?.status === "connected";
   const appsDone = !!results?.some((r) => r.ok) || !!apps?.some((a) => a.connected);
@@ -264,6 +280,11 @@ export default function ConnectPage() {
                     <code className="font-mono">DescribeServices</code>, <code className="font-mono">DescribeTaskDefinition</code>,{" "}
                     <code className="font-mono">ListTaskDefinitions</code>; <code className="font-mono">iam:ListAttachedRolePolicies</code>,{" "}
                     <code className="font-mono">ListRolePolicies</code>, <code className="font-mono">GetRolePolicy</code>
+                  </li>
+                  <li>
+                    see which Kubernetes clusters you have: <code className="font-mono">eks:ListClusters</code>,{" "}
+                    <code className="font-mono">DescribeCluster</code>, <code className="font-mono">ListAssociatedAccessPolicies</code>. It can look
+                    inside one only after you let it in there
                   </li>
                   <li>
                     point an app you tick at the proxy (and back): <code className="font-mono">lambda:UpdateFunctionConfiguration</code>,{" "}
@@ -416,11 +437,11 @@ export default function ConnectPage() {
         ) : (
           <div className="space-y-3 text-sm">
             <p className="text-muted">
-              Found {apps.filter((a) => a.recommended).length} likely AI apps among {apps.length} Lambda functions and ECS services. Ticked ones get
+              Found {ours.filter((a) => a.recommended).length} likely AI apps among {ours.length} Lambda functions and ECS services. Ticked ones get
               their AI address pointed at the proxy.
             </p>
             <ul className="divide-y divide-border">
-              {apps.map((a) => (
+              {ours.map((a) => (
                 <li key={a.name} className="flex flex-wrap items-start gap-3 py-3">
                   <input
                     id={`fn-${a.name}`}
@@ -482,18 +503,26 @@ export default function ConnectPage() {
                 point at the proxy ({stillProxied.map((n) => apps?.find((a) => a.name === n)?.title || n).join(", ")}).
               </p>
             )}
-            <button onClick={connectApps} disabled={busy || ticked.size === 0} className={primary}>
+            <button onClick={() => connectApps()} disabled={busy || ticked.size === 0} className={primary}>
               Connect {ticked.size} app{ticked.size === 1 ? "" : "s"}
             </button>
             {results && (
               <ul className="text-xs">
                 {results.map((r) => (
                   <li key={r.function} className={r.ok ? "text-success" : "text-critical"}>
-                    {r.function}: {r.ok ? "connected" : r.error}
+                    {inCosts(r.function)}: {r.ok ? "connected" : r.error}
                   </li>
                 ))}
               </ul>
             )}
+            {note && <p className="text-muted">{note}</p>}
+            <Kubernetes
+              clusters={clusters}
+              apps={apps.filter((a) => a.manual)}
+              busy={busy}
+              onLook={discover}
+              onCheck={(name) => connectApps([name])}
+            />
           </div>
         )}
       </Step>

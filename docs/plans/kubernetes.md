@@ -1,14 +1,16 @@
-# Plan: Kubernetes (Amazon EKS) support
+# Kubernetes (Amazon EKS) support
 
-**Status:** a plan. Nothing here is built. Written 19 Dec 2026, for after the hackathon.
+**Status, 19 Dec 2026:** step 1 is built. Steps 2 and 3 are planned.
+
+**Tested:** against a stand-in cluster (finding apps, every reason a cluster stays closed, adding and removing the line), and our sign-in to a cluster against real AWS, which accepted it for the right cluster name and refused it for another. **Not tested yet:** a real EKS cluster.
 
 ## In short
 
-Many companies run their apps on Kubernetes, which on AWS is usually Amazon EKS. Arthos finds and connects AI apps on Lambda and ECS only, so on EKS someone has to find each app and change its setting by hand.
+Many companies run their apps on Kubernetes, which on AWS is usually Amazon EKS. Arthos connects AI apps on Lambda and ECS with a click. On EKS it finds them, and the owner adds one line.
 
-We would add this in three steps, and stop after any of them if customers do not need more:
+Three steps, and we stop after any of them if customers do not need more:
 
-1. **Find** the AI apps on EKS and show the one line to add. We change nothing.
+1. **Find** the AI apps on EKS and show the one line to add. We change nothing. **Built.**
 2. **Connect** them with a click, for customers who allow it.
 3. **Go back** to an earlier version, as with Lambda and ECS.
 
@@ -17,13 +19,13 @@ Budgets, alerts, loops, cost tests and the dashboard need no change. They work o
 ## What already helps
 
 - An app is connected by one setting, `OPENAI_BASE_URL`. In Kubernetes that is one environment variable on a Deployment.
-- The Account service treats everything an app can run on alike (`services/go/account/target.go`: read, write, list versions, go back). EKS becomes a third kind next to `target_lambda.go` and `target_ecs.go`.
+- The Account service treats everything an app can run on alike (`services/go/account/target.go`: read, write, list versions, go back). EKS is the third kind next to `target_lambda.go` and `target_ecs.go`.
 - Scoring an app uses setting **names**, never values (`discover.go`). It works unchanged on a Deployment's variable names.
 - Drift checks, Reconnect and "the line to add" already exist.
 
-## Step 1: find, change nothing
+## Step 1: find, change nothing (built)
 
-**What the customer sees:** on Connect, after the Lambda and ECS apps, a list of EKS clusters. For each one they allow, the AI apps in it, with the reason and this to copy:
+**What the customer sees:** on Connect, after the Lambda and ECS apps, a list of EKS clusters. For each one that lets us in, the AI apps in it, with the reason and this to copy:
 
 ```yaml
 env:
@@ -31,23 +33,27 @@ env:
     value: https://<proxy>/s/<secret>/a/<app>/<version>/v1
 ```
 
-We then watch for the first call and show the app as connected.
+They deploy it the way they always do and press "I've added it, check now". We look whether the line is there, then watch the app like any other: if a later deploy drops the line, they get an alert.
 
 **How we get in:**
 
-- The role we already borrow gets `eks:ListClusters` and `eks:DescribeCluster`.
-- Each cluster must also let that role in. The customer names the clusters, and our CloudFormation stack adds an EKS *access entry* (`AWS::EKS::AccessEntry`) for each, with Amazon's view-only policy. It can be limited to chosen namespaces.
+- The role we already borrow gets `eks:ListClusters`, `eks:DescribeCluster` and `eks:ListAssociatedAccessPolicies`. Stacks made before 19 Dec need an update for this.
+- Each cluster must also let that role in. The Connect page shows two commands that add an EKS *access entry* with Amazon's view-only policy (`AmazonEKSViewPolicy`). We chose this over doing it in our CloudFormation stack: the customer decides cluster by cluster, after seeing which ones there are.
+- It can be limited to chosen namespaces: use `--access-scope type=namespace,namespaces=live` in the second command. We then look only there. Names with a `*` are skipped.
+- That policy cannot read Secrets. It can read ConfigMaps and logs, and the page says so. We ask only for the lists of Deployments, StatefulSets and CronJobs, and drop every setting's value except the AI address.
 
-**What we build:**
+**Where it is:**
 
-| Part | Work |
+| Part | What it does |
 |---|---|
-| `infra/customer/stack.go` | Two read permissions, a "clusters" setting, one access entry per cluster |
-| `services/go/account/target_eks.go` | Sign in to a cluster with the borrowed role, list Deployments, StatefulSets and CronJobs |
-| `services/go/account/discover.go` | Ids such as `eks:<cluster>/<namespace>/<name>`. The same app name in two namespaces must not share a budget |
-| Connect page | Cluster list, "copy this line", a clear message when we are not let in |
+| `infra/customer/stack.go` | The three read permissions |
+| `services/go/account/target_eks.go` | Signs in to a cluster, lists its apps, checks one app |
+| `services/go/account/target.go` | Ids such as `eks:<cluster>/<namespace>/deployment/<name>`. In costs an app is `<name>.<namespace>`, so test and live do not share a budget |
+| `dashboard/src/components/Kubernetes.tsx` | The section on the Connect page |
 
-**Done when:** on a test cluster with three apps, one of them without AI, the two AI apps are found, the copied line makes their cost appear, and our role is refused when it tries to change anything or read a Secret.
+**Known limits:** 20 clusters and 500 apps in each; the same app and namespace in two clusters count as one app (as with ECS); the version in the line stays as written until the owner changes it.
+
+**Still to do:** try it on a real test cluster with three apps, one of them without AI. The two AI apps are found, the copied line makes their cost appear, and our role is refused when it tries to change anything or read a Secret.
 
 ## Step 2: connect with a click
 
@@ -67,10 +73,10 @@ Kubernetes keeps earlier versions of a Deployment. We offer only those that were
 
 | Problem | Plan |
 |---|---|
-| Our platform cannot reach clusters with a **private** address, which are common in larger companies | Step 1 covers public addresses. For private ones, a small helper runs inside the cluster and reports to us. Decide after talking to customers, because it could replace the access entry for everyone |
-| Older clusters may allow only the old way of giving access (`aws-auth`) | Detect it and say what to change. We do not change it ourselves |
-| Settings kept in a ConfigMap or Secret, not on the Deployment | Show the name and where it comes from. Never read Secrets |
-| Version names | Use the image tag, or the Deployment's revision when the tag is `latest` |
+| Our platform cannot reach clusters with a **private** address, which are common in larger companies | Step 1 covers public addresses and says so for the others. For private ones, a small helper runs inside the cluster and reports to us. Decide after talking to customers, because it could replace the access entry for everyone |
+| Older clusters may allow only the old way of giving access (`aws-auth`) | Detected: the page says what to change. We do not change it ourselves |
+| Settings kept in a ConfigMap or Secret, not on the Deployment | The page says that some settings come from there. We do not read them |
+| Version names | The image tag, as with ECS |
 | The proxy runs on Lambda, so each AI call leaves the cluster | Fine to start with: an AI answer takes far longer than the extra hop. A proxy inside the cluster can come later, as the Rust proxy also runs as a normal server |
 
 ## What it costs

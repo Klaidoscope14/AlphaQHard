@@ -6,6 +6,7 @@
 
 import { every } from "@/lib/live";
 import { useCallback, useEffect, useState } from "react";
+import { yamlFor } from "@/components/Kubernetes";
 import { ErrorText, Notice, Section, Tag, type Tone } from "@/components/ui";
 import { postJSON } from "@/lib/types";
 
@@ -42,10 +43,13 @@ const ECS_SNIPPETS: typeof SNIPPETS = {
   SAM: (a) => `Environment:\n  - Name: ${a.setting}\n    Value: ${a.value}`,
 };
 
+const KUBERNETES = "Kubernetes"; // we only look there
+
 function KeepIt({ app }: { app: App }) {
-  const [tool, setTool] = useState<keyof typeof SNIPPETS>("CDK");
+  const snippets: Record<string, (a: App) => string> = app.kind === KUBERNETES ? { Deployment: yamlFor } : app.kind === "ECS service" ? ECS_SNIPPETS : SNIPPETS;
+  const [tool, setTool] = useState(Object.keys(snippets)[0]);
   const [copied, setCopied] = useState(false);
-  const text = (app.kind === "ECS service" ? ECS_SNIPPETS : SNIPPETS)[tool](app);
+  const text = snippets[tool](app);
   return (
     <details className="mt-3 text-sm" open={app.status === "disconnected"}>
       <summary className="cursor-pointer underline">Keep it connected after every deploy</summary>
@@ -54,7 +58,7 @@ function KeepIt({ app }: { app: App }) {
         replace <code>{app.version}</code> with your own release number.
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
-        {(Object.keys(SNIPPETS) as (keyof typeof SNIPPETS)[]).map((t) => (
+        {Object.keys(snippets).map((t) => (
           <button key={t} onClick={() => setTool(t)} aria-pressed={t === tool} className={`mono px-2 py-1 ${t === tool ? "bg-ink text-paper" : "bg-wash"}`}>
             {t}
           </button>
@@ -137,8 +141,23 @@ export default function WatchedApps({ refresh }: { refresh: number }) {
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   <Notice tone="red">Its AI calls no longer go through your budget rules and are not being counted.</Notice>
                   <button className="btn btn-main" disabled={busy !== null} onClick={() => reconnect(a.function)}>
-                    {busy === a.function ? "Reconnecting…" : "Reconnect"}
+                    {busy === a.function ? "Checking…" : a.kind === KUBERNETES ? "I've added the line, check now" : "Reconnect"}
                   </button>
+                  {a.kind === KUBERNETES && (
+                    <button
+                      className="btn"
+                      disabled={busy !== null}
+                      onClick={() =>
+                        run(a.function, async () => {
+                          const b = await postJSON("/api/connect/disconnect", { functions: [a.function] });
+                          const bad = b.results.find((r: { ok: boolean }) => !r.ok);
+                          if (bad) throw new Error(bad.error);
+                        })
+                      }
+                    >
+                      Stop watching it
+                    </button>
+                  )}
                 </div>
               )}
               {a.status === "new_version" && (
@@ -151,6 +170,7 @@ export default function WatchedApps({ refresh }: { refresh: number }) {
               )}
               {a.status !== "missing" && (
                 <>
+                  {a.kind !== KUBERNETES && (
                   <label className="mt-3 flex items-center gap-2 text-sm">
                     <input
                       type="checkbox"
@@ -163,6 +183,7 @@ export default function WatchedApps({ refresh }: { refresh: number }) {
                     />
                     Update the version label by itself after each deploy
                   </label>
+                  )}
                   <KeepIt app={a} />
                 </>
               )}

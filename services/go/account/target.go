@@ -1,7 +1,8 @@
 package main
 
-// What an app runs on: a Lambda function (directly or through an alias) or an
-// ECS service. The rest of the Account service treats them alike.
+// What an app runs on: a Lambda function (directly or through an alias), an ECS
+// service, or a workload on Kubernetes, which we only look at. The rest of the
+// Account service treats them alike.
 
 import (
 	"context"
@@ -61,6 +62,10 @@ func Label(id string) string {
 	if _, service, ok := splitECS(id); ok {
 		return service
 	}
+	// Namespaces often hold the same app twice (test, live): keep their costs apart.
+	if a, ok := splitEKS(id); ok {
+		return a.name + "." + a.namespace
+	}
 	return id
 }
 
@@ -68,12 +73,30 @@ func kindOf(id string) string {
 	if strings.HasPrefix(id, ecsPrefix) {
 		return "ECS service"
 	}
+	if strings.HasPrefix(id, eksPrefix) {
+		return "Kubernetes"
+	}
 	return "Lambda function"
 }
 
 // goesThroughProxy reports whether these settings send AI calls to our proxy.
 func goesThroughProxy(env map[string]string, proxyBase string) bool {
 	return proxyBase != "" && strings.HasPrefix(env[BaseURLVar], strings.TrimRight(proxyBase, "/")+"/")
+}
+
+// wanted is how an app's settings should be. On Kubernetes the owner sets the
+// address themselves, so with it in place there is nothing left to change.
+func wanted(id string, was Running, proxyBase string, connect bool) map[string]string {
+	_, onKubernetes := splitEKS(id)
+	switch {
+	case onKubernetes && connect == goesThroughProxy(was.Env, proxyBase):
+		return was.Env
+	case connect:
+		return ConnectEnv(was.Env, proxyBase, Label(id), was.Version)
+	case onKubernetes:
+		return nil // refused by Write: the line has to go first
+	}
+	return DisconnectEnv(was.Env)
 }
 
 // releases keeps the versions worth offering: connected, and one per label.

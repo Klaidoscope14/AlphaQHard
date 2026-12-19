@@ -205,3 +205,5 @@ Decision (user): keep this branch's persona-reviewed design and pages; rebuild m
 - **Requests:** time buttons and an app picker first; version, model and result are behind "More filters". Four columns (app, model, result, cost) instead of eight, the rest opens under the row. Rows are grouped by day, 50 at a time, and an open row stays open when new calls arrive.
 - **Settings:** each part shows only what is set. Forms open over the page (`Popup.tsx`, shared with Control and Optimise) from Set up, Invite someone, Add a price and Change. "Add the price" on other pages opens the form with the model filled in.
 - **Budget pop-up:** shorter wording. After an answer it always shows the right confirmation; before, a refresh could replace it with "you already decided".
+- **Sign in:** the Google button carries Google's logo. It shows only where Google sign-in is set up.
+- **Connect:** a Kubernetes section under the apps, only for customers who have EKS clusters. Each cluster says what is needed next: two commands to let us look, or the apps found with the line to add.

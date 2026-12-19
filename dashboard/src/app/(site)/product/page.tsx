@@ -84,7 +84,7 @@ export default function ProductPage() {
         </h2>
         <Rows
           items={[
-            ["Apps", "Apps on AWS Lambda and Amazon ECS, in any language."],
+            ["Apps", "Apps on AWS Lambda and Amazon ECS, in any language. On Kubernetes (Amazon EKS) we find them, and you add one line yourself."],
             ["AI providers", "Any provider with an OpenAI-style API."],
             ["Alerts", "The dashboard, Slack and email."],
             ["Not yet", "Amazon EKS, Microsoft Teams, and the Bedrock and Anthropic APIs."],

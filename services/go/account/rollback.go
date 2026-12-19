@@ -77,7 +77,7 @@ func (s *server) rollbackChoices(w http.ResponseWriter, r *http.Request) {
 		none("This app was not connected through the Connect page, so we cannot change it. Roll back with your own deploy tool.")
 		return
 	}
-	now, others, err := choices(ctx, targetIn(s.customerConfig(c), app.Function), c.ProxyBaseURL)
+	now, others, err := choices(ctx, targetIn(s.customerConfig(c), c, app.Function), c.ProxyBaseURL)
 	if err != nil {
 		_, why := explain(err)
 		none(why)
@@ -142,7 +142,7 @@ func (s *server) rollback(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "that app is not connected")
 		return
 	}
-	t := targetIn(s.customerConfig(c), app.Function)
+	t := targetIn(s.customerConfig(c), c, app.Function)
 	was, others, err := choices(ctx, t, c.ProxyBaseURL)
 	if err != nil {
 		status, why := explain(err)

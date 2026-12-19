@@ -24,6 +24,8 @@ require github.com/aws/aws-sdk-go-v2/service/ec2 v1.356.1
 
 require github.com/aws/aws-sdk-go-v2/service/servicequotas v1.45.2
 
+require github.com/aws/aws-sdk-go-v2/service/eks v1.108.2
+
 require (
 	github.com/Klaidoscope14/AlphaQHard/services/go/kit v0.0.0
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.1 // indirect

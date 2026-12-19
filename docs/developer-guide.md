@@ -92,6 +92,7 @@ To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheap
 - **Release check:** compares the cost of one request before and after each release, with a likely range, and alerts if the new version clearly costs more.
 - **Roll back:** moves a Lambda alias or an ECS service to another version that was already connected. Admins only, always confirmed. Functions without an alias cannot be rolled back here, because AWS keeps no earlier version of them.
 - **ECS services** can be found, connected and watched like Lambda functions.
+- **Apps on Kubernetes (EKS)** are found and watched, but we change nothing there: the owner adds one line and we check it. See [plans/kubernetes.md](plans/kubernetes.md).
 - **Change history** with Undo for budgets, model switches and loop settings.
 
 ## Ready for more than one company

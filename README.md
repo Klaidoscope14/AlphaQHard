@@ -90,7 +90,8 @@ We also use CloudFormation and CDK, SNS for email, Secrets Manager, IAM, CloudWa
 
 - **Live on AWS:** the platform, the website and the demo you can open above.
 - **Works for** apps on Lambda and ECS that call AI in the OpenAI format, in AWS's Mumbai region.
-- **Not yet:** Bedrock and Anthropic formats, other regions, and [Kubernetes](docs/plans/kubernetes.md), which is planned next.
+- **Kubernetes (Amazon EKS), first step:** Arthos finds your AI apps there and shows the one line to add. We have not tried it on a real cluster yet. [More about it](docs/plans/kubernetes.md).
+- **Not yet:** Bedrock and Anthropic formats, and other regions.
 - Arthos measures cost and speed. It does not judge whether an answer is good.
 
 ## Run it on your own machine

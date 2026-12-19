@@ -43,7 +43,7 @@ type Clues struct {
 
 // Candidate is one function as shown in the wizard.
 type Candidate struct {
-	Name        string   `json:"name"` // id we use: function name, or ecs:<cluster>/<service>
+	Name        string   `json:"name"` // id we use: function name, ecs:<cluster>/<service>, or eks:<cluster>/<namespace>/<kind>/<name>
 	Title       string   `json:"title"`
 	Kind        string   `json:"kind"`
 	Runtime     string   `json:"runtime"`
@@ -52,6 +52,11 @@ type Candidate struct {
 	Clues       []string `json:"clues"`
 	Recommended bool     `json:"recommended"`
 	Connected   bool     `json:"connected"`
+	// On Kubernetes the owner adds the setting themselves.
+	Manual  bool   `json:"manual,omitempty"`
+	Cluster string `json:"cluster,omitempty"`
+	Setting string `json:"setting,omitempty"`
+	Value   string `json:"value,omitempty"` // holds the proxy's secret: for admins only
 }
 
 // A key we can work with is worth 3; a name hint, or AI we cannot count yet, is
@@ -75,7 +80,7 @@ func language(runtime string) string {
 		return "Ruby"
 	case strings.HasPrefix(runtime, "provided"):
 		return "custom (e.g. Go, Rust)"
-	case runtime == ecsRuntime:
+	case runtime == ecsRuntime, runtime == eksRuntime:
 		return "container"
 	case runtime == "":
 		return "container image"

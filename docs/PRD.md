@@ -103,7 +103,7 @@ Sources: [Cloudflare spend limits](https://developers.cloudflare.com/ai-gateway/
 2. **Enter AWS account ID and click once.** A CloudFormation stack creates, in the customer's account:
    - our **proxy** (Rust, on AWS Lambda),
    - a **permission role** our platform can borrow.
-3. **Tick your AI apps.** We list Lambda functions and ECS services, score clues (setting names such as `OPENAI_API_KEY`, the app's name) and pre-tick the likely ones. Apps that use Bedrock or Anthropic are shown but not ticked, because we cannot count those calls yet. The customer confirms.
+3. **Tick your AI apps.** We list Lambda functions, ECS services and apps on Kubernetes (EKS), score clues (setting names such as `OPENAI_API_KEY`, the app's name) and pre-tick the likely ones. Apps that use Bedrock or Anthropic are shown but not ticked, because we cannot count those calls yet. The customer confirms.
 4. **Done.** We change one setting on each ticked app so its AI calls go to the proxy. Costs appear within a minute.
 
 ### 6.2 Later, only when useful
@@ -134,7 +134,8 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 | Three sample customer apps | Deployed, not connected yet |
 | Sign-up and sign-in with the new pages | Not tested on AWS yet |
 | Connecting an app, then a real AI call through the proxy in Lambda | Not tested on AWS yet |
-| Continue with Google | Built, not switched on |
+| Continue with Google | Set up on 19 Dec, not tested on AWS yet |
+| Finding apps on a real EKS cluster | Not tested yet |
 | Agent on Bedrock AgentCore | Built, switched off: a new AWS account has a limit of 0. The AI service runs the same agent instead |
 
 | Feature | Built | Planned |
@@ -148,7 +149,7 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 | F7 Cost check before switching | Yes, on live calls, with a likely range; after a switch, shows what it really saved | |
 | F8 Savings ideas | Cheaper models worth testing, then the measured saving; notes on long answers, caching and cut-off answers | Flex and Batch prices; a model per request type; recommendation agent |
 | F9 GPU | Prices, the connected account's own limit, self-host break-even from a published speed test; **Launch for me** for one small server (g4dn.xlarge), 3 hours at most | Larger servers, Spot prices, stop when idle, installing a model |
-| F10 App discovery | Lambda and ECS | EKS (`plans/kubernetes.md`) |
+| F10 App discovery | Lambda and ECS, connected with a click; EKS: finds the apps and checks the line the owner adds (not tried on a real cluster yet) | Connecting on EKS with a click (`plans/kubernetes.md`) |
 | F11 Notifications | Dashboard, Slack, email | Teams |
 | F12 Accounts | Open sign-up with email or Google, a workspace each, separate customers, team invites, admin and viewer roles, a key per customer | Organisations with several teams |
 | Providers | Hive, OpenAI and any OpenAI-compatible address | Bedrock and Anthropic request formats |
@@ -255,7 +256,7 @@ Full diagrams: `architecture/00-overview.mmd` (start here) and one file per part
 - **EventBridge** as an event bus between services.
 - **SageMaker AI** forecast, once there are weeks of data to learn from. The forecast is arithmetic today.
 - Measuring a GPU server's real speed, and larger servers on **EC2**.
-- **WAF**, a status page, EKS discovery (`plans/kubernetes.md`), the on-premise edition (EKS Anywhere), and an automatic daily check against the provider's bill.
+- **WAF**, a status page, connecting apps on EKS with a click (`plans/kubernetes.md`), the on-premise edition (EKS Anywhere), and an automatic daily check against the provider's bill.
 
 ### 8.3 Tools
 **Used, from the Winter Hacks list.** Open source: Strands Agents, Cedar, Finch (Docker also works), Corretto, Firecracker (underneath Lambda and Fargate). AWS: Lambda, API Gateway, ECS Fargate, S3, DynamoDB, Cognito, and EC2 for the GPU server a customer can start. That is 12 of the 21 tools on the list. The live demo's images were built with Docker.
@@ -368,7 +369,7 @@ Guards: the agent's tools are read-only; every number in its answer is checked a
 | **6. Production-safe** (built 18 Dec, on AWS since 19 Dec) | Reliability and security | Per-customer keys, Cognito sign-in with roles, two copies with leases, health checks and clean shutdown, drift detection with Reconnect, alarms, backups, CI with audits, end-to-end and load tests, redesigned dashboard, threat model (`docs/threat-model.md`) |
 | **7. Complete the features** (built 18 Dec, on AWS since 19 Dec) | Catch waste, prove savings, undo mistakes | Loop guard (the owner chooses who stops a loop), pre-launch check on live copies of calls instead of saved prompts, release cost check, code rollback (Lambda alias, ECS), ECS discovery, change history. Postponed: SageMaker forecast (too little data), Kinesis + Athena + OpenSearch (not needed at this load), EKS discovery. GPU "Launch for me" was added on 19 Dec |
 | **8. Ready for more than one company** (built 18 Dec, on AWS since 19 Dec) | Multi-customer MVP | Live demo with sample data, cost per conversation, savings report, Slack and email alerts, customer list and team invites, other AWS accounts, other providers with own prices. Left out for the hackathon: trial companies, pricing tests, onboarding feedback |
-| **9. Kubernetes** (planned) | Apps on Amazon EKS | Find AI apps on EKS and show the line to add, then connect with a click, then roll back. See `plans/kubernetes.md` |
+| **9. Kubernetes** (first step built 19 Dec) | Apps on Amazon EKS | Built: find AI apps on EKS and show the line to add. Planned: connect with a click, then roll back. See `plans/kubernetes.md` |
 | **10. Scale** (planned) | Enterprise | Bedrock and Anthropic formats, Teams alerts, on-premise edition (EKS Anywhere) |
 
 ---

@@ -123,7 +123,8 @@ function perMinute(app: string, minuteIndex: number): number {
 
 const APPS = ["gift-shop-python", "support-bot", "image-tagger"];
 // Functions connected in the sample Connect flow also send calls (step 4).
-const connectedTraffic = () => [...store().connected].filter((f) => !APPS.includes(f) && f !== "image-resizer");
+const nameInCosts = (id: string) => id.replace(/^eks:[^/]+\/([^/]+)\/[^/]+\/(.+)$/, "$2.$1").replace(/^ecs:.*\//, "");
+const connectedTraffic = () => [...store().connected].filter((f) => !APPS.includes(f) && f !== "image-resizer").map(nameInCosts);
 const VERSIONS: Record<string, string> = { "gift-shop-python": "v2.4", "support-bot": "v1.9", "image-tagger": "v0.3" };
 const MODELS = ["deepseek-ai/deepseek-v4-0925", "deepseek-ai/deepseek-v4.1-flash-1017", "qwen/qwen3-72b"];
 
@@ -572,6 +573,21 @@ export async function mockResponse(url: string, init: RequestInit = {}): Promise
           { name: "gift-shop-python", title: "gift-shop-python", kind: "Lambda", runtime: "python3.13", language: "Python", score: 0.92, clues: ["OPENAI_API_KEY set", "uses the openai library"], recommended: true, connected: s.connected.has("gift-shop-python") },
           { name: "ecs:shop/gift-shop-java", title: "gift-shop-java (shop cluster)", kind: "ECS", runtime: "container", language: "Java", score: 0.71, clues: ["OPENAI_BASE_URL set"], recommended: true, connected: s.connected.has("ecs:shop/gift-shop-java") },
           { name: "image-resizer", title: "image-resizer", kind: "Lambda", runtime: "nodejs22.x", language: "Node.js", score: 0.05, clues: [], recommended: false, connected: s.connected.has("image-resizer") },
+          ...[["support-bot", "deployment", true], ["web", "deployment", false]].map(([app, kind, ai]) => {
+            const name = `eks:shop-live/live/${kind}/${app}`;
+            return {
+              name, title: `${app}.live`, kind: "Kubernetes", runtime: "eks", language: "container", score: ai ? 4 : 0, manual: true, cluster: "shop-live",
+              clues: ai ? ["has setting HIVE_API_KEY", "name suggests AI"] : ["no AI clues found"], recommended: ai, connected: s.connected.has(name),
+              setting: "OPENAI_BASE_URL", value: `https://abc123.lambda-url.ap-south-1.on.aws/s/sample/a/${app}.live/v7/v1`,
+            };
+          }),
+        ],
+        clusters: [
+          { name: "shop-live", status: "open" },
+          { name: "shop-test", status: "closed", steps: [
+            "aws eks create-access-entry --cluster-name shop-test --principal-arn arn:aws:iam::123456789012:role/aq-connector-dev --region ap-south-1",
+            "aws eks associate-access-policy --cluster-name shop-test --principal-arn arn:aws:iam::123456789012:role/aq-connector-dev --region ap-south-1 --policy-arn arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy --access-scope type=cluster",
+          ] },
         ],
       });
     case "/v1/connect/apps":
@@ -580,8 +596,8 @@ export async function mockResponse(url: string, init: RequestInit = {}): Promise
         return json({
           apps: [...s.connected].map((f) => ({
             function: f,
-            title: f.replace(/^ecs:.*\//, ""),
-            kind: f.startsWith("ecs:") ? "ECS" : "Lambda",
+            title: nameInCosts(f),
+            kind: f.startsWith("eks:") ? "Kubernetes" : f.startsWith("ecs:") ? "ECS service" : "Lambda function",
             status: "ok",
             version: "$LATEST",
             auto_version: true,

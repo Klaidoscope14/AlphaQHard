@@ -97,6 +97,9 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 			"lambda:ListFunctions", "lambda:GetFunctionConfiguration", "lambda:ListAliases", "lambda:ListVersionsByFunction",
 			"ecs:ListClusters", "ecs:ListServices", "ecs:DescribeServices", "ecs:DescribeTaskDefinition", "ecs:ListTaskDefinitions",
 			"iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:GetRolePolicy",
+			// Which Kubernetes clusters there are. What runs in one we see only after
+			// the customer lets this role into that cluster.
+			"eks:ListClusters", "eks:DescribeCluster", "eks:ListAssociatedAccessPolicies",
 		),
 		Resources: jsii.Strings("*"),
 	}))
