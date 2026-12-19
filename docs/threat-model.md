@@ -1,6 +1,6 @@
 # Threat model
 
-Who could attack the platform, what stops them, and what is still open. Written 18 Dec 2026 (Phases 6 to 8).
+Who could attack the platform, what stops them, and what is still open. Written 18 Dec 2026, updated 19 Dec after the first deploy to AWS.
 
 ## What we protect
 
@@ -37,6 +37,7 @@ Who could attack the platform, what stops them, and what is still open. Written 
 
 ## Still open
 
+- **The live demo runs one copy of each service** to keep the cost down, so a crash or an update can mean a short gap. Customers' calls keep going: the proxy works without us.
 - **An invitation is accepted by signing in.** Someone invited before they ever signed up joins that team the first time they continue with Google, without another question. Invitations are sent by email and name the product, and a viewer cannot connect an AWS account.
 - **Cognito sees our server's address, not the visitor's,** when someone signs in with a password, so it cannot block a guesser by address. It still slows down repeated wrong passwords for one account.
 - **Sign-up is open to scripts.** Cognito's own email limit, at most 200 workspaces (`MAX_WORKSPACES`) and 20 AI answers an hour per customer keep the damage small. There is no CAPTCHA.

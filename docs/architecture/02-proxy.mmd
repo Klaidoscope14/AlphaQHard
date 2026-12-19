@@ -19,7 +19,7 @@ flowchart LR
   SEND --> MODEL["AI model<br/>Hive, OpenAI or any OpenAI-compatible provider<br/>planned: Bedrock and Anthropic formats"]
   MODEL -->|"answer"| SEND
   COUNT -->|"answer back to app"| APP
-  COUNT -->|"usage numbers, never prompts"| GW["Our API Gateway"]
+  COUNT -->|"usage numbers, sent after the answer, never prompts"| GW["Our API Gateway"]
   GW -.->|"latest rules: switch model, hold, release, stop"| CHECK
   SEND -.->|"cost test: copy a few calls"| TRY["Model to try<br/>answer measured, then thrown away"]
   TRY -.-> COUNT

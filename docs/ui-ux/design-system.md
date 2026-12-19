@@ -13,6 +13,10 @@ The single source of truth for how the Arthos dashboard looks and behaves. WS0 t
 > - **The sidebar** is black in both themes (`.ink-zone`).
 > - **Budgets** use `components/Gauge.tsx`: the amount fills up to its limit line. The status badge says the same in words.
 > - **Never show a failed load as "nothing there".** `usePoll` returns a third value, `failed`; use `Unavailable` or `Waiting` from `components/ui.tsx`.
+> - **One message, one button.** A page opens with what needs the owner. Everything else is closed behind one line that sums it up: `Fold.tsx` (rows) and `Details.tsx` (tabs).
+> - **Forms open over the page** (`Popup.tsx`) and only when asked for. Rare settings sit under "More options".
+> - **Words on screen:** `holding` reads "Waiting for you", `warning` reads "Nearly used up", a loop is an agent "repeating itself". A badge shows no figure, because the number is next to it.
+> - **There is no header.** The sidebar and the page title do its job. The hold banner is left out on Overview, Control and Alerts, which say the same thing themselves.
 > - Measured again after the change: no contrast failures on the pages checked, light and dark.
 
 ---

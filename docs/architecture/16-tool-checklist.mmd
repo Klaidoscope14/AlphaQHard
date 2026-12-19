@@ -3,7 +3,7 @@ flowchart LR
     direction TB
     O1["Strands Agents - root-cause agent"]
     O2["Cedar - budget and permission rules"]
-    O3["Finch - building container images, Docker also works"]
+    O3["Finch - builds container images, Docker also works"]
     O4["Corretto - sample Java apps"]
     O5["Firecracker - underneath Lambda and Fargate"]
   end
@@ -21,7 +21,7 @@ flowchart LR
 
   subgraph EXTRA["USED - OTHER AWS SERVICES"]
     direction TB
-    X1["Bedrock AgentCore - runs the agent"]
+    X1["Bedrock AgentCore - can run the agent,<br/>off in the live demo"]
     X2["CloudFormation + CDK + ECR"]
     X3["SNS - email alerts"]
     X4["IAM + Secrets Manager"]

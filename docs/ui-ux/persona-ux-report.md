@@ -1,3 +1,5 @@
+> Kept as a record. It describes the dashboard as it was on 18 Dec 2026; later changes are in [ux-changes-log.md](ux-changes-log.md).
+
 # Persona walkthrough, second pass
 
 **Date:** 18 Dec 2026, evening

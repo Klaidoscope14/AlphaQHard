@@ -19,6 +19,6 @@ flowchart LR
   SET --> CONF["First AI call seen<br/>costs on dashboard"]
   ACC --> DB[("Customers, people, hashed keys<br/>DynamoDB")]
 
-  EKS["Find apps in EKS<br/>planned"]:::planned -.-> FIND
+  EKS["Find apps in EKS<br/>planned, see docs/plans/kubernetes.md"]:::planned -.-> FIND
 
   classDef planned stroke-dasharray: 5 5,opacity:0.6

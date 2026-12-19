@@ -99,7 +99,8 @@ Wording: "for the same answers" became "on the same calls". We measure cost and 
 | F8 cheaper model | Works: worth testing, then measured |
 | F8 easy requests, Flex, Batch | Planned |
 | F9 self-host comparison | Built; gives a verdict where the service can read AWS prices |
-| F9 GPU launch, Spot prices | Planned |
+| F9 GPU launch | Works: one small server, tested on AWS on 19 Dec (`testing/gpu-launch.md`) |
+| F9 Spot prices | Planned |
 | 6.2 suggested budget | Works |
 | Savings metric | Works |
 | Recommendation agent | Planned, for wording only |
@@ -187,7 +188,7 @@ The end-to-end test runs the whole platform with a fake provider that keeps its 
 - The same prompt is a different number of tokens on each model (48 on DeepSeek, 29 on GLM).
 - Copies in a cost test count against the customer's Hive rate limit (5 requests a second by default).
 - The proxy drops usage records if our platform stays unreachable for more than 10,000 calls.
-- Cost per end user is stored, but the Observe page has no table for it.
+- Cost per end user is stored, but the Overview page has no table for it.
 - DeepSeek 1214 is on Hive's price page but not in its API documentation.
 
 ## Supporting files

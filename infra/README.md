@@ -1,12 +1,19 @@
-# Welcome to your CDK Go project!
+# Infrastructure
 
-This is a blank project for CDK development with Go.
+Everything on AWS, written as code with AWS CDK in Go.
 
-The `cdk.json` file tells the CDK toolkit how to execute your app.
+| Stack | What it is | Where it runs |
+|---|---|---|
+| `PlatformStack` (`platform/`) | Our services, database, sign-in, alarms | Our AWS account, Mumbai |
+| `DemoAppsStack` (`demo/`) | Three sample customer apps | Our AWS account, Mumbai |
+| `CustomerStack` (`customer/`) | The proxy and the role we borrow | The customer's AWS account, from the Connect page |
 
-## Useful commands
+| Command (from the repository's main folder) | What it does |
+|---|---|
+| `make synth` | Generates the templates. Changes nothing |
+| `make deploy` | Deploys to the AWS account you are signed in to. Costs money |
+| `make redeploy` | Updates the demo account, after checking it is the one named in `.env` (`AQ_ACCOUNT`) |
+| `make status` | Shows what is running there |
+| `make destroy` | Removes everything |
 
- * `cdk deploy`      deploy this stack to your default AWS account/region
- * `cdk diff`        compare deployed stack with current state
- * `cdk synth`       emits the synthesized CloudFormation template
- * `go test`         run unit tests
+Settings such as `COPIES`, `AGENTCORE` and `ALERT_EMAIL` are explained at the top of `scripts/deploy.sh`. How the parts fit together: [13-infrastructure.mmd](../docs/architecture/13-infrastructure.mmd).

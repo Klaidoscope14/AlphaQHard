@@ -1,3 +1,5 @@
+> The plan from 18 Dec 2026, kept as a record. The dashboard changed since: see [ux-changes-log.md](ux-changes-log.md), and [ui-map.md](ui-map.md) for how it fits together now.
+
 # Dashboard UX and UI plan
 
 **Owner:** UI/UX workstream · **Branch base:** `ui/ux-plan` · **Deadline:** 20 Dec 2026, midnight IST (submission)

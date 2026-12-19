@@ -7,7 +7,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-ACCOUNT="${AQ_ACCOUNT:-755909808458}"
+# Which AWS account to deploy to: AQ_ACCOUNT in .env, so it is not in git.
+ACCOUNT="${AQ_ACCOUNT:-$(grep -E '^AQ_ACCOUNT=' .env 2>/dev/null | cut -d= -f2- | tr -d '" ' || true)}"
 export AWS_PAGER="" AWS_REGION="${AWS_REGION:-ap-south-1}"
 export COPIES="${COPIES:-1}"       # this account allows few containers
 export AGENTCORE="${AGENTCORE:-0}" # and no AgentCore agents
@@ -37,6 +38,7 @@ status() {
 }
 
 say "Checking"
+[ -n "$ACCOUNT" ] || stop "Say which AWS account to deploy to: add AQ_ACCOUNT=<12 digits> to .env"
 signed_in=$(aws sts get-caller-identity --query Account --output text 2>/dev/null) || stop "Not signed in to AWS. Run: aws login"
 [ "$signed_in" = "$ACCOUNT" ] || stop "Signed in to account $signed_in, not $ACCOUNT. Sign in to the right one, or set AQ_ACCOUNT."
 [ "${1:-}" = status ] && { status; exit 0; }

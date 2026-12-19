@@ -1,9 +1,9 @@
-# PRD: AI Agent Cost Monitoring and Optimisation Platform
+# PRD: Arthos, AI agent cost monitoring and optimisation
 
 **Name:** Arthos (the repository is still called AlphaQHard)
-**Status:** Updated 19 Dec 2026. Section 7.0 says what is built and what is planned.
+**Status:** Updated 19 Dec 2026. Live on AWS since 19 Dec. Section 7.0 says what is built, what was tried on AWS and what is planned.
 **Event:** Winter Hacks (WeMakeDevs × AWS Builder Center), 17–20 Dec 2026, submission by 20 Dec midnight IST
-**Related files:** `architecture/00-overview.mmd` to `architecture/20-ai-communication.mmd`, `market-research.md`
+**Related files:** `architecture/00-overview.mmd` to `architecture/20-ai-communication.mmd`, `market-research.md`, `plans/kubernetes.md`
 
 ---
 
@@ -124,7 +124,18 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 
 ### 7.0 Built or planned (19 Dec 2026)
 
-"Built" means it works on our own machines and is covered by tests. The platform itself has not been deployed to AWS yet. On 19 Dec the GPU launch, and the borrowed role it needs, were tested on real AWS between two accounts (`docs/testing/gpu-launch.md`).
+"Built" means it works on our own machines and is covered by tests. What we have seen working on real AWS:
+
+| On AWS | State on 19 Dec 2026 |
+|---|---|
+| Platform: ten services, database, website, live demo | Running in Mumbai, all health checks pass |
+| Alert email to the platform's owner | Confirmed |
+| GPU launch, and the borrowed role it needs | Tested between two accounts (`docs/testing/gpu-launch.md`) |
+| Three sample customer apps | Deployed, not connected yet |
+| Sign-up and sign-in with the new pages | Not tested on AWS yet |
+| Connecting an app, then a real AI call through the proxy in Lambda | Not tested on AWS yet |
+| Continue with Google | Built, not switched on |
+| Agent on Bedrock AgentCore | Built, switched off: a new AWS account has a limit of 0. The AI service runs the same agent instead |
 
 | Feature | Built | Planned |
 |---|---|---|
@@ -137,7 +148,7 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 | F7 Cost check before switching | Yes, on live calls, with a likely range; after a switch, shows what it really saved | |
 | F8 Savings ideas | Cheaper models worth testing, then the measured saving; notes on long answers, caching and cut-off answers | Flex and Batch prices; a model per request type; recommendation agent |
 | F9 GPU | Prices, the connected account's own limit, self-host break-even from a published speed test; **Launch for me** for one small server (g4dn.xlarge), 3 hours at most | Larger servers, Spot prices, stop when idle, installing a model |
-| F10 App discovery | Lambda and ECS | EKS |
+| F10 App discovery | Lambda and ECS | EKS (`plans/kubernetes.md`) |
 | F11 Notifications | Dashboard, Slack, email | Teams |
 | F12 Accounts | Open sign-up with email or Google, a workspace each, separate customers, team invites, admin and viewer roles, a key per customer | Organisations with several teams |
 | Providers | Hive, OpenAI and any OpenAI-compatible address | Bedrock and Anthropic request formats |
@@ -146,7 +157,7 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 
 **F1. Cost dashboard** (P0)
 - Shows spend now, forecast to month end, and cost per product version, model and end user.
-- "Why did cost change?" button gives a plain-English answer from the root cause agent.
+- The "Why did it go up?" button gives a plain-English answer from the root cause agent.
 - *Acceptance:* a request through the proxy appears on the dashboard within 10 seconds with correct cost (tokens × current price). A call whose token counts the provider never sent is shown as **not measured**, never as $0.
 
 **F2. Spike alerts with a wait time** (P0)
@@ -204,8 +215,8 @@ The customer sets rules once; we enforce them automatically. We never act withou
 ### 7.4 Platform
 
 **F10. App discovery and one-click setup** (P0 for Lambda, P1 for ECS, P2 for EKS)
-**F11. Notifications**: email (default), Slack, Teams, live dashboard alerts (P0 email + dashboard).
-**F12. Accounts**: organisations, teams, roles, API keys (P0 basic).
+**F11. Notifications**: email (default), Slack, Teams, live dashboard alerts (P0 email + dashboard). Teams is planned.
+**F12. Accounts**: workspaces, team invites, roles, API keys (P0 basic). Organisations with several teams are planned.
 
 ---
 
@@ -214,7 +225,7 @@ The customer sets rules once; we enforce them automatically. We never act withou
 Full diagrams: `architecture/00-overview.mmd` (start here) and one file per part.
 
 ### 8.1 Customer side
-- **Proxy:** Layer 7 HTTPS reverse proxy (AI gateway), Rust, on AWS Lambda with a streaming function URL. Reads requests in the OpenAI format; passes streaming answers through; counts tokens; applies rules from a local copy refreshed every 2 seconds; holds requests at 100%. Apps keep their own provider key, which is never stored.
+- **Proxy:** Layer 7 HTTPS reverse proxy (AI gateway), Rust, on AWS Lambda with a streaming function URL. Reads requests in the OpenAI format; passes streaming answers through; counts tokens and sends the numbers after the answer, so the app does not wait for us; applies rules from a local copy at most 10 seconds old, and always asks for the newest when an app is held or stopped; holds requests at 100%. Apps keep their own provider key, which is never stored.
 - **Permission role:** used by our platform for app discovery, connecting apps, code rollback, GPU limits and, only if the customer says yes, starting one small GPU server.
 
 ### 8.2 Our platform (AWS, Mumbai)
@@ -234,7 +245,7 @@ Full diagrams: `architecture/00-overview.mmd` (start here) and one file per part
 | AI | Python | Root-cause explanations |
 | Detection | Python | Spikes, release cost checks |
 
-- **Agent:** the root-cause agent (Strands) also runs on Bedrock AgentCore Runtime. Its tools only read, for one customer, and its numbers are checked against the data.
+- **Agent:** the root-cause agent (Strands) runs in the AI service, or on Bedrock AgentCore Runtime where the account allows it. Its tools only read, for one customer, and its numbers are checked against the data.
 - **Communication:** API Gateway for outside callers; DynamoDB Streams for usage; private HTTP between services; leases in DynamoDB so one copy does a job at a time.
 - **Data:** DynamoDB for everything (17 tables).
 - **Infrastructure as code:** AWS CDK in Go.
@@ -244,12 +255,12 @@ Full diagrams: `architecture/00-overview.mmd` (start here) and one file per part
 - **EventBridge** as an event bus between services.
 - **SageMaker AI** forecast, once there are weeks of data to learn from. The forecast is arithmetic today.
 - Measuring a GPU server's real speed, and larger servers on **EC2**.
-- **WAF**, a status page, EKS discovery, the on-premise edition (EKS Anywhere), and an automatic daily check against the provider's bill.
+- **WAF**, a status page, EKS discovery (`plans/kubernetes.md`), the on-premise edition (EKS Anywhere), and an automatic daily check against the provider's bill.
 
 ### 8.3 Tools
-**Used, from the Winter Hacks list.** Open source: Strands Agents, Cedar, Finch (Docker also works), Corretto, Firecracker (underneath Lambda and Fargate). AWS: Lambda, API Gateway, ECS Fargate, S3, DynamoDB, Cognito.
+**Used, from the Winter Hacks list.** Open source: Strands Agents, Cedar, Finch (Docker also works), Corretto, Firecracker (underneath Lambda and Fargate). AWS: Lambda, API Gateway, ECS Fargate, S3, DynamoDB, Cognito, and EC2 for the GPU server a customer can start. That is 12 of the 21 tools on the list. The live demo's images were built with Docker.
 
-**Used, other AWS services:** Bedrock AgentCore, CloudFormation, CDK, ECR, SNS, IAM, Secrets Manager, CloudWatch, Elastic Load Balancing, Price List, Service Quotas.
+**Used, other AWS services:** Bedrock AgentCore (optional, off in the live demo), CloudFormation, CDK, ECR, SNS, IAM, Secrets Manager, CloudWatch, Elastic Load Balancing, Price List, Service Quotas.
 
 See `architecture/16-tool-checklist.mmd`.
 
@@ -259,7 +270,7 @@ See `architecture/16-tool-checklist.mmd`.
 
 | Area | Requirement |
 |---|---|
-| Added delay | Rule check under 1 ms; total added delay about 1–2 ms per request (proxy in same private network) |
+| Added delay | Rule check under 1 ms; total added delay measured at 0.7 ms per request on a laptop (`cost-truth.md`), not yet measured on Lambda |
 | Availability | The proxy runs on Lambda and keeps working if our platform is down. Planned: apps fall back to calling the model directly if the proxy itself fails |
 | Fail-open | If our platform is unreachable, the proxy keeps forwarding with the last known rules, and sends the usage it kept once we are back. On Lambda, usage kept by a copy that AWS retires before then is lost |
 | Privacy | Prompts and answers never reach us; only numbers (tokens, cost, model, version, IDs) do |
@@ -286,7 +297,7 @@ See `architecture/16-tool-checklist.mmd`.
 
 ## 11. Hackathon scope (18–20 Dec)
 
-This was the plan on 18 Dec. Section 7.0 has the current state.
+This was the plan on 18 Dec, kept as a record. Much of the right-hand column was built after all: section 7.0 has the current state.
 
 | Build for the demo (P0) | Show as designed, not built (P1/P2) |
 |---|---|
@@ -310,11 +321,10 @@ This was the plan on 18 Dec. Section 7.0 has the current state.
 | Risk | Mitigation |
 |---|---|
 | Crowded market (Cloudflare, Datadog, Portkey, AWS's own previews) | Lead with the four differentiators in section 4 |
-| Proxy outage breaks customer AI calls | 2+ copies, fail-open, fallback to direct calls |
+| Proxy outage breaks customer AI calls | The proxy runs on Lambda in the customer's account and keeps working without us. Planned: fall back to direct calls |
 | Customers' infrastructure code undoes our setting on next deploy | Detect drift; show the one line to add to CDK/Terraform |
-| Bedrock re-signing or streaming bugs | Test Bedrock first; keep OpenAI-format path as backup |
-| 4-day timeline with Rust | Build the proxy on an existing framework (e.g. Pingora) if it fits; cut P1 items early |
-| AWS spend with no credits | Cost guard in section 11; Zero spend budget alert |
+| Only OpenAI-format calls are counted | Say so on the Connect page and leave other apps unticked; Bedrock and Anthropic formats are planned |
+| AWS spend with no credits | Cost guard in section 11; `make destroy` after judging |
 | End-user cost needs app cooperation | Optional label header; everything else works without it |
 
 ---
@@ -324,6 +334,8 @@ This was the plan on 18 Dec. Section 7.0 has the current state.
 Ordered so a working demo exists as early as possible; each phase adds to something that already works. Submission closes 20 Dec, midnight IST.
 
 ### 13.1 Hackathon (18–20 Dec)
+
+Phases 0 to 4 are built and deployed. Still to do: the checks on AWS marked "not tested" in section 7.0, the video and the submission. The table is the plan as written on 18 Dec; the AI provider became Hive, not Bedrock.
 
 | Phase | When | Work | Done when |
 |---|---|---|---|
@@ -353,16 +365,18 @@ Guards: the agent's tools are read-only; every number in its answer is checked a
 
 | Phase | Focus | Main work |
 |---|---|---|
-| **6. Production-safe** (built 18 Dec, not yet deployed) | Reliability and security | Per-customer keys, Cognito sign-in with roles, two copies with leases, health checks and clean shutdown, drift detection with Reconnect, alarms, backups, CI with audits, end-to-end and load tests, redesigned dashboard, threat model (`docs/threat-model.md`) |
-| **7. Complete the features** (built 18 Dec, not yet deployed) | Catch waste, prove savings, undo mistakes | Loop guard (the owner chooses who stops a loop), pre-launch check on live copies of calls instead of saved prompts, release cost check, code rollback (Lambda alias, ECS), ECS discovery, change history. Postponed: SageMaker forecast (too little data), Kinesis + Athena + OpenSearch (not needed at this load), EKS discovery and GPU "Launch for me" (cannot be tested yet) |
-| **8. Ready for more than one company** (built 18 Dec, not yet deployed) | Multi-customer MVP | Live demo with sample data, cost per conversation, savings report, Slack and email alerts, customer list and team invites, other AWS accounts, other providers with own prices. Left out for the hackathon: trial companies, pricing tests, onboarding feedback |
-| **9. Scale** | Enterprise | Teams alerts, on-premise edition (EKS Anywhere) |
+| **6. Production-safe** (built 18 Dec, on AWS since 19 Dec) | Reliability and security | Per-customer keys, Cognito sign-in with roles, two copies with leases, health checks and clean shutdown, drift detection with Reconnect, alarms, backups, CI with audits, end-to-end and load tests, redesigned dashboard, threat model (`docs/threat-model.md`) |
+| **7. Complete the features** (built 18 Dec, on AWS since 19 Dec) | Catch waste, prove savings, undo mistakes | Loop guard (the owner chooses who stops a loop), pre-launch check on live copies of calls instead of saved prompts, release cost check, code rollback (Lambda alias, ECS), ECS discovery, change history. Postponed: SageMaker forecast (too little data), Kinesis + Athena + OpenSearch (not needed at this load), EKS discovery. GPU "Launch for me" was added on 19 Dec |
+| **8. Ready for more than one company** (built 18 Dec, on AWS since 19 Dec) | Multi-customer MVP | Live demo with sample data, cost per conversation, savings report, Slack and email alerts, customer list and team invites, other AWS accounts, other providers with own prices. Left out for the hackathon: trial companies, pricing tests, onboarding feedback |
+| **9. Kubernetes** (planned) | Apps on Amazon EKS | Find AI apps on EKS and show the line to add, then connect with a click, then roll back. See `plans/kubernetes.md` |
+| **10. Scale** (planned) | Enterprise | Bedrock and Anthropic formats, Teams alerts, on-premise edition (EKS Anywhere) |
 
 ---
 
 ## 14. Open questions
 1. ~~Product name.~~ Arthos, chosen 19 Dec 2026.
 2. Pricing model: per request tracked, percentage of AI spend saved, or flat per account?
-3. Is GPU "Launch for me" worth the extra permission customers must grant?
+3. ~~Is GPU "Launch for me" worth the extra permission customers must grant?~~ Built as a choice, off unless the customer allows it.
 4. Should rules ever act without a customer-set rule in emergencies (e.g. a hard loop ceiling)? Current answer: only through defaults the customer accepts at sign-up.
-5. Which framework for the proxy: build on tokio/hyper, or start from Pingora?
+5. ~~Which framework for the proxy?~~ Built on axum, which uses tokio and hyper.
+6. Do possible customers run their AI apps on EKS with a private address, and deploy from git? That decides how Kubernetes support is built.

@@ -1,6 +1,6 @@
 # GPU launch: tested on real AWS
 
-19 Dec 2026, Mumbai (ap-south-1). Two AWS accounts: one played our platform, the other the customer. Our services ran on a laptop, signed in to the platform account, and the button was pressed on the dashboard. The platform itself was not deployed.
+19 Dec 2026, Mumbai (ap-south-1). Two AWS accounts: one played our platform, the other the customer. Our services ran on a laptop, signed in to the platform account, and the button was pressed on the dashboard. The platform was deployed to AWS later that day; the launch has not been repeated from there.
 
 In the customer account we created the role from our real customer template (`infra/customer`), without the proxy, with `AllowGpuLaunch = yes`.
 

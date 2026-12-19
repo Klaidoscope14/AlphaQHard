@@ -1,3 +1,5 @@
+> Kept as a record. It describes the dashboard before the redesign of 19 Dec 2026; later changes are in [ux-changes-log.md](ux-changes-log.md).
+
 # Persona UX re-review — two iterations each
 
 18 Dec 2026 · [Local dashboard](http://localhost:3000/) · Sample data · Compared with the [previous scored walkthrough](persona-ux-report.md).

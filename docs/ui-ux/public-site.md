@@ -6,7 +6,7 @@ Home (`/`), Product, How it works, Security and the 404 page. Anyone can open th
 
   | Where | What it shows |
   |---|---|
-  | Home, top | The counter runs to its limit, the bar drops, and the visitor decides. A wheel can be spun with the mouse |
+  | Home, top | The counter runs to its limit and the bar drops. A wheel can be spun with the mouse |
   | Home, while the page holds | The camera backs off: hundreds of meters, all running. Then every bar comes down at once |
   | Home, cost test | The four measured costs as stacks of discs. One disc is 1% of the old cost, so the heights are exact |
   | Product | The meter comes apart: wheels, bar, gears |

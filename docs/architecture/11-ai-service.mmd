@@ -5,7 +5,7 @@ flowchart TB
   subgraph AI["AI SERVICE - Python"]
     direction LR
     CALC["Calculated breakdown<br/>which version, model, user or app,<br/>with bootstrapped ranges"]
-    RCA["Root-cause agent - Strands Agents<br/>on Bedrock AgentCore Runtime"]
+    RCA["Root-cause agent - Strands Agents<br/>here, or on Bedrock AgentCore Runtime"]
     CHECK{"Every number in the answer<br/>found in the data?"}
     RCA --> CHECK
   end
