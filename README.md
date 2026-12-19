@@ -14,6 +14,10 @@ An AI agent is an app that asks an AI model for help, sometimes many times to an
 
 Imagine a shop with an AI support agent. One customer question might take 2 calls, the next one 20. On a busy sale day the cost can jump, and an agent that gets stuck can ask the same thing all night. The shop finds out when the bill arrives.
 
+Large companies have the same problem. In an [IDC survey from July 2026](https://www.idc.com/resource-center/blog/the-agent-economy-is-scaling-faster-than-it-can-be-metered/), 67% of enterprises went more than 10% over their AI agent budget in the past year. General AWS cost alerts can take [up to 24 hours](https://docs.aws.amazon.com/cost-management/latest/userguide/manage-ad.html) to notice a jump, and a stuck agent keeps spending all that time.
+
+Arthos is for teams that run AI agents on AWS and would feel a surprise bill: the engineers who keep the apps running, and whoever answers for the budget.
+
 ## What Arthos does
 
 ### 1. It shows the cost of every AI call
@@ -42,6 +46,25 @@ Alerts are in two groups: what needs you, with a button that deals with it, and 
 
 The pictures show sample data.
 
+## How it is different
+
+Other products also track AI costs and set spending limits. We read their documentation on 20 December 2026 to see what happens when an app reaches its limit:
+
+| Product | At the limit |
+|---|---|
+| [Cloudflare AI Gateway](https://developers.cloudflare.com/ai-gateway/features/spend-limits/) | Refuses the call, or uses a cheaper model if you set that up |
+| [LiteLLM](https://docs.litellm.ai/docs/proxy/budget_throttling) | Refuses the call, or slows the app down or [uses another model](https://docs.litellm.ai/docs/proxy/budget_fallbacks) if you set that up |
+| [AWS Bedrock Gateway](https://docs.aws.amazon.com/bedrock/latest/userguide/gateway-spend.html) (preview) | Refuses the call |
+| **Arthos** | The call waits while we ask you, for up to 5 minutes. You can also choose to have calls refused straight away |
+
+Arthos also does these things, which we did not find in the products we looked at:
+
+- It lists the AI apps in your AWS account, so you tick them instead of changing each one by hand.
+- It shows the cost of each version of your app. If a new version costs more, you can go back to the old one.
+- It compares paying per call with running a model on your own GPU server, using AWS prices and your account's limits.
+
+The others support many more AI providers than we do today. LiteLLM can also run inside your own account, as our gateway does.
+
 ## How it works
 
 Think of Arthos as a meter between your app and the AI model.
@@ -62,21 +85,89 @@ flowchart LR
 
 Your customers' questions and the AI's answers never reach us. They go straight from your AWS account to the AI provider you already use. If our platform is down, your apps keep working.
 
+## Architecture
+
+```mermaid
+flowchart TB
+  subgraph CUST["Customer's AWS account, set up by one CloudFormation stack"]
+    APP["AI app<br/>Lambda or ECS"] --> GATE["Arthos gateway<br/>Rust on Lambda"]
+    ROLE["IAM role<br/>finds and connects apps"]
+  end
+  GATE --> MODEL["AI model<br/>the provider you already use"]
+
+  subgraph OURS["Arthos platform, AWS Mumbai"]
+    API["API Gateway"] --> ALB["Load balancer"]
+    COG["Cognito<br/>sign-in"]
+    subgraph ECS["Ten services on ECS Fargate"]
+      DASH["Dashboard<br/>Next.js"]
+      RUST["Ingestion, Cost, Limit<br/>Rust, Cedar rules"]
+      GO["Account, Control, Notification,<br/>Optimisation<br/>Go"]
+      PY["AI agent, Spike detection<br/>Python, Strands Agents"]
+    end
+    ALB --> ECS
+    DB["DynamoDB<br/>data and the usage stream"]
+    SNS["SNS<br/>email alerts"]
+    ECS --> DB
+    GO --> SNS
+    DASH -.-> COG
+  end
+
+  GATE -->|"token counts and labels,<br/>fetches the budget rules"| API
+  ROLE -.->|"lets the Account service in"| GO
+```
+
+What happens to one AI call:
+
+1. The app sends its question to the gateway, which checks it against its copy of your budget rules, at most 10 seconds old. Over budget, the call waits or is refused.
+2. The gateway passes the question to the AI provider and streams the answer back to the app.
+3. After the answer, it sends us the token counts. The ingestion service saves them in DynamoDB.
+4. A DynamoDB stream passes each call to the cost service, which counts it exactly once.
+5. The limit service compares the spending with the budget. If a decision is needed, the control service asks you, and the notification service sends the alert.
+
+| Part | Tech stack |
+|---|---|
+| Gateway | Rust, on AWS Lambda |
+| Ingestion, cost and limit services | Rust, Cedar |
+| Account, control, notification and optimisation services | Go |
+| Cost explanations and spike detection | Python, Strands Agents |
+| Dashboard and website | Next.js, React, TypeScript |
+| Data | DynamoDB and DynamoDB Streams |
+| Infrastructure | AWS CDK (in Go), CloudFormation, Docker or Finch |
+
+More diagrams are in [docs/architecture](docs/architecture).
+
 ## How we use AWS
 
 We use 14 of the 21 tools on the Winter Hacks list.
 
-| AWS cloud service | What it does in Arthos |
-|---|---|
-| Lambda | Runs the gateway in the customer's account, and our sample shop apps |
-| API Gateway | The front door to our platform |
-| ECS Fargate | Runs our ten services, the dashboard included |
-| DynamoDB | Stores all data |
-| Cognito | Accounts and sign-in |
-| S3 | Holds the files customers connect with |
-| EC2 | Starts a small GPU server for customers who want to try running a model themselves |
+**In the product**, AWS is what our customers connect and control:
 
-| Open-source tool | What it does in Arthos |
+| AWS service | What the customer gets |
+|---|---|
+| CloudFormation | One click adds our gateway to their account |
+| Lambda | Runs the gateway next to their apps |
+| IAM | A role with limited rights, which lets us find their AI apps and change the one setting |
+| Lambda and ECS | Their AI apps run here. We connect them and can go back to an earlier version |
+| EKS | We find AI apps in Kubernetes and show the line to add |
+| EC2 | Starts a small GPU server, if they want to try running a model themselves |
+
+**In our architecture**, AWS runs the platform:
+
+| AWS service | What it does |
+|---|---|
+| API Gateway and Elastic Load Balancing | The front door, with request limits |
+| ECS Fargate | Runs our ten services |
+| DynamoDB | Stores all data, and its stream feeds the cost service |
+| Cognito | Accounts and sign-in, with email or Google |
+| S3 | Holds the files customers connect with |
+| SNS | Sends alerts by email |
+| Secrets Manager | Keeps our keys |
+| CloudWatch | Logs and alarms |
+| Lightsail | Runs our [status page](https://13-229-216-25.sslip.io) in another region, so it stays up if the platform does not |
+
+**AWS open source:**
+
+| Tool | What it does in Arthos |
 |---|---|
 | Strands Agents | The AI agent that explains why the cost changed |
 | Cedar | The budget and permission rules |
@@ -85,16 +176,6 @@ We use 14 of the 21 tools on the Winter Hacks list.
 | SAM CLI | Runs our sample shop apps as Lambda functions on your own laptop |
 | LocalStack | A pretend AWS where we test connecting an app from start to finish, for free |
 | Firecracker | Works underneath Lambda and Fargate |
-
-We also use CloudFormation and CDK, SNS for email, Secrets Manager, IAM, CloudWatch and Elastic Load Balancing.
-
-## What works today, and what doesn't yet
-
-- **Live on AWS:** the platform, the website and the demo you can open above.
-- **Works for** apps on Lambda and ECS that call AI in the OpenAI format, in AWS's Mumbai region.
-- **Kubernetes (Amazon EKS), first step:** Arthos finds your AI apps there and shows the one line to add. We tested it on a real cluster. [More about it](docs/plans/kubernetes.md).
-- **Not yet:** Bedrock and Anthropic formats, and other regions.
-- Arthos measures cost and speed. It does not judge whether an answer is good.
 
 ## Run it on your own machine
 
