@@ -30,8 +30,9 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 			Handler:      jsii.String(handler),
 			Code:         code,
 			MemorySize:   jsii.Number(mem),
-			Timeout:      awscdk.Duration_Minutes(jsii.Number(2)),
-			LogGroup:     logs,
+			// Longer than the proxy may hold a call (5 minutes) plus the answer.
+			Timeout:  awscdk.Duration_Minutes(jsii.Number(6)),
+			LogGroup: logs,
 			// The app's own key. No OPENAI_BASE_URL yet: the Connect wizard adds it.
 			Environment: &map[string]*string{"HIVE_API_KEY": hiveKey.ValueAsString()},
 		})

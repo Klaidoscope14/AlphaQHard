@@ -117,7 +117,7 @@ export default function HowItWorksPage() {
             ["Well under budget", "It goes straight through. The gateway adds about 0.7 milliseconds in our tests, not counting the network."],
             ["Close to the limit", "It goes through, and you get an alert. If we have tested a cheaper model, the alert says so."],
             ["At the limit", "It waits for you. Continue raises the limit. Stop sends your app a clear error."],
-            ["If we are down", "It still goes through. The gateway keeps your last rules and catches up later."],
+            ["If we are down", "It still goes through. The gateway keeps your last rules, and sends what it counted once we are back. If AWS retires an idle gateway before then, those counts are lost."],
           ]}
         />
       </section>

@@ -11,7 +11,6 @@ ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
 WORKDIR /app
 COPY --from=build /src/.next/standalone ./
 COPY --from=build /src/.next/static ./.next/static
-COPY --from=build /src/public ./public
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

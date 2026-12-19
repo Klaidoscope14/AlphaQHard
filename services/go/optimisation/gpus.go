@@ -14,7 +14,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/pricing"
 	pricingtypes "github.com/aws/aws-sdk-go-v2/service/pricing/types"
-	"github.com/aws/aws-sdk-go-v2/service/servicequotas"
 )
 
 // HoursPerMonth is the usual cloud billing convention (365 × 24 / 12).
@@ -31,24 +30,10 @@ type GPUCard struct {
 	USDPerMonth  float64 `json:"usd_per_month"`
 	// Which on-demand vCPU limit applies: "G and VT" or "P".
 	QuotaGroup string `json:"quota_group"`
-	// Whether the account's current limit allows starting one.
-	FitsQuota bool `json:"fits_quota"`
 }
 
-// Quotas are the account's on-demand GPU vCPU limits in a region.
-type Quotas struct {
-	GandVT    float64 `json:"g_and_vt_vcpus"`
-	P         float64 `json:"p_vcpus"`
-	Known     bool    `json:"known"`
-	Error     string  `json:"error,omitempty"`
-	CheckedMs int64   `json:"checked_ms"`
-}
-
-// Service Quotas codes for running on-demand GPU instances (vCPUs).
-const (
-	quotaGandVT = "L-DB2E81BA"
-	quotaP      = "L-417A185B"
-)
+// quotaGandVT is the Service Quotas code for running on-demand G and VT instances.
+const quotaGandVT = "L-DB2E81BA"
 
 // priceRecord is the part of a Price List API product we read.
 type priceRecord struct {
@@ -97,41 +82,28 @@ func parseCard(raw string) (GPUCard, bool) {
 	}, true
 }
 
-// applyQuotas marks which cards the account may start right now.
-func applyQuotas(cards []GPUCard, q Quotas) {
-	for i := range cards {
-		limit := q.GandVT
-		if cards[i].QuotaGroup == "P" {
-			limit = q.P
-		}
-		cards[i].FitsQuota = q.Known && float64(cards[i].VCPUs) <= limit
-	}
-}
-
-// gpuCatalog fetches and caches GPU prices and quotas from AWS (read-only, free).
+// gpuCatalog fetches and caches GPU prices from AWS (read-only, free).
 type gpuCatalog struct {
 	region string
 	mu     sync.Mutex
 	cards  []GPUCard
-	quotas Quotas
 	at     time.Time
 	err    string
 }
 
-func (g *gpuCatalog) get(ctx context.Context) ([]GPUCard, Quotas, string) {
+func (g *gpuCatalog) get(ctx context.Context) ([]GPUCard, string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.cards != nil && time.Since(g.at) < 24*time.Hour {
-		return g.cards, g.quotas, g.err
+		return g.cards, g.err
 	}
 	cards, err := fetchGPUPrices(ctx, g.region)
 	if err != nil {
 		g.err = fmt.Sprintf("could not read AWS GPU prices: %v", err)
-		return g.cards, g.quotas, g.err
+		return g.cards, g.err
 	}
-	g.cards, g.quotas, g.at, g.err = cards, fetchQuotas(ctx, g.region), time.Now(), ""
-	applyQuotas(g.cards, g.quotas)
-	return g.cards, g.quotas, ""
+	g.cards, g.at, g.err = cards, time.Now(), ""
+	return g.cards, ""
 }
 
 func fetchGPUPrices(ctx context.Context, region string) ([]GPUCard, error) {
@@ -167,29 +139,4 @@ func fetchGPUPrices(ctx context.Context, region string) ([]GPUCard, error) {
 	}
 	sort.Slice(cards, func(i, j int) bool { return cards[i].USDPerHour < cards[j].USDPerHour })
 	return cards, nil
-}
-
-func fetchQuotas(ctx context.Context, region string) Quotas {
-	q := Quotas{CheckedMs: time.Now().UnixMilli()}
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
-	if err != nil {
-		q.Error = err.Error()
-		return q
-	}
-	client := servicequotas.NewFromConfig(cfg)
-	read := func(code string) (float64, error) {
-		out, err := client.GetServiceQuota(ctx, &servicequotas.GetServiceQuotaInput{ServiceCode: aws.String("ec2"), QuotaCode: aws.String(code)})
-		if err != nil {
-			return 0, err
-		}
-		return aws.ToFloat64(out.Quota.Value), nil
-	}
-	g, err1 := read(quotaGandVT)
-	p, err2 := read(quotaP)
-	if err1 != nil || err2 != nil {
-		q.Error = fmt.Sprintf("could not read GPU limits: %v %v", err1, err2)
-		return q
-	}
-	q.GandVT, q.P, q.Known = g, p, true
-	return q
 }

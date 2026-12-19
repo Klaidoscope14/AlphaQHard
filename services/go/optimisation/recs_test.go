@@ -89,7 +89,7 @@ func TestSelfHostNeedsASpeedTestAndAPrice(t *testing.T) {
 	}
 }
 
-func TestParseCardAndQuota(t *testing.T) {
+func TestParseCard(t *testing.T) {
 	raw := `{"product":{"attributes":{"instanceType":"g6.xlarge","gpu":"1","gpuMemory":"24 GB","vcpu":"4","memory":"16 GiB"}},
 	"terms":{"OnDemand":{"x":{"priceDimensions":{"y":{"unit":"Hrs","pricePerUnit":{"USD":"0.9664000000"}}}}}}}`
 	c, ok := parseCard(raw)
@@ -99,14 +99,5 @@ func TestParseCardAndQuota(t *testing.T) {
 	frac, _ := parseCard(`{"product":{"attributes":{"instanceType":"g6f.large","gpu":"0.125","vcpu":"2"}},"terms":{"OnDemand":{"x":{"priceDimensions":{"y":{"unit":"Hrs","pricePerUnit":{"USD":"0.2426"}}}}}}}`)
 	if !near(frac.GPUs, 0.125) {
 		t.Fatalf("fractional GPU read as %v", frac.GPUs)
-	}
-	cards := []GPUCard{c, {InstanceType: "p5.48xlarge", VCPUs: 192, QuotaGroup: "P"}}
-	applyQuotas(cards, Quotas{GandVT: 8, P: 0, Known: true})
-	if !cards[0].FitsQuota || cards[1].FitsQuota {
-		t.Fatalf("quota check wrong: %+v", cards)
-	}
-	applyQuotas(cards, Quotas{Known: false})
-	if cards[0].FitsQuota {
-		t.Fatal("unknown quota must never allow a launch")
 	}
 }

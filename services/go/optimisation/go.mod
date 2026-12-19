@@ -8,7 +8,6 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.34.2
 	github.com/aws/aws-sdk-go-v2/service/pricing v1.53.2
-	github.com/aws/aws-sdk-go-v2/service/servicequotas v1.45.2
 )
 
 require (

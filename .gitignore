@@ -29,6 +29,11 @@ research/
 # Build output
 samples/lambda-java/build/
 infra/cdk-outputs.json
+# Made by `go build` inside a service's folder
+services/go/account/account
+services/go/control/control
+services/go/notification/notification
+services/go/optimisation/optimisation
 
 # Knowledge graph made by graphify
 graphify-out/

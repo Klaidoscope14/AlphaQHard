@@ -1,6 +1,6 @@
 // Shapes returned by our services (see the Rust and Go code).
 
-export type Mode = "normal" | "warning" | "holding" | "stopped";
+type Mode = "normal" | "warning" | "holding" | "stopped";
 
 export type Budget = {
   app: string; // "*" = default for every app
@@ -13,7 +13,7 @@ export type Budget = {
   suggest_model: string | null;
 };
 
-export type Alternative = {
+type Alternative = {
   model: string;
   breaks_even_at_length: number | null;
   // From a cost test on the app's own calls. null: nobody knows yet.

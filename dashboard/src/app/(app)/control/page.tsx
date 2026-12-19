@@ -311,6 +311,9 @@ function BudgetForm({ initial, apps, onSaved, onCancel }: { initial: Budget; app
                 <option value="continue">continue (+50%)</option>
               </select>
             </span>
+            <span className="text-xs text-muted">
+              Each call waits 5 minutes at most, and only as long as your app does. Set your app&apos;s timeout above 5 minutes to make use of it.
+            </span>
           </label>
         )}
       </div>

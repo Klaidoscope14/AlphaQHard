@@ -25,7 +25,8 @@ public class GiftShop {
         String body = "{\"model\":" + json(model) + ",\"max_tokens\":200,\"messages\":[{\"role\":\"user\",\"content\":"
                 + json(question) + "}]}";
         HttpRequest req = HttpRequest.newBuilder(URI.create(base + "/chat/completions"))
-                .timeout(Duration.ofSeconds(60))
+                // At a budget limit the proxy holds a call for up to 5 minutes; wait longer than that.
+                .timeout(Duration.ofSeconds(330))
                 .header("Authorization", "Bearer " + System.getenv("HIVE_API_KEY"))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body))

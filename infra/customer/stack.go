@@ -126,7 +126,7 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	}))
 	role.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 		Sid:       jsii.String("GpuAdvice"),
-		Actions:   jsii.Strings("servicequotas:GetServiceQuota", "pricing:GetProducts"),
+		Actions:   jsii.Strings("servicequotas:GetServiceQuota"),
 		Resources: jsii.Strings("*"),
 	}))
 

@@ -67,6 +67,8 @@ struct Harness {
     rules: Arc<Mutex<Rules>>,
     /// Held-call reports the fake limit service received.
     held: Arc<Mutex<Vec<Value>>>,
+    /// While true, the fake ingestion service answers 503.
+    ingest_down: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Harness {
@@ -91,15 +93,19 @@ async fn harness_full(ingest_up: bool, limit_up: bool, secret: Option<&str>, lam
     let provider = serve(Router::new().route("/chat/completions", post(fake_provider)).with_state(seen.clone())).await;
 
     let events: Arc<Mutex<Vec<UsageEvent>>> = Arc::default();
+    let ingest_down: Arc<std::sync::atomic::AtomicBool> = Arc::default();
     let ingest_url = if ingest_up {
-        let sink = events.clone();
+        let (sink, down) = (events.clone(), ingest_down.clone());
         let ingest = serve(Router::new().route(
             "/v1/events",
             post(move |Json(b): Json<EventBatch>| {
-                let sink = sink.clone();
+                let (sink, down) = (sink.clone(), down.load(std::sync::atomic::Ordering::SeqCst));
                 async move {
+                    if down {
+                        return Err(axum::http::StatusCode::SERVICE_UNAVAILABLE);
+                    }
                     sink.lock().unwrap().extend(b.events);
-                    Json(json!({"accepted": 1, "duplicates": 0, "rejected": 0}))
+                    Ok(Json(json!({"accepted": 1, "duplicates": 0, "rejected": 0})))
                 }
             }),
         ))
@@ -166,7 +172,7 @@ async fn harness_full(ingest_up: bool, limit_up: bool, secret: Option<&str>, lam
         proxy_secret: secret.map(str::to_string),
         lambda,
     };
-    Harness { proxy: serve(proxy::build(cfg.clone())).await, cfg, seen, events, rules, held }
+    Harness { proxy: serve(proxy::build(cfg.clone())).await, cfg, seen, events, rules, held, ingest_down }
 }
 
 async fn wait_for_events(h: &Harness, n: usize) -> Vec<UsageEvent> {
@@ -311,6 +317,7 @@ async fn stopped_app_is_refused_without_calling_the_provider() {
     rules_settle().await;
     let resp = send(&h, "bot", "deepseek").await;
     assert_eq!(resp.status(), 429);
+    assert_eq!(resp.headers()["x-should-retry"], "false", "SDKs must not retry a budget refusal");
     let body: Value = resp.json().await.unwrap();
     assert_eq!(body["error"]["code"], "aq_budget_reached");
     assert_eq!(body["error"]["message"], "budget reached for bot");
@@ -455,6 +462,20 @@ async fn lambda_mode_sends_usage_before_the_request_ends() {
     let ev = h.events.lock().unwrap().clone();
     assert_eq!(ev.len(), 1, "usage must be sent before the answer finishes");
     assert_eq!(ev[0].usage.input_tokens, 38);
+}
+
+#[tokio::test]
+async fn lambda_mode_keeps_usage_while_our_platform_is_down() {
+    let h = harness_full(true, true, None, true).await;
+    h.ingest_down.store(true, std::sync::atomic::Ordering::SeqCst);
+    for _ in 0..2 {
+        assert_eq!(send(&h, "bot", "deepseek").await.text().await.unwrap(), SSE, "the app's calls still work");
+    }
+    assert!(h.events.lock().unwrap().is_empty());
+    h.ingest_down.store(false, std::sync::atomic::Ordering::SeqCst);
+    send(&h, "bot", "deepseek").await.text().await.unwrap();
+    let ids: std::collections::HashSet<_> = h.events.lock().unwrap().iter().map(|e| e.event_id.clone()).collect();
+    assert_eq!((ids.len(), h.events.lock().unwrap().len()), (3, 3), "all three calls arrive, once each");
 }
 
 #[tokio::test]

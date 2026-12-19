@@ -495,10 +495,12 @@ async fn hold_loop(
     }
 }
 
-/// OpenAI-style error for a call blocked by a budget.
+/// OpenAI-style error for a call blocked by a budget. The header keeps OpenAI
+/// SDKs from trying again by themselves, as they do for other 429s.
 fn budget_refusal(message: &str) -> Response {
     (
         StatusCode::TOO_MANY_REQUESTS,
+        [("x-should-retry", "false")],
         Json(json!({"error": {"message": message, "type": "budget_limit", "code": "aq_budget_reached"}})),
     )
         .into_response()

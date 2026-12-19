@@ -23,6 +23,7 @@ def handler(event, context):
         headers={"Authorization": f"Bearer {os.environ['HIVE_API_KEY']}", "Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    # At a budget limit the proxy holds a call for up to 5 minutes; wait longer than that.
+    with urllib.request.urlopen(req, timeout=330) as resp:
         answer = json.load(resp)
     return {"answer": answer["choices"][0]["message"]["content"], "usage": answer.get("usage")}

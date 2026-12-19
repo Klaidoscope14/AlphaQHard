@@ -253,7 +253,7 @@ export function front(w: number, h: number, window: [number, number], depth: num
 }
 
 /** Brushed marks for flat metal, as roughness. */
-export function brushed() {
+function brushed() {
   const [c, x] = sheet(512, 512);
   x.fillStyle = "#999";
   x.fillRect(0, 0, 512, 512);

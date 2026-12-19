@@ -25,7 +25,11 @@ const (
 )
 
 // Setting names that show an app calls an AI provider. Only names are read, never values.
-var aiKeyNames = []string{"HIVE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "MISTRAL_API_KEY", BaseURLVar, "AI_BASE_URL"}
+var aiKeyNames = []string{"HIVE_API_KEY", "OPENAI_API_KEY", BaseURLVar}
+
+// Providers whose own libraries ignore OPENAI_BASE_URL. Connecting such an app
+// would look fine, but its calls would go past the proxy.
+var otherKeyNames = []string{"ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "MISTRAL_API_KEY"}
 
 var aiNameWords = regexp.MustCompile(`(?i)(^|[-_.])(ai|agent|agents|chat|bot|llm|gpt|assistant|copilot|rag|genai)([-_.]|$)`)
 
@@ -50,7 +54,8 @@ type Candidate struct {
 	Connected   bool     `json:"connected"`
 }
 
-// Strong clues are worth 3; a name hint is worth 1. Pre-ticked at 3 or more.
+// A key we can work with is worth 3; a name hint, or AI we cannot count yet, is
+// worth 1. Pre-ticked at 3 or more.
 const recommendAt = 3
 
 // ecsRuntime stands for "whatever is in the container".
@@ -85,19 +90,25 @@ func Score(c Clues, connected bool) Candidate {
 	for _, n := range c.EnvNames {
 		names[strings.ToUpper(n)] = true
 	}
-	var keys []string
-	for _, k := range aiKeyNames {
-		if names[k] {
-			keys = append(keys, k)
+	has := func(list []string) (found []string) {
+		for _, k := range list {
+			if names[k] {
+				found = append(found, k)
+			}
 		}
+		return found
 	}
-	if len(keys) > 0 {
+	if keys := has(aiKeyNames); len(keys) > 0 {
 		out.Score += 3
 		out.Clues = append(out.Clues, "has setting "+strings.Join(keys, ", "))
 	}
 	if p := strings.ToLower(c.RolePolicy); strings.Contains(p, "bedrock:invokemodel") || strings.Contains(p, "bedrock:*") || strings.Contains(p, "amazonbedrockfullaccess") {
-		out.Score += 3
-		out.Clues = append(out.Clues, "permission to call Amazon Bedrock models")
+		out.Score++
+		out.Clues = append(out.Clues, "may call Amazon Bedrock, which we cannot count yet")
+	}
+	if keys := has(otherKeyNames); len(keys) > 0 {
+		out.Score++
+		out.Clues = append(out.Clues, "has setting "+strings.Join(keys, ", ")+", a provider we cannot count yet unless the app calls it through an OpenAI library")
 	}
 	if aiNameWords.MatchString(Label(c.Name)) {
 		out.Score++

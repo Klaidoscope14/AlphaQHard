@@ -1,5 +1,5 @@
 // Optimisation service: savings ideas from real usage, and GPU server cards
-// (AWS prices and the account's GPU limits, read-only).
+// (AWS prices, read-only).
 package main
 
 import (
@@ -162,13 +162,12 @@ func (s *server) models(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"models": known, "apps": apps})
 }
 
-// GET /v1/gpus?tenant=dev — GPU cards with prices and whether the account's limits
-// allow them, and whether a server would beat paying per call.
+// GET /v1/gpus?tenant=dev — GPU cards with prices, and whether a server would beat paying per call.
 func (s *server) gpuCards(w http.ResponseWriter, r *http.Request) {
 	tenant := envOr(r.URL.Query().Get("tenant"), "dev")
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	cards, quotas, warn := s.gpus.get(ctx)
+	cards, warn := s.gpus.get(ctx)
 	compared := SelfHost{Reason: "The figures needed for a comparison are not available right now."}
 	if benchmarks, err := loadBenchmarks(s.benchmarksFile); err != nil {
 		slog.Error("no speed tests", "err", err)
@@ -179,7 +178,7 @@ func (s *server) gpuCards(w http.ResponseWriter, r *http.Request) {
 		cards = []GPUCard{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"region": s.gpus.region, "cards": cards, "quotas": quotas, "warning": warn,
+		"region": s.gpus.region, "cards": cards, "warning": warn,
 		"self_host": compared, "hours_per_month": HoursPerMonth,
 		"quota_request_url": "https://console.aws.amazon.com/servicequotas/home/services/ec2/quotas/" + quotaGandVT,
 	})

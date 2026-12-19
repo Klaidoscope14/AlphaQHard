@@ -103,7 +103,7 @@ Sources: [Cloudflare spend limits](https://developers.cloudflare.com/ai-gateway/
 2. **Enter AWS account ID and click once.** A CloudFormation stack creates, in the customer's account:
    - our **proxy** (Rust, on AWS Lambda),
    - a **permission role** our platform can borrow.
-3. **Tick your AI apps.** We list Lambda functions and ECS services, score clues (Bedrock permissions, `OPENAI_API_KEY`-style setting names, AI libraries) and pre-tick the likely ones. The customer confirms.
+3. **Tick your AI apps.** We list Lambda functions and ECS services, score clues (setting names such as `OPENAI_API_KEY`, the app's name) and pre-tick the likely ones. Apps that use Bedrock or Anthropic are shown but not ticked, because we cannot count those calls yet. The customer confirms.
 4. **Done.** We change one setting on each ticked app so its AI calls go to the proxy. Costs appear within a minute.
 
 ### 6.2 Later, only when useful
@@ -261,7 +261,7 @@ See `architecture/16-tool-checklist.mmd`.
 |---|---|
 | Added delay | Rule check under 1 ms; total added delay about 1–2 ms per request (proxy in same private network) |
 | Availability | The proxy runs on Lambda and keeps working if our platform is down. Planned: apps fall back to calling the model directly if the proxy itself fails |
-| Fail-open | If our platform is unreachable, the proxy keeps forwarding with the last known rules and buffers usage |
+| Fail-open | If our platform is unreachable, the proxy keeps forwarding with the last known rules, and sends the usage it kept once we are back. On Lambda, usage kept by a copy that AWS retires before then is lost |
 | Privacy | Prompts and answers never reach us; only numbers (tokens, cost, model, version, IDs) do |
 | Security | Borrowed IAM role (no stored keys); customer can revoke by deleting the role; a change history. See `threat-model.md` |
 | Freshness | Usage visible on dashboard within 10 s; rules reach proxies within 10 s |
@@ -331,7 +331,7 @@ Ordered so a working demo exists as early as possible; each phase adds to someth
 | **1. Core loop** | 18 Dec – early 19 Dec | Proxy (Rust): forward to Bedrock (re-signed), count tokens, send usage; Ingestion + Cost into DynamoDB; dashboard Observe page | A sample app's request appears on the dashboard with the right cost (**minimum demo**) |
 | **2. Control** | 19 Dec | Limit service with Cedar rules, fetched by the proxy; 80% warning + Switch model; 100% hold with Step Functions stop/continue; email + dashboard alerts | The Christmas sale story works: warning → hold → continue |
 | **3. Intelligence** | Late 19 Dec | Probabilistic spike detection (Bayesian change-point with an expected-range band; SageMaker Random Cut Forest after the AWS deploy); agent-led cause investigation (Strands, Hive via our own proxy) with bootstrapped confidence ranges; month-end forecast; Optimise page with savings ideas and read-only GPU cards (Price List API, Service Quotas); loop detector if time allows | A spike alert arrives with its probability and a plain-English explanation whose numbers match the data |
-| **4. One-click onboarding** | Morning 20 Dec | CloudFormation stack (proxy, role, sample bucket); Lambda app discovery; sample apps in Python and Java (Corretto) | Account ID to cost on dashboard in about 2 minutes |
+| **4. One-click onboarding** | Morning 20 Dec | CloudFormation stack (proxy, role); Lambda app discovery; sample apps in Python and Java (Corretto) | Account ID to cost on dashboard in about 2 minutes |
 | **5. Demo + submission** | Afternoon/evening 20 Dec | Video under 3 minutes; writeup + README (problem, build, AWS fit, tool checklist, AI coding tools used); submit with 2 h buffer; switch off hourly-charged resources | Submitted before midnight |
 
 **If time runs short, cut in this order:** Phase 4 discovery (set up by hand), GPU cards, saving suggestions. Never cut Phases 1, 2 and 5.

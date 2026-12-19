@@ -19,11 +19,6 @@ export function Tag({ tone = "plain", children }: { tone?: Tone; children: React
   return <span className={`inline-block shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${toneStyle[tone]}`}>{children}</span>;
 }
 
-/** Names a part of a page. */
-export function Label({ children }: { children: ReactNode }) {
-  return <span className="font-medium">{children}</span>;
-}
-
 export function Page({ title, intro, narrow, children }: { title: string; intro?: ReactNode; narrow?: boolean; children: ReactNode }) {
   return (
     <main className={`mx-auto w-full px-4 py-6 sm:px-6 ${narrow ? "max-w-4xl" : "max-w-7xl"}`}>
@@ -67,24 +62,6 @@ export function Stat({ label, value, sub }: { label: string; value: string; sub?
       <div className="text-sm text-muted">{label}</div>
       <div className="figure mt-2 truncate">{value}</div>
       {sub && <div className="mt-1 text-xs leading-relaxed text-muted">{sub}</div>}
-    </div>
-  );
-}
-
-/** How full a budget is. */
-export function Meter({ pct, warnAt }: { pct: number; warnAt: number }) {
-  const color = pct >= 100 ? "bg-critical-solid" : pct >= warnAt ? "bg-warning-solid" : "bg-success-solid";
-  return (
-    <div
-      className="relative h-2 rounded-full bg-surface-muted"
-      role="meter"
-      aria-valuenow={Math.round(pct)}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-label="Budget used"
-    >
-      <div className={`h-2 rounded-full ${color}`} style={{ width: `${Math.min(pct, 100)}%` }} />
-      <div className="absolute top-0 h-2 w-px bg-foreground" style={{ left: `${warnAt}%` }} title={`Warning at ${warnAt}%`} />
     </div>
   );
 }

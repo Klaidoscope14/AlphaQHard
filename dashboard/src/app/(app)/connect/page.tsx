@@ -279,7 +279,7 @@ export default function ConnectPage() {
                     read this stack only: <code className="font-mono">cloudformation:DescribeStacks</code>
                   </li>
                   <li>
-                    price GPU advice: <code className="font-mono">servicequotas:GetServiceQuota</code>, <code className="font-mono">pricing:GetProducts</code>
+                    read your GPU limits: <code className="font-mono">servicequotas:GetServiceQuota</code>
                   </li>
                   <li>
                     only if you tick the GPU option: start one <code className="font-mono">g4dn.xlarge</code> from Amazon&apos;s own images, without a

@@ -11,9 +11,22 @@ func TestStrongCluesAreRecommended(t *testing.T) {
 	if !c.Recommended || c.Score != 3 || c.Language != "Python" {
 		t.Fatalf("got %+v", c)
 	}
-	b := Score(Clues{Name: "summariser", Runtime: "java21", RolePolicy: `{"Action":"bedrock:InvokeModel"}`}, false)
-	if !b.Recommended || b.Language != "Java" {
-		t.Fatalf("bedrock permission should be a strong clue: %+v", b)
+}
+
+// Their libraries ignore OPENAI_BASE_URL, so connecting them would count nothing.
+func TestAIWeCannotCountIsShownButNotTicked(t *testing.T) {
+	all := Clues{Name: "support-agent", Runtime: "java21", EnvNames: []string{"ANTHROPIC_API_KEY"}, RolePolicy: `{"Action":"bedrock:InvokeModel"}`}
+	b := Score(all, false)
+	if b.Score == 0 || len(b.Clues) != 3 || !strings.Contains(strings.Join(b.Clues, " "), "cannot count yet") {
+		t.Fatalf("the owner should see why: %+v", b)
+	}
+	b = Score(Clues{Name: "summariser", EnvNames: all.EnvNames, RolePolicy: all.RolePolicy}, false)
+	if b.Recommended {
+		t.Fatalf("must not be pre-ticked: %+v", b)
+	}
+	all.EnvNames = append(all.EnvNames, "OPENAI_API_KEY")
+	if !Score(all, false).Recommended {
+		t.Fatal("an app that also has an OpenAI key can be connected")
 	}
 }
 

@@ -4,9 +4,12 @@
 //!   app's requests never wait. If our platform is unreachable, events are
 //!   kept up to a limit, then the oldest are dropped.
 //! - **Lambda** mode: Lambda freezes between requests, so each event is sent
-//!   before the request finishes (a short wait, at most 2 s; dropped on failure).
+//!   before the request finishes (a short wait, at most 2 s). If that fails, it
+//!   is kept and sent again with the next call. AWS can retire an idle copy of
+//!   the proxy at any time; events it still keeps are then lost.
 
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aq_types::{EventBatch, IngestResult, UsageEvent};
@@ -15,11 +18,21 @@ use tracing::{debug, error, warn};
 
 /// Most events kept while our platform is unreachable.
 const MAX_BACKLOG: usize = 10_000;
+/// Most events sent with one call in Lambda mode, so catching up stays quick.
+const DIRECT_BATCH: usize = 100;
 
 #[derive(Clone)]
 pub enum EventSender {
     Queue(mpsc::Sender<UsageEvent>),
-    Direct { http: reqwest::Client, ingest_url: String, api_key: String },
+    Direct(Arc<Direct>),
+}
+
+pub struct Direct {
+    http: reqwest::Client,
+    ingest_url: String,
+    api_key: String,
+    /// Events our platform has not accepted yet, oldest first.
+    unsent: Mutex<VecDeque<UsageEvent>>,
 }
 
 impl EventSender {
@@ -32,20 +45,42 @@ impl EventSender {
                     warn!("usage queue full or closed; dropped one event");
                 }
             }
-            EventSender::Direct { http, ingest_url, api_key } => {
-                let sent = http
-                    .post(ingest_url)
-                    .header("x-api-key", api_key)
-                    .json(&EventBatch { events: vec![event] })
-                    .timeout(Duration::from_secs(2))
-                    .send()
-                    .await;
-                match sent {
-                    Ok(r) if r.status().is_success() => report_rejected(r).await,
-                    Ok(r) => warn!(status = %r.status(), "ingestion refused event; dropped"),
-                    Err(e) => warn!(error = %e, "ingestion unreachable; event dropped"),
-                }
-            }
+            EventSender::Direct(direct) => direct.send(event).await,
+        }
+    }
+}
+
+impl Direct {
+    /// Sends this event, with any kept from earlier calls. Sending one twice is
+    /// safe: ingestion stores each event id once.
+    async fn send(&self, event: UsageEvent) {
+        let events: Vec<UsageEvent> = {
+            let mut unsent = self.unsent.lock().unwrap_or_else(|e| e.into_inner());
+            unsent.push_back(event);
+            let n = unsent.len().min(DIRECT_BATCH);
+            unsent.drain(..n).collect()
+        };
+        let batch = EventBatch { events };
+        let sent = self
+            .http
+            .post(&self.ingest_url)
+            .header("x-api-key", &self.api_key)
+            .json(&batch)
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await;
+        match sent {
+            Ok(r) if r.status().is_success() => return report_rejected(r).await,
+            Ok(r) => warn!(status = %r.status(), "ingestion refused events; will retry with the next call"),
+            Err(e) => warn!(error = %e, "ingestion unreachable; will retry with the next call"),
+        }
+        let mut unsent = self.unsent.lock().unwrap_or_else(|e| e.into_inner());
+        for event in batch.events.into_iter().rev() {
+            unsent.push_front(event);
+        }
+        while unsent.len() > MAX_BACKLOG {
+            unsent.pop_front();
+            warn!("usage backlog full; dropped oldest event");
         }
     }
 }
@@ -59,7 +94,7 @@ async fn report_rejected(answer: reqwest::Response) {
 
 /// Lambda mode: send each event before the request ends.
 pub fn direct(http: reqwest::Client, ingest_url: String, api_key: String) -> EventSender {
-    EventSender::Direct { http, ingest_url, api_key }
+    EventSender::Direct(Arc::new(Direct { http, ingest_url, api_key, unsent: Mutex::default() }))
 }
 
 pub struct FlushSettings {

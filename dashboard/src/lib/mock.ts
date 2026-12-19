@@ -421,12 +421,11 @@ function gpus() {
   return {
     region: "ap-south-1",
     cards: [
-      { instance_type: "g4dn.xlarge", gpus: 1, gpu_memory: "16 GB", vcpus: 4, memory: "16 GiB", usd_per_hour: 0.579, usd_per_month: 423, quota_group: "G and VT", fits_quota: true },
-      { instance_type: "g6.xlarge", gpus: 1, gpu_memory: "24 GB", vcpus: 4, memory: "16 GiB", usd_per_hour: 0.98, usd_per_month: 715, quota_group: "G and VT", fits_quota: true },
-      { instance_type: "g5.xlarge", gpus: 1, gpu_memory: "24 GB", vcpus: 4, memory: "16 GiB", usd_per_hour: 1.21, usd_per_month: 883, quota_group: "G and VT", fits_quota: true },
-      { instance_type: "g6e.xlarge", gpus: 1, gpu_memory: "48 GB", vcpus: 4, memory: "32 GiB", usd_per_hour: 2.24, usd_per_month: 1635, quota_group: "G and VT", fits_quota: false },
+      { instance_type: "g4dn.xlarge", gpus: 1, gpu_memory: "16 GB", vcpus: 4, memory: "16 GiB", usd_per_hour: 0.579, usd_per_month: 423, quota_group: "G and VT" },
+      { instance_type: "g6.xlarge", gpus: 1, gpu_memory: "24 GB", vcpus: 4, memory: "16 GiB", usd_per_hour: 0.98, usd_per_month: 715, quota_group: "G and VT" },
+      { instance_type: "g5.xlarge", gpus: 1, gpu_memory: "24 GB", vcpus: 4, memory: "16 GiB", usd_per_hour: 1.21, usd_per_month: 883, quota_group: "G and VT" },
+      { instance_type: "g6e.xlarge", gpus: 1, gpu_memory: "48 GB", vcpus: 4, memory: "32 GiB", usd_per_hour: 2.24, usd_per_month: 1635, quota_group: "G and VT" },
     ],
-    quotas: { g_and_vt_vcpus: 8, p_vcpus: 0, known: true },
     warning: "Sample data: prices are illustrative.",
     self_host: { model: MODELS[1], verdict: "", reason: "Sample data: no comparison for these models." },
     hours_per_month: 730,

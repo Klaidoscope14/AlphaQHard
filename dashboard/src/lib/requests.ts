@@ -32,7 +32,7 @@ export type WindowKey = (typeof WINDOWS)[number]["key"];
 
 /** Polls the rows for a window; newest first. */
 /** Finish reason the proxy records for a call refused by a budget rule. */
-export const BUDGET_REFUSED = "aq_budget_reached";
+const BUDGET_REFUSED = "aq_budget_reached";
 
 /** A fixed time range (ms since epoch), e.g. the windows an explanation compared. */
 export type FixedRange = { from: number; to: number };

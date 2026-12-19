@@ -45,7 +45,7 @@ Apps get an OpenAI-style `429` with code `aq_budget_reached` when a call is refu
 `make dev` also starts the AI layer (:8086, on Bedrock AgentCore's app so it can move to AgentCore Runtime), the spike detector and the optimisation service (:8087).
 
 - **Spike alerts:** Bayesian online change-point detection on each app's spend per minute gives the probability that spending changed; an alert fires once the rise has lasted the app's wait time (Control page). Each alert carries an explanation.
-- **"Why did cost change?"** (Observe page): code compares two time windows by version, model, user and app, with bootstrapped likely ranges; a Strands agent (Hive DeepSeek, called through our own proxy as app `aq-rca-agent`) decides where to drill down and writes the summary. Every number in its answer is checked against the data; otherwise the calculated summary is shown.
+- **"Why did cost change?"** (Observe page): code compares two time windows by version, model, user and app, with bootstrapped likely ranges; a Strands agent (Hive DeepSeek; on your own machine it goes through our proxy as app `aq-rca-agent`, on AWS it calls Hive directly) decides where to drill down and writes the summary. Every number in its answer is checked against the data; otherwise the calculated summary is shown.
 - **Month-end forecast** on the Observe page (spent so far + recent daily rate × days left).
 - **Optimise page:** models worth testing, from every call of the last 7 days; savings once a cost test has measured them; what your switches really saved; and AWS GPU prices with your account's GPU limits (read-only AWS calls, using your own AWS sign-in), with a break-even where a published speed test exists.
 - **Only some calls are easy?** Send those under their own `x-aq-app` name and switch only that app.
@@ -55,10 +55,12 @@ Apps get an OpenAI-style `429` with code `aq_budget_reached` when a call is refu
 `make deploy` (not run automatically; it costs money) builds the Lambda packages and container images (with Finch), deploys **PlatformStack** and **DemoAppsStack**, and publishes the customer template. `make destroy` removes everything.
 
 - **PlatformStack:** 10 services on ECS Fargate (ARM64, two copies of the key ones), 17 DynamoDB tables, API Gateway reaching the services through a VPC link and an internal load balancer, Cognito sign-in, Secrets Manager, CloudWatch alarms emailed to `ALERT_EMAIL`, and the root-cause agent on **Bedrock AgentCore Runtime**.
-- **Customer stack** (the one-click link from **Connect AWS** on the dashboard): our proxy as a Lambda function with a streaming function URL, a role our platform can borrow only with the customer's external ID, and a sample bucket. Apps are connected by changing one setting: `OPENAI_BASE_URL` → `https://<proxy>/s/<secret>/a/<app>/<version>/v1`. **Disconnect** puts their own value back.
+- **Customer stack** (the one-click link from **Connect AWS** on the dashboard): our proxy as a Lambda function with a streaming function URL, and a role our platform can borrow only with the customer's external ID. Apps are connected by changing one setting: `OPENAI_BASE_URL` → `https://<proxy>/s/<secret>/a/<app>/<version>/v1`. **Disconnect** puts their own value back.
 - **DemoAppsStack:** sample customer apps: `gift-shop-python` (Python), `gift-shop-java` (Java 21, Amazon Corretto) and `image-resizer` (no AI; should stay unticked).
 
-Limitation: the customer template points at code stored in our account, so for now the "customer" must be the same AWS account (fine for the demo).
+Limitations: the customer's account must use the same region as ours (Mumbai), and only apps that call AI through an OpenAI-style library can be counted. Discovery shows apps that use Bedrock or Anthropic, but leaves them unticked.
+
+While calls are on hold, each waits 5 minutes at most. An app that gives up sooner gets its own timeout error, so set its timeout above 5 minutes (the sample apps use 5.5).
 
 ## Safe to run (Phase 6)
 

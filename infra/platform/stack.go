@@ -2,7 +2,7 @@
 //
 //	API Gateway (HTTP API) ── VPC link ──► internal load balancer ──► ECS Fargate services (ARM64)
 //	  POST /v1/events  → ingestion          GET /v1/rules, /v1/state → limit
-//	  GET  /v1/costs…  → cost               everything else          → dashboard
+//	  GET  /v1/requests → cost              everything else          → dashboard
 //	Cognito (sign-in) · DynamoDB tables (+ stream) · Secrets Manager
 //	AgentCore Runtime (root-cause agent) · CloudWatch alarms → SNS email
 //
@@ -383,7 +383,7 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 		{name: "optimisation", port: 8087, copies: 1, health: binary, cpu: 256, memMiB: 512, image: goImg("optimisation"),
 			env: map[string]string{"OPTIMISE_LISTEN": "0.0.0.0:8087", "COST_URL": url("cost", 8082), "LIMIT_URL": url("limit", 8083)},
 			extra: []awsiam.PolicyStatement{awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
-				Actions: jsii.Strings("pricing:GetProducts", "servicequotas:GetServiceQuota"), Resources: jsii.Strings("*"),
+				Actions: jsii.Strings("pricing:GetProducts"), Resources: jsii.Strings("*"),
 			})}},
 		{name: "account", port: 8088, copies: 1, health: binary, cpu: 256, memMiB: 512, image: goImg("account"), tables: []string{"connections", "api_keys", "changes", "tenants"},
 			env: map[string]string{"ACCOUNT_LISTEN": "0.0.0.0:8088", "PLATFORM_ACCOUNT_ID": *stack.Account(), "PLATFORM_API_URL": apiURL,
@@ -520,9 +520,7 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	stage.SetRouteSettings(map[string]interface{}{"POST /v1/events": busy, "GET /v1/rules": busy})
 	stage.Node().AddDependency(events, rules)
 	// For the root-cause agent on AgentCore (all need the internal key).
-	for _, p := range []string{"/v1/costs", "/v1/series", "/v1/requests", "/v1/forecast"} {
-		route(p, awsapigatewayv2.HttpMethod_GET, "cost")
-	}
+	route("/v1/requests", awsapigatewayv2.HttpMethod_GET, "cost")
 	route("/v1/state", awsapigatewayv2.HttpMethod_GET, "limit")
 	// Everything else: the dashboard.
 	route("/{proxy+}", awsapigatewayv2.HttpMethod_ANY, "dashboard")

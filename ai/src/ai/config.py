@@ -37,8 +37,9 @@ TENANTS = [t.strip() for t in env("TENANTS", "dev").split(",") if t.strip()]
 # Customer whose data is made up, for the public demo ("" = no demo).
 DEMO_TENANT = env("DEMO_TENANT", "")
 
-# The agent calls its AI model through our own proxy, so its cost shows up
-# on our dashboard like any customer app.
+# On your own machine the agent calls its AI model through our proxy, so its cost
+# shows up on the dashboard like any app's. On AWS there is no proxy next to the
+# platform, so PROXY_URL is the provider itself and these calls are not counted.
 PROXY_URL = env("PROXY_URL", "http://127.0.0.1:8080/v1")
 AGENT_APP = env("AGENT_APP", "aq-rca-agent")
 AGENT_MODEL = env("AGENT_MODEL", "deepseek-ai/deepseek-v4.1-flash-1017")

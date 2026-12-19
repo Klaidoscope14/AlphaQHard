@@ -7,7 +7,7 @@ flowchart LR
 
   LB -->|"/v1/events"| R1["Ingestion"]
   LB -->|"/v1/rules, /v1/tests/claim,<br/>/v1/held, /v1/state"| R2["Limit"]
-  LB -->|"/v1/costs, /v1/series,<br/>/v1/requests, /v1/forecast"| R3["Cost"]
+  LB -->|"/v1/requests"| R3["Cost"]
   LB -->|"everything else"| R4["Dashboard<br/>calls the other services privately"]
 
   WAF["WAF<br/>planned"]:::planned -.-> GW

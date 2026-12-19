@@ -4,9 +4,9 @@
 // picture, so scrolling back plays it backwards.
 
 export const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
-export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 /** 0 before a, 1 after b, smooth between. */
-export const over = (p: number, a: number, b: number) => {
+const over = (p: number, a: number, b: number) => {
   const t = clamp((p - a) / (b - a));
   return t * t * (3 - 2 * t);
 };

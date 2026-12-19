@@ -2322,11 +2322,9 @@ version = "0.1.0"
 dependencies = [
  "aq-types",
  "axum",
- "bytes",
  "futures",
  "lambda_http",
  "reqwest",
- "serde",
  "serde_json",
  "sha2",
  "tokio",

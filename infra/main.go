@@ -3,7 +3,7 @@
 // Stacks:
 //   - PlatformStack: our own platform, deployed to our AWS account in Mumbai.
 //   - CustomerStack: the one-click stack customers run in their own account
-//     (proxy, permission role, sample bucket). Synthesised as a template.
+//     (proxy, permission role). Synthesised as a template.
 //   - DemoAppsStack: sample customer apps (Python, Java, and one without AI).
 package main
 
