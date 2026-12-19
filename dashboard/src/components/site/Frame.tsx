@@ -42,7 +42,7 @@ export default function Frame({ children }: { children: React.ReactNode }) {
           </nav>
         </div>
         <p className="foot-name" aria-hidden>
-          <Giant>AlphaQHard</Giant>
+          <Giant>Arthos</Giant>
         </p>
         <p className="label">Built for Winter Hacks, December 2026</p>
       </footer>

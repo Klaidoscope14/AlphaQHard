@@ -1,10 +1,10 @@
 "use client";
 
-// What a new customer still has to do. Disappears when everything is done.
+// The next thing a new customer has to do, in one line. Disappears when
+// everything is done.
 
 import Link from "next/link";
 import { useAdmin } from "@/components/Me";
-import { Section } from "@/components/ui";
 import { usePoll } from "@/lib/poll";
 
 function Steps({ hasCalls }: { hasCalls: boolean }) {
@@ -20,25 +20,19 @@ function Steps({ hasCalls }: { hasCalls: boolean }) {
   ];
   const left = steps.filter((s) => !s.done).length;
   if (left === 0) return null;
+  const next = steps.find((s) => !s.done)!;
   return (
-    <Section label="Getting started" intro={`${left} ${left === 1 ? "step" : "steps"} left.`}>
-      <ol className="card grid gap-2 text-sm sm:grid-cols-2">
-        {steps.map((s) => (
-          <li key={s.text} className="flex items-center gap-3">
-            <span className={`mono flex h-5 w-5 items-center justify-center ${s.done ? "bg-mint text-mint-ink" : "bg-wash"}`} aria-hidden>
-              {s.done ? "✓" : ""}
-            </span>
-            {s.done ? (
-              <span className="text-muted line-through">{s.text}</span>
-            ) : (
-              <Link href={s.href} className="underline">
-                {s.text}
-              </Link>
-            )}
-          </li>
-        ))}
-      </ol>
-    </Section>
+    <p className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-border px-5 py-3 text-sm">
+      <span className="text-muted">
+        Set-up: {steps.length - left} of {steps.length} done
+      </span>
+      <span>
+        Next:{" "}
+        <Link href={next.href} className="font-medium underline underline-offset-4">
+          {next.text}
+        </Link>
+      </span>
+    </p>
   );
 }
 

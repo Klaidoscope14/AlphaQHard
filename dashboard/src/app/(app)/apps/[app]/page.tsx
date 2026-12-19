@@ -18,7 +18,7 @@ import { count, modelName, money } from "@/lib/format";
 import { groupBy, rowStatus, useRequests } from "@/lib/requests";
 
 type Forecast = { month_spent_usd: number; daily_rate_usd: number; days_left: number; month_end_usd: number };
-type Pattern = { assessment: { status: string; ratio: number; expected_low_usd_per_min: number; expected_high_usd_per_min: number; recent_usd_per_min?: number } };
+type Pattern = { assessment: { status: string; ratio: number | null; expected_low_usd_per_min: number; expected_high_usd_per_min: number; recent_usd_per_min?: number } };
 
 const card = "min-w-0 panel p-5";
 
@@ -217,7 +217,7 @@ function AppDetail() {
             <p className="mt-3 flex flex-wrap items-center gap-2 text-sm">
               <StatusBadge
                 status={pattern.assessment.status === "spike" ? "spike" : "normal"}
-                label={pattern.assessment.status === "spike" ? `Spike · ${pattern.assessment.ratio.toFixed(1)}× usual` : "Usual spend rate"}
+                label={pattern.assessment.status === "spike" ? `Spike${pattern.assessment.ratio ? ` · ${pattern.assessment.ratio.toFixed(1)}× usual` : ""}` : "Usual spend rate"}
               />
             </p>
           )}

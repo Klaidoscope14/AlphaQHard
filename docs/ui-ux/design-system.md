@@ -1,6 +1,6 @@
 # Design system
 
-The single source of truth for how the AlphaQHard dashboard looks and behaves. WS0 turns this into code (`dashboard/src/app/globals.css` and `dashboard/src/components/ui/`); every other workstream builds only with what is defined here. Related: [plan.md](plan.md) · [AGENTS.md](AGENTS.md) · [ui-map.md](ui-map.md) (diagrams).
+The single source of truth for how the Arthos dashboard looks and behaves. WS0 turns this into code (`dashboard/src/app/globals.css` and `dashboard/src/components/ui/`); every other workstream builds only with what is defined here. Related: [plan.md](plan.md) · [AGENTS.md](AGENTS.md) · [ui-map.md](ui-map.md) (diagrams).
 
 **How sure we are.** Rules marked **[R]** come from the deep-research run of 18 Dec 2026 (claims verified 3-0 against the sources in §13). Rules marked **[G]** are general practice: the research found no verified evidence for those topics (decision dialogs, onboarding, empty states, skeletons, spacing, AI explanations), so treat them as sensible defaults, open to change.
 

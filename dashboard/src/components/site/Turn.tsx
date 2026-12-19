@@ -8,7 +8,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-const PAGES: Record<string, string> = { "/": "AlphaQHard", "/product": "Product", "/how-it-works": "How it works", "/security": "Security" };
+const PAGES: Record<string, string> = { "/": "Arthos", "/product": "Product", "/how-it-works": "How it works", "/security": "Security" };
 const CLOSE_MS = 460;
 
 export default function Turn() {

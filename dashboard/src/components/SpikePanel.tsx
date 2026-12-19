@@ -17,7 +17,7 @@ type Assessment = {
   recent_usd_per_min?: number;
   expected_low_usd_per_min: number;
   expected_high_usd_per_min: number;
-  ratio: number;
+  ratio: number | null;
 };
 type AppDetection = {
   status: string;
@@ -76,13 +76,11 @@ export default function SpikePanel() {
   }, []);
 
   const entries = Object.entries(apps);
-  if (entries.length === 0) return null;
+  if (entries.length === 0) return <p className="text-sm text-muted">Nothing to compare yet. This needs about 20 minutes of spending.</p>;
   return (
-    <section aria-labelledby="pattern-h" className="mt-6 panel p-5">
-      <h2 id="pattern-h" className="font-medium">Spend pattern per app</h2>
-      <p className="mb-3 text-sm text-muted">
-        Is each app spending at its usual rate? Shaded band: the usual range. Bars above it are the spike. This is separate from budgets: an app can
-        be on hold with a normal pattern.
+    <>
+      <p className="mb-4 max-w-2xl text-sm text-muted">
+        Is each app spending as it usually does? The shaded band is the usual range. Red bars are above it.
       </p>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {entries.map(([app, d]) => {
@@ -94,7 +92,7 @@ export default function SpikePanel() {
                 <span className="truncate font-medium">{app}</span>
                 <StatusBadge
                   status={status}
-                  label={status === "spike" ? `Spike · ${a.ratio.toFixed(1)}× usual` : status === "learning" ? "Learning" : "Usual rate"}
+                  label={status === "spike" ? `Spike${a.ratio ? ` · ${a.ratio.toFixed(1)}× usual` : ""}` : status === "learning" ? "Learning" : "Usual rate"}
                 />
               </div>
               <Chart d={d} />
@@ -104,10 +102,7 @@ export default function SpikePanel() {
               </p>
               {status === "spike" && (
                 <button
-                  onClick={() => {
-                    document.getElementById("why")?.scrollIntoView({ behavior: "smooth", block: "start" });
-                    window.dispatchEvent(new CustomEvent(EXPLAIN_EVENT));
-                  }}
+                  onClick={() => window.dispatchEvent(new CustomEvent(EXPLAIN_EVENT))}
                   className="mt-2 min-h-9 rounded-full border border-border-input px-4 text-xs font-medium hover:bg-surface-muted"
                 >
                   Why did it change?
@@ -117,6 +112,6 @@ export default function SpikePanel() {
           );
         })}
       </div>
-    </section>
+    </>
   );
 }

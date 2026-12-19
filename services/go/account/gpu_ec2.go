@@ -48,7 +48,7 @@ func (e ec2Cloud) Launch(ctx context.Context, id, tenant string, minutes int) (s
 	if len(nets.Subnets) == 0 {
 		return "", refusal("This AWS account has no default network in this region, so there is nowhere to start the server.")
 	}
-	tags := []ec2types.Tag{tag(gpuTag, "gpu"), tag(gpuIDTag, id), tag("aq-tenant", tenant), tag("Name", "AlphaQHard GPU (deletes itself)")}
+	tags := []ec2types.Tag{tag(gpuTag, "gpu"), tag(gpuIDTag, id), tag("aq-tenant", tenant), tag("Name", "Arthos GPU (deletes itself)")}
 	// Zones run out of GPUs one at a time, so try each.
 	for i, n := range nets.Subnets {
 		out, err := e.api.RunInstances(ctx, &ec2.RunInstancesInput{

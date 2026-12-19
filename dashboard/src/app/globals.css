@@ -270,46 +270,35 @@ body {
     padding: 0.75rem 0 0.25rem;
     min-width: 0;
   }
-  /* Money that fills up to its limit (components/Gauge.tsx). */
+  /* Money spent, and a bar that fills up to the limit (components/Gauge.tsx). */
   .gauge {
-    container-type: inline-size;
-    --lit: var(--foreground);
-    --unlit: color-mix(in srgb, var(--foreground) 34%, var(--surface));
+    display: grid;
+    gap: 0.5rem;
+    --fill: var(--success-solid);
   }
   .gauge[data-mode="warning"] {
-    --lit: var(--warning-solid);
+    --fill: var(--warning-solid);
   }
   .gauge[data-mode="holding"] {
-    --lit: var(--hold-solid);
+    --fill: var(--hold-solid);
   }
   .gauge[data-mode="stopped"] {
-    --lit: var(--critical-solid);
+    --fill: var(--critical-solid);
   }
-  .gauge-limit {
-    display: flex;
-    justify-content: flex-end;
-    border-bottom: 2px solid var(--hold-solid);
-    font-size: 0.8125rem;
-    line-height: 1.25rem;
-    padding-bottom: 0.125rem;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
+  .gauge-bar {
+    height: 0.625rem;
+    margin-top: 0.25rem;
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--foreground) 12%, transparent);
+    overflow: hidden;
   }
-  .gauge-figure {
-    font-size: min(5rem, calc(100cqi / (var(--chars) * 0.46)));
-    font-stretch: 76%;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums lining-nums;
-    letter-spacing: -0.045em;
-    line-height: 0.72;
-    padding-block: 0.09em 0.06em;
-    white-space: nowrap;
-    color: transparent;
-    --edge: calc(0.07em + var(--level) * 0.76em);
-    /* unslop-anything-ignore gradient-text */
-    background: linear-gradient(to top, var(--lit) var(--edge), var(--unlit) var(--edge));
-    -webkit-background-clip: text;
-    background-clip: text;
+  .gauge-bar > span {
+    display: block;
+    height: 100%;
+    min-width: 0.625rem;
+    border-radius: 99px;
+    background: var(--fill);
+    transition: width 0.6s ease;
   }
   .card {
     padding: 1.25rem;

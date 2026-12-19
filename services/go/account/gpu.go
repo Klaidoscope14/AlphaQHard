@@ -289,7 +289,7 @@ func (s *server) refreshGPU(ctx context.Context, tenant string, g GPUServer) GPU
 	if was.active() && !g.active() {
 		slog.Info("gpu server ended", "tenant", tenant, "instance", g.InstanceID, "why", g.Why)
 		text := fmt.Sprintf("The %s server ended: %s. It cost about $%.2f.", g.Type, g.Why, g.cost(g.EndedMs))
-		s.writeDown(ctx, tenant, "AlphaQHard", "*", text)
+		s.writeDown(ctx, tenant, "Arthos", "*", text)
 		s.alert(ctx, tenant, "gpu-server", "info", "gpu", text)
 	}
 	return g

@@ -1,4 +1,4 @@
-# AlphaQHard: AI agent cost monitoring and optimisation
+# Arthos: AI agent cost monitoring and optimisation
 
 Built for Winter Hacks (WeMakeDevs × AWS Builder Center), 17–20 Dec 2026.
 

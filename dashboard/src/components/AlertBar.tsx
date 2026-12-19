@@ -99,7 +99,10 @@ export default function AlertBar() {
 
   // Connect is a setup page; a decision about running apps doesn't belong on it.
   if (path.startsWith("/connect")) return null;
-  if (holds.length === 0 && loops.length === 0 && drifts.length === 0 && outcomes.length === 0 && !error) return null;
+  // Overview opens with the same message, and Control shows both where they are decided.
+  const held = path === "/overview" || path === "/control" ? [] : holds;
+  const stuck = path === "/control" ? [] : loops;
+  if (held.length === 0 && stuck.length === 0 && drifts.length === 0 && outcomes.length === 0 && !error) return null;
 
   const dismissButton = (a: Alert) =>
     !admin ? null : (
@@ -119,7 +122,7 @@ export default function AlertBar() {
           That did not work: {error}
         </p>
       )}
-      {holds.map((a) => (
+      {held.map((a) => (
         <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-hold/40 bg-hold-subtle px-3 py-2 text-sm">
           <PauseCircle aria-hidden className="size-4 shrink-0 text-hold" />
           <span className="min-w-48 flex-1">
@@ -133,7 +136,7 @@ export default function AlertBar() {
           </button>
         </div>
       ))}
-      {loops.map((a) => (
+      {stuck.map((a) => (
         <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-warning/40 bg-warning-subtle px-3 py-2 text-sm">
           <Repeat aria-hidden className="size-4 shrink-0 text-warning" />
           <span className="min-w-48 flex-1">

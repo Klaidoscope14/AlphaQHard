@@ -3,11 +3,12 @@
 import { SLOW_MS, every, read } from "@/lib/live";
 import { useEffect, useState } from "react";
 import SpikePanel from "@/components/SpikePanel";
-import WhyPanel from "@/components/WhyPanel";
+import WhyPanel, { EXPLAIN_EVENT } from "@/components/WhyPanel";
 import AppsStrip from "@/components/AppsStrip";
 import Checklist from "@/components/Checklist";
 import Conversations from "@/components/Conversations";
-import { clock, count, money } from "@/lib/format";
+import Details from "@/components/Details";
+import { clock, count, modelName, money, spikeText } from "@/lib/format";
 import Link from "next/link";
 import { ChevronDown, Download } from "lucide-react";
 import { downloadCsv } from "@/lib/csv";
@@ -64,7 +65,7 @@ const usd = money;
 const num = count;
 const time = (ms: number) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-type SpikeMark = { app: string; startMs: number; ratio: number };
+type SpikeMark = { app: string; startMs: number; ratio: number | null };
 
 function Stat({ label, value, sub, onClick, open }: { label: string; value: string; sub?: string; onClick?: () => void; open?: boolean }) {
   if (onClick) {
@@ -146,20 +147,18 @@ function MinuteChart({ points, spike }: { points: Point[]; spike: SpikeMark | nu
     {spike && (
       <p className="mt-2 ml-12 flex items-center gap-2 text-sm">
         <span aria-hidden className="inline-block size-3 rounded-sm bg-critical-subtle ring-1 ring-critical/40" />
-        Shaded: spike in <b>{spike.app}</b> since {clock(spike.startMs)}, {spike.ratio.toFixed(1)}× its usual rate.{" "}
-        <a href="#why" className="font-medium text-primary underline">
-          Why?
-        </a>
+        <span>
+          Since {clock(spike.startMs)}, <b>{spike.app}</b> {spikeText(spike.ratio)}.
+        </span>
       </p>
     )}
     </div>
   );
 }
 
-function Breakdown({ title, rows }: { title: string; rows: Labelled[] }) {
+function Breakdown({ what, rows }: { what: string; rows: Labelled[] }) {
   return (
-    <section className="min-w-0 panel p-5">
-      <h2 className="mb-3 font-medium">{title}</h2>
+    <>
       {rows.length === 0 ? (
         <p className="text-sm text-muted">No requests yet today.</p>
       ) : (
@@ -167,7 +166,7 @@ function Breakdown({ title, rows }: { title: string; rows: Labelled[] }) {
         <table className="w-full min-w-[340px] text-sm">
           <thead className="text-left text-muted">
             <tr>
-              <th className="pb-2 font-normal">Name</th>
+              <th className="pb-2 font-normal">{what}</th>
               <th className="pb-2 text-right font-normal">Requests</th>
               <th className="pb-2 text-right font-normal">Tokens in / out</th>
               <th className="pb-2 text-right font-normal">Cost</th>
@@ -176,7 +175,9 @@ function Breakdown({ title, rows }: { title: string; rows: Labelled[] }) {
           <tbody className="tabular-nums">
             {rows.map((r) => (
               <tr key={r.label} className="border-t border-border">
-                <td className="py-1.5 pr-2 break-all">{r.label}</td>
+                <td className="py-2 pr-2 break-all" title={r.label}>
+                  {modelName(r.label)}
+                </td>
                 <td className="py-1.5 text-right">{num(r.requests)}</td>
                 <td className="py-1.5 text-right">
                   {num(r.input_tokens)} / {num(r.output_tokens)}
@@ -204,7 +205,7 @@ function Breakdown({ title, rows }: { title: string; rows: Labelled[] }) {
         )}
         </div>
       )}
-    </section>
+    </>
   );
 }
 
@@ -237,7 +238,7 @@ export default function ObservePage() {
       if (stop) return;
       if (f?.total) setForecast(f.total);
       if (f?.apps) setAppForecasts(f.apps);
-      type Det = { checked_ms: number; assessment: { status: string; run_length: number; ratio: number } };
+      type Det = { checked_ms: number; assessment: { status: string; run_length: number; ratio: number | null } };
       const hit = Object.entries((an?.apps ?? {}) as Record<string, Det>).find(([, d]) => d.assessment.status === "spike");
       setSpike(hit ? { app: hit[0], startMs: hit[1].checked_ms - hit[1].assessment.run_length * 60_000, ratio: hit[1].assessment.ratio } : null);
     }
@@ -248,12 +249,13 @@ export default function ObservePage() {
     };
   }, []);
 
+  const latest = data?.recent.slice(0, 5) ?? [];
+
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
       <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="page-title">Overview</h1>
-          <p className="text-sm text-muted">AI spend across your apps, live.</p>
         </div>
         <div className="flex items-center gap-2 text-xs text-muted" aria-live="polite">
           {error ? (
@@ -273,8 +275,8 @@ export default function ObservePage() {
       </header>
 
       {!data && !error && (
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4" aria-hidden>
-          {Array.from({ length: 4 }, (_, i) => (
+        <div className="grid gap-4 sm:grid-cols-3" aria-hidden>
+          {Array.from({ length: 3 }, (_, i) => (
             <div key={i} className="h-28 animate-pulse rounded-xl bg-surface-muted" />
           ))}
         </div>
@@ -287,28 +289,23 @@ export default function ObservePage() {
           </div>
           <AppsStrip />
 
-          <div className="mt-10 grid grid-cols-2 gap-x-6 gap-y-8 lg:grid-cols-4">
+          <div className="mt-10 grid gap-x-6 gap-y-8 sm:grid-cols-3">
             <Stat
-              label="Spend today"
+              label="Spent today"
               value={usd(data.today.cost_usd)}
-              sub={`${num(data.today.requests)} requests${data.today.unmeasured_requests > 0 ? `, plus the cost of ${num(data.today.unmeasured_requests)} that could not be measured` : ""}`}
+              sub={`${num(data.today.requests)} AI calls${data.today.unmeasured_requests > 0 ? `, ${num(data.today.unmeasured_requests)} of them could not be measured` : ""}`}
             />
-            <Stat label="Spend last hour" value={usd(data.last_hour.cost_usd)} sub={`${num(data.last_hour.requests)} requests`} />
+            <Stat
+              label="Spent this month"
+              value={forecast ? usd(forecast.month_spent_usd) : "…"}
+              sub={forecast ? `About ${usd(forecast.daily_rate_usd)} a day lately` : undefined}
+            />
             <Stat
               onClick={() => setShowForecast((v) => !v)}
               open={showForecast}
-              label="Month-end forecast"
+              label="Likely by month end"
               value={forecast ? usd(forecast.month_end_usd) : "…"}
-              sub={
-                forecast
-                  ? `${usd(forecast.month_spent_usd)} so far, plus ${usd(forecast.daily_rate_usd)} a day for ${forecast.days_left.toFixed(0)} days, if the last ${Math.round(forecast.lookback_hours / 24) || 1} days\u2019 rate holds.`
-                  : undefined
-              }
-            />
-            <Stat
-              label="Tokens today"
-              value={num(data.today.input_tokens + data.today.output_tokens)}
-              sub={`${num(data.today.input_tokens)} in · ${num(data.today.output_tokens)} out`}
+              sub={forecast ? `If it goes on like this for ${forecast.days_left.toFixed(0)} more days` : undefined}
             />
           </div>
 
@@ -379,28 +376,48 @@ export default function ObservePage() {
             </section>
           )}
 
-          <section className="mt-6 panel p-5">
-            <div className="mb-3 flex items-baseline justify-between gap-2">
-              <h2 className="font-medium">Cost per minute, last hour</h2>
-              <span className="text-xs text-muted tabular-nums">{usd(data.last_hour.cost_usd)} this hour</span>
+          <section className="mt-10 panel p-5">
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-baseline gap-x-3">
+                <h2 className="font-medium">Last hour</h2>
+                <p className="text-sm text-muted tabular-nums">{usd(data.last_hour.cost_usd)} spent, minute by minute</p>
+              </div>
+              <button
+                onClick={() => window.dispatchEvent(new CustomEvent(EXPLAIN_EVENT))}
+                className="inline-flex min-h-10 items-center rounded-full border border-border-input px-4 text-sm font-medium hover:bg-surface-muted"
+              >
+                {spike ? "Why did it go up?" : "Why did cost change?"}
+              </button>
             </div>
             <MinuteChart points={data.per_minute} spike={spike} />
+            <WhyPanel />
           </section>
 
-          <WhyPanel />
-          <SpikePanel />
-          <Conversations />
-
-          <div className="mt-6 grid gap-4 md:grid-cols-2">
-            <Breakdown title="By model (today)" rows={data.by_model} />
-            <Breakdown title="By app and version (today)" rows={data.by_version} />
-          </div>
+          <Details
+            intro="by model, version and conversation"
+            tabs={[
+              {
+                name: "Models",
+                show: () => (
+                  <>
+                    <Breakdown what="Model, today" rows={data.by_model} />
+                    <p className="mt-4 text-sm text-muted tabular-nums">
+                      All models today: {num(data.today.input_tokens)} tokens in, {num(data.today.output_tokens)} out.
+                    </p>
+                  </>
+                ),
+              },
+              { name: "Versions", show: () => <Breakdown what="App and version, today" rows={data.by_version} /> },
+              { name: "Conversations", show: () => <Conversations /> },
+              { name: "Usual spending", show: () => <SpikePanel /> },
+            ]}
+          />
 
           <section className="mt-6 panel p-5">
             <div className="mb-3 flex items-baseline justify-between">
-              <h2 className="font-medium">Latest requests</h2>
+              <h2 className="font-medium">Latest AI calls</h2>
               <Link href="/requests" className="text-sm text-primary hover:underline">
-                All requests
+                See all
               </Link>
             </div>
             {data.recent.length === 0 ? (
@@ -408,36 +425,30 @@ export default function ObservePage() {
                 No AI calls yet today. Connect an app on the Connect page and its calls show up here within seconds.
               </p>
             ) : (
-              <div className="relative max-h-[28rem] overflow-auto">
+              <div className="relative overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="text-left text-muted">
                     <tr>
                       <th className="pb-2 font-normal">Time</th>
-                      <th className="pb-2 font-normal">App / version</th>
-                      <th className="pb-2 font-normal">User</th>
+                      <th className="pb-2 font-normal">App</th>
                       <th className="pb-2 font-normal">Model</th>
-                      <th className="pb-2 text-right font-normal">Tokens in / out</th>
-                      <th className="pb-2 text-right font-normal">Latency</th>
                       <th className="pb-2 text-right font-normal">Cost</th>
                     </tr>
                   </thead>
                   <tbody className="tabular-nums">
-                    {data.recent.map((r) => (
+                    {latest.map((r) => (
                       <tr key={`${r.ts_ms}-${r.app}-${r.input_tokens}-${r.output_tokens}`} className="border-t border-border">
-                        <td className="py-1.5 pr-2">{time(r.ts_ms)}</td>
-                        <td className="py-1.5 pr-2">
+                        <td className="py-2 pr-2">{time(r.ts_ms)}</td>
+                        <td className="py-2 pr-2">
                           <Link href={`/apps/${encodeURIComponent(r.app)}`} className="text-primary hover:underline">
                             {r.app}
                           </Link>{" "}
                           <span className="text-muted">{r.version}</span>
                         </td>
-                        <td className="py-1.5 pr-2">{r.end_user ?? "—"}</td>
-                        <td className="py-1.5 pr-2 break-all">{r.model}</td>
-                        <td className="py-1.5 text-right">
-                          {num(r.input_tokens)} / {num(r.output_tokens)}
+                        <td className="py-2 pr-2 break-all" title={r.model}>
+                          {modelName(r.model)}
                         </td>
-                        <td className="py-1.5 text-right">{(r.latency_ms / 1000).toFixed(2)} s</td>
-                        <td className="py-1.5 text-right">
+                        <td className="py-2 text-right">
                           {r.usage_missing ? (
                             <span className="text-warning" title="The provider never said how many tokens this call used, so its cost is unknown">
                               not measured
@@ -460,7 +471,7 @@ export default function ObservePage() {
                     ))}
                   </tbody>
                 </table>
-                {data.recent.some((r) => r.usage_missing || (r.costed && !r.priced)) && (
+                {latest.some((r) => r.usage_missing || (r.costed && !r.priced)) && (
                   <p className="mt-3 text-xs text-muted">
                     Not measured: the provider never said how many tokens the call used. No price: we have no price for that model.
                   </p>

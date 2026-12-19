@@ -192,6 +192,6 @@ Workstreams are sized for one agent each. **WS0 must merge before any other star
 
 ## 8. Open questions
 
-- Product name for the UI: "AI Cost Control" (current) vs "AlphaQHard"?
+- Product name for the UI: Arthos, chosen 19 Dec 2026.
 - Do we add shadcn/ui (new dependencies) or hand-write all components?
 - Who records the demo, and on which theme?

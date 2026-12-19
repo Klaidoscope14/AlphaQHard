@@ -13,6 +13,8 @@ import { money as usd } from "@/lib/format";
 import { useAdmin } from "@/components/Me";
 
 export const OPEN_HOLD_EVENT = "aq:open-hold";
+/** Asked to open without saying which hold: the first one. */
+const ANY = "any";
 const LATER_KEY = "aq-decide-later";
 const CHOICES = [0.25, 0.5, 1] as const;
 
@@ -89,7 +91,7 @@ export default function HoldDialog() {
         });
       }
       const skip = later();
-      const next = waiting.find((x) => x.decision_id === forced.current) ?? waiting.find((x) => !skip.includes(x.decision_id)) ?? null;
+      const next = waiting.find((x) => x.decision_id === forced.current || forced.current === ANY) ?? waiting.find((x) => !skip.includes(x.decision_id)) ?? null;
       setDecision((cur) => {
         const keep = cur && waiting.some((w) => w.decision_id === cur.decision_id) ? cur : next;
         shownId.current = keep?.decision_id ?? null;
@@ -104,7 +106,7 @@ export default function HoldDialog() {
   useEffect(() => {
     const end = every(2000, load);
     const open = (e: Event) => {
-      forced.current = (e as CustomEvent<string>).detail ?? null;
+      forced.current = (e as CustomEvent<string>).detail ?? ANY;
       load();
     };
     window.addEventListener(OPEN_HOLD_EVENT, open);

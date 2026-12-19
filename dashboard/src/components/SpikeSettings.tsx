@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { type AppView, postJSON } from "@/lib/types";
 import { money } from "@/lib/format";
+import Fold from "@/components/Fold";
 import { useAdmin } from "@/components/Me";
 
 type Setting = { wait_minutes: number; min_usd_per_min: number };
@@ -47,12 +48,11 @@ export default function SpikeSettings() {
 
   const field = "min-h-10 rounded-md border border-border-input bg-transparent px-3";
   const name = (app: string) => (app === "*" ? "Every app" : app);
+  const minutes = (apps["*"] ?? defaults)?.wait_minutes;
   return (
-    <details className="mt-8 panel p-5">
-      <summary className="cursor-pointer font-medium">Spike alerts</summary>
-      <p className="mt-2 mb-3 text-sm text-muted">
-        We learn each app&apos;s usual spending rate and tell you when it is clearly higher and stays higher. Waiting a few minutes avoids alerts
-        for a short burst.
+    <Fold title="Sudden rises in spending" now={minutes ? `We alert you when a rise lasts ${minutes} minutes` : "Loading…"}>
+      <p className="mb-4 max-w-2xl text-sm text-muted">
+        We learn what each app usually spends and tell you when it goes clearly above that and stays there.
       </p>
       {Object.keys(apps).length > 0 && (
         <ul className="mb-4 space-y-1 text-sm">
@@ -123,6 +123,6 @@ export default function SpikeSettings() {
         </div>
       </form>
       )}
-    </details>
+    </Fold>
   );
 }

@@ -3,7 +3,9 @@
 // Who changed what, with Undo where putting it back is safe.
 
 import { useAdmin } from "@/components/Me";
-import { ErrorText, Section, Waiting } from "@/components/ui";
+import Fold from "@/components/Fold";
+import { ErrorText, Unavailable } from "@/components/ui";
+import { alertText } from "@/lib/format";
 import { ago, useAction, usePoll } from "@/lib/poll";
 import { postJSON } from "@/lib/types";
 
@@ -14,17 +16,17 @@ export default function History({ onChange }: { onChange: () => void }) {
   const [data, load, failed] = usePoll<{ changes: Change[] }>("/api/changes", 5000);
   const { busy, error, run } = useAction();
   const changes = data?.changes ?? [];
-  if (!data && failed) return <Waiting label="Change history" what="The change history" failed />;
-  if (changes.length === 0) return null;
+  const now = changes[0] ? `Latest: ${alertText(changes[0].summary)}, ${ago(changes[0].ts_ms)}` : failed ? "Could not be loaded" : data ? "Nothing changed yet" : "Loading…";
   return (
-    <Section label="Change history">
+    <Fold title="Past changes" now={now}>
+      {!data && failed && <Unavailable what="Past changes" />}
       {error && <ErrorText>{error}</ErrorText>}
-      <ul className="card divide-y divide-line text-sm">
+      <ul className="divide-y divide-border text-sm">
         {changes.slice(0, 15).map((c) => (
           <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
-            <span className={c.undone_by ? "text-muted line-through" : "break-all"}>{c.summary}</span>
+            <span className={c.undone_by ? "text-muted line-through" : "break-all"}>{alertText(c.summary)}</span>
             <span className="flex items-center gap-3 text-muted">
-              {c.user === "timeout" ? "your preset answer" : c.user || "unknown"}, {ago(c.ts_ms)}
+              {c.user === "timeout" ? "your default answer" : c.user || "unknown"}, {ago(c.ts_ms)}
               {c.undone_by ? (
                 <span>undone by {c.undone_by}</span>
               ) : (
@@ -50,6 +52,6 @@ export default function History({ onChange }: { onChange: () => void }) {
           </li>
         ))}
       </ul>
-    </Section>
+    </Fold>
   );
 }

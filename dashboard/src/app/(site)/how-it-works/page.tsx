@@ -72,7 +72,7 @@ export default function HowItWorksPage() {
             <span>only tokens, model, version and time</span>
           </div>
           <div className="node node-us">
-            <b>AlphaQHard platform</b>
+            <b>Arthos platform</b>
             <span>Works out the cost and sends alerts. It never sees a prompt or an answer.</span>
           </div>
         </div>

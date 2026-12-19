@@ -1043,7 +1043,7 @@ html:not(.motion) .site .stage-front:has(.callouts) > .head-lead {
   text-decoration: underline;
 }
 .site .foot-name {
-  --giant: 17.4vw;
+  --giant: 33vw;
   font-weight: 600;
   letter-spacing: -0.05em;
   line-height: 0.98;

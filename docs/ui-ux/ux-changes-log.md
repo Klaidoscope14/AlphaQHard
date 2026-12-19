@@ -194,3 +194,9 @@ Decision (user): keep this branch's persona-reviewed design and pages; rebuild m
 - Sample-data mode answers master's new endpoints (team, channels, prices, changes, loops, tests, models, savings, conversations, watched apps).
 
 **Checked:** ESLint clean, `tsc` clean, `next build` passes, master's 9 sign-in tests pass against the build, all pages 375 px wide with no overflow (Settings fixed: long select options widened the page). Rust and Go were not compiled here (no toolchain); CI should run them.
+
+## Round 6, 19 Dec 2026: simpler Overview and Control, new name
+
+- The product is now called Arthos. The GitHub repository, Go module paths, the Cognito address and the CloudWatch names keep "AlphaQHard", because changing them breaks links or recreates resources.
+- **Overview:** one message with one button, solid figures with a bar (`Gauge.tsx`), three numbers, the explanation under the chart, tables in a closed Details area, 5 latest calls.
+- **Control:** each card shows its rule in plain words and has its own Change budget button; the budget form opens over the page. The Budgets table and the Past decisions list are gone: both said what the cards and Past changes already say. The other parts are one line each (`Fold.tsx`) and open by themselves only when something needs the owner.

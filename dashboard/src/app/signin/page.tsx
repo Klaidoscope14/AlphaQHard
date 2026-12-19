@@ -18,7 +18,7 @@ export default function SignInPage() {
     <div className={`enter ${archivo.variable} ${plex.variable}`}>
       <aside className="enter-side">
         <Link href="/" className="enter-name">
-          AlphaQHard
+          Arthos
         </Link>
         <div className="enter-stack" aria-hidden>
           {Array.from({ length: 14 }, (_, i) => (

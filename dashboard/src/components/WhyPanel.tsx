@@ -3,13 +3,11 @@
 // "Why did cost change?": the AI's checked summary on top, the calculated
 // breakdown (with likely ranges) underneath. Works even if the AI is down.
 
-import { SLOW_MS, read } from "@/lib/live";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { CircleCheck } from "lucide-react";
 import { postJSON } from "@/lib/types";
 
 export const EXPLAIN_EVENT = "aq:explain";
-const AUTO_KEY = "aq-auto-explained";
 
 // Plain names for the agent's data lookups.
 const TOOL_NAMES: Record<string, string> = {
@@ -50,9 +48,9 @@ type Explanation = {
 };
 
 const WINDOWS = [
-  { label: "Last 15 min vs 15 min before", current: 15, baseline: 15 },
-  { label: "Last hour vs hour before", current: 60, baseline: 60 },
-  { label: "Last 6 hours vs 6 before", current: 360, baseline: 360 },
+  { label: "Last 15 minutes, and the 15 before", current: 15, baseline: 15 },
+  { label: "Last hour, and the hour before", current: 60, baseline: 60 },
+  { label: "Last 6 hours, and the 6 before", current: 360, baseline: 360 },
 ];
 
 export default function WhyPanel() {
@@ -102,26 +100,14 @@ export default function WhyPanel() {
     }
   }, [w]);
 
-  // A spike should come with its explanation: answer once per browser session
-  // while a spike is active, and whenever an alert's "See why" asks.
+  // Asked by a button elsewhere on the page, or by an alert's "See why".
   useEffect(() => {
-    const onAsk = () => ask(1, true);
+    const onAsk = () => {
+      setW(1);
+      void ask(1, true);
+    };
     window.addEventListener(EXPLAIN_EVENT, onAsk);
-    const t = setTimeout(async () => {
-      try {
-        const a = await read("/api/ai/anomaly", SLOW_MS).then((r) => r.json());
-        const spiking = Object.values((a.apps ?? {}) as Record<string, { assessment?: { status?: string } }>).some(
-          (x) => x.assessment?.status === "spike",
-        );
-        if (spiking && !sessionStorage.getItem(AUTO_KEY)) {
-          sessionStorage.setItem(AUTO_KEY, "1");
-          ask(1);
-        }
-      } catch {
-        /* best-effort */
-      }
-      if (window.location.hash === "#why") ask(1, true);
-    }, 0);
+    const t = setTimeout(() => window.location.hash === "#why" && onAsk(), 0);
     return () => {
       clearTimeout(t);
       window.removeEventListener(EXPLAIN_EVENT, onAsk);
@@ -147,14 +133,21 @@ export default function WhyPanel() {
     return `/requests?${q}`;
   }
 
+  if (!data && !busy && !error) return null;
   return (
-    <section id="why" aria-labelledby="why-h" className="mt-6 scroll-mt-24 panel p-5">
+    <section id="why" aria-labelledby="why-h" className="mt-5 scroll-mt-24 border-t border-border pt-5">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 id="why-h" className="font-medium">Why did cost change?</h2>
+        <h3 id="why-h" className="font-medium">
+          Why did cost change?
+        </h3>
         <select
           value={w}
-          onChange={(e) => setW(Number(e.target.value))}
-          aria-label="Compare" className="h-10 rounded-md border border-border-input bg-transparent px-2 text-sm"
+          onChange={(e) => {
+            setW(Number(e.target.value));
+            void ask(Number(e.target.value));
+          }}
+          aria-label="Compare"
+          className="h-10 rounded-md border border-border-input bg-transparent px-2 text-sm"
         >
           {WINDOWS.map((x, i) => (
             <option key={x.label} value={i}>
@@ -162,13 +155,7 @@ export default function WhyPanel() {
             </option>
           ))}
         </select>
-        <button
-          onClick={() => ask()}
-          disabled={busy}
-          className="min-h-10 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
-        >
-          {busy ? "Investigating…" : "Explain"}
-        </button>
+        {busy && !data && <span className="text-sm text-muted">Working it out…</span>}
         {error && <span className="text-sm text-critical">{error}</span>}
       </div>
 

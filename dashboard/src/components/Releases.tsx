@@ -5,7 +5,8 @@
 
 import { useState } from "react";
 import { useAdmin } from "@/components/Me";
-import { ErrorText, Section, Tag, type Tone, Unavailable } from "@/components/ui";
+import Fold from "@/components/Fold";
+import { ErrorText, Tag, type Tone, Unavailable } from "@/components/ui";
 import { ago, useAction, usePoll } from "@/lib/poll";
 import { postJSON, usd } from "@/lib/types";
 
@@ -72,7 +73,7 @@ function RollBack({ app }: { app: string }) {
       {done && <p className="text-mint-ink">{done}</p>}
       {!choices ? (
         <button className="btn" disabled={busy} onClick={look}>
-          {busy ? "Looking…" : "Roll back…"}
+          {busy ? "Looking…" : "Go back to an earlier version…"}
         </button>
       ) : choices.releases.length === 0 ? (
         <p className="text-muted">{choices.why_none}</p>
@@ -99,19 +100,30 @@ export default function Releases() {
   const admin = useAdmin();
   const [data, , failed] = usePoll<{ apps: Record<string, Check> }>("/api/releases", 15_000);
   const apps = Object.entries(data?.apps ?? {});
+  const dearer = apps.filter(([, c]) => c.verdict === "dearer" || c.conversation?.verdict === "dearer");
+  const more = (c: Check) => (c.verdict === "dearer" ? `${(c.change_pct ?? 0).toFixed(0)}% more per call` : `${c.conversation?.change_pct.toFixed(0)}% more per conversation`);
+  const now = !data
+    ? failed
+      ? "Could not be loaded"
+      : "Loading…"
+    : dearer.length > 0
+      ? `${dearer[0][0]} ${dearer[0][1].version} costs ${more(dearer[0][1])}${dearer.length > 1 ? `, and ${dearer.length - 1} more` : ""}`
+      : apps.length === 0
+        ? "Nothing to compare until an app gets a second version"
+        : "No new version costs more than the one before";
   return (
-    <Section
-      label="New releases"
-      intro="Compares the cost of one request, and of one conversation, before and after each release. A busy day is not mistaken for an expensive one."
-    >
+    <Fold title="New versions of your apps" now={now} urgent={dearer.length > 0}>
+      <p className="mb-4 max-w-2xl text-sm text-muted">
+        Does the newest version cost more than the one before? We compare the cost of each AI call and each conversation.
+      </p>
       {!data ? (
         failed ? <Unavailable what="Release costs" /> : <div className="h-16 animate-pulse rounded-xl bg-surface-muted" aria-busy="true" />
       ) : apps.length === 0 ? (
-        <p className="card text-sm text-muted">Nothing to compare yet. This fills in when an app gets a second version.</p>
+        <p className="text-sm text-muted">This fills in when an app gets a second version.</p>
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
           {apps.map(([app, c]) => (
-            <article key={app} className="card text-sm">
+            <article key={app} className="rounded-lg border border-border p-4 text-sm">
               <div className="flex items-center justify-between gap-3">
                 <h3 className="text-lg tracking-tight break-all">{app}</h3>
                 <Tag tone={TONE[c.verdict]}>
@@ -119,7 +131,7 @@ export default function Releases() {
                     ? "Measuring"
                     : c.verdict === "same"
                       ? "About the same"
-                      : `${signed(c.change_pct ?? 0)} per request`}
+                      : `${signed(c.change_pct ?? 0)} per call`}
                 </Tag>
               </div>
               <dl className="mt-3 grid grid-cols-2 gap-3">
@@ -133,13 +145,13 @@ export default function Releases() {
                     <dt className="text-xs text-muted">{when}</dt>
                     <dd className="break-all">{version}</dd>
                     <dd className="mt-1 text-lg tabular-nums">{usd(cost)}</dd>
-                    <dd className="text-xs text-muted">per request, {n} measured</dd>
+                    <dd className="text-xs text-muted">per call, {n} measured</dd>
                   </div>
                 ))}
               </dl>
               <p className="mt-3 text-muted">
                 {c.verdict === "learning"
-                  ? `Needs ${NEEDED} requests on each version before we judge.`
+                  ? `We need ${NEEDED} calls on each version to compare them.`
                   : `Likely range: ${signed(c.low_pct ?? 0)} to ${signed(c.high_pct ?? 0)}.`}
                 {c.verdict !== "learning" && c.reason && ` Measured difference: ${c.reason}.`}
               </p>
@@ -159,6 +171,6 @@ export default function Releases() {
           ))}
         </div>
       )}
-    </Section>
+    </Fold>
   );
 }

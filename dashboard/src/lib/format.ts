@@ -45,3 +45,8 @@ export function alertText(msg: string): string {
     .replace(/\(timeout\)/g, "(nobody answered in time, so your default applied)")
     .replace(/\(you\)/g, "(by you)");
 }
+
+/** "is spending 4.3 times its usual amount". No ratio: it used to spend nothing. */
+export function spikeText(ratio: number | null): string {
+  return ratio ? `is spending ${ratio.toFixed(1)} times its usual amount` : "has suddenly started spending";
+}

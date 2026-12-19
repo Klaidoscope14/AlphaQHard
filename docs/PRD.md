@@ -1,6 +1,6 @@
 # PRD: AI Agent Cost Monitoring and Optimisation Platform
 
-**Working name:** to be decided (repo: AlphaQHard)
+**Name:** Arthos (the repository is still called AlphaQHard)
 **Status:** Updated 19 Dec 2026. Section 7.0 says what is built and what is planned.
 **Event:** Winter Hacks (WeMakeDevs × AWS Builder Center), 17–20 Dec 2026, submission by 20 Dec midnight IST
 **Related files:** `architecture/00-overview.mmd` to `architecture/20-ai-communication.mmd`, `market-research.md`
@@ -361,7 +361,7 @@ Guards: the agent's tools are read-only; every number in its answer is checked a
 ---
 
 ## 14. Open questions
-1. Product name.
+1. ~~Product name.~~ Arthos, chosen 19 Dec 2026.
 2. Pricing model: per request tracked, percentage of AI spend saved, or flat per account?
 3. Is GPU "Launch for me" worth the extra permission customers must grant?
 4. Should rules ever act without a customer-set rule in emergencies (e.g. a hard loop ceiling)? Current answer: only through defaults the customer accepts at sign-up.

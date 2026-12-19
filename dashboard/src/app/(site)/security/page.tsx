@@ -5,7 +5,7 @@ import { Giant, Rise } from "@/components/site/Type";
 
 export const metadata: Metadata = {
   title: "Security",
-  description: "What AlphaQHard can and cannot see, what its role may do in your AWS account, and what is still open.",
+  description: "What Arthos can and cannot see, what its role may do in your AWS account, and what is still open.",
 };
 
 // Every statement here comes from docs/threat-model.md. Change them together.

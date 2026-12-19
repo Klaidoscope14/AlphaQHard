@@ -2,7 +2,7 @@
 
 // Cost per conversation: one question and every call the agent made for it.
 
-import { Section, Waiting } from "@/components/ui";
+import { Waiting } from "@/components/ui";
 import { usePoll } from "@/lib/poll";
 import { usd } from "@/lib/types";
 
@@ -12,21 +12,21 @@ export default function Conversations() {
   const [data, , failed] = usePoll<{ apps: Record<string, Row> }>("/api/ai/conversations", 30_000);
   const rows = Object.entries(data?.apps ?? {}).sort((a, b) => b[1].avg_cost_usd - a[1].avg_cost_usd);
   if (!data && failed) return <Waiting label="Cost per conversation, last 24 hours" what="Conversations" failed />;
-  if (rows.length === 0) return null;
+  if (rows.length === 0) return <p className="text-sm text-muted">{data ? "No finished conversations in the last 24 hours." : "Loading…"}</p>;
   return (
-    <Section
-      label="Cost per conversation, last 24 hours"
-      intro="One question and every AI call made to answer it. Agents get dearer by taking more steps, which the cost of a single call does not show."
-    >
-      <div className="card overflow-x-auto">
+    <>
+      <p className="mb-4 max-w-2xl text-sm text-muted">
+        What it costs to answer one question, counting every AI call the agent makes for it. Last 24 hours.
+      </p>
+      <div className="overflow-x-auto">
         <table className="table">
           <thead>
             <tr>
               <th>App</th>
               <th className="!text-right">Conversations</th>
               <th className="!text-right">Average cost</th>
-              <th className="!text-right">Average calls</th>
-              <th className="!text-right">Dearest</th>
+              <th className="!text-right">Calls each</th>
+              <th className="!text-right">Most expensive</th>
             </tr>
           </thead>
           <tbody>
@@ -42,6 +42,6 @@ export default function Conversations() {
           </tbody>
         </table>
       </div>
-    </Section>
+    </>
   );
 }

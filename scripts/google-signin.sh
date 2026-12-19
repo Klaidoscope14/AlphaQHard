@@ -11,7 +11,7 @@ cat <<TEXT
 For AWS account $ACCOUNT
 
 1. Open https://console.cloud.google.com/auth/clients and create a project if asked.
-2. Branding: app name AlphaQHard, your email. Audience: External, then "Publish app"
+2. Branding: app name Arthos, your email. Audience: External, then "Publish app"
    (otherwise only test users you list can sign in). Scopes: only email and openid.
 3. Clients > Create client > Web application, with
      Authorised JavaScript origin:  $SITE

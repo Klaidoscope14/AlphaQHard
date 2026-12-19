@@ -31,7 +31,7 @@ export default function Nav() {
   return (
     <header ref={bar} className="nav" data-open={open} onKeyDown={(e) => e.key === "Escape" && close()}>
       <Link href="/" className="nav-name" onClick={close}>
-        AlphaQHard
+        Arthos
       </Link>
       <button type="button" className="nav-toggle" aria-expanded={open} aria-controls="site-menu" onClick={() => setOpen(!open)}>
         {open ? "Close" : "Menu"}

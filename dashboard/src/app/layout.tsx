@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: { default: "AlphaQHard: know what your AI agents cost", template: "%s · AlphaQHard" },
+  title: { default: "Arthos: see what your AI agents cost", template: "%s · Arthos" },
   description: "Live cost, budgets and controls for AI agents. A gateway in your own AWS account counts every call and holds new ones at your limit.",
 };
 

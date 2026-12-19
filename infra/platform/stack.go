@@ -236,11 +236,11 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 		KeepOriginal: &awscognito.KeepOriginalAttrs{Email: jsii.Bool(true)},
 		UserVerification: &awscognito.UserVerificationConfig{
 			EmailStyle:   awscognito.VerificationEmailStyle_CODE,
-			EmailSubject: jsii.String("Your AlphaQHard code"),
+			EmailSubject: jsii.String("Your Arthos code"),
 			EmailBody:    jsii.String("Your code is {####}. Enter it on the page you came from. If you did not ask for it, you can ignore this email."),
 		},
 		UserInvitation: &awscognito.UserInvitationConfig{
-			EmailSubject: jsii.String("You are invited to AlphaQHard"),
+			EmailSubject: jsii.String("You are invited to Arthos"),
 			EmailBody: jsii.String("A teammate invited you to see what your AI apps cost.<br><br>Sign in at " + apiURL +
 				"/auth/login with {username} and this temporary password: {####}<br><br>You choose your own password the first time. The temporary one works for 7 days."),
 		},

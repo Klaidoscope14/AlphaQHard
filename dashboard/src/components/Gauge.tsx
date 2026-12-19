@@ -1,5 +1,5 @@
-// How much of a budget is spent: the amount fills up to its limit line, as on
-// the public home page. The colour only repeats what the status badge says.
+// How much of a budget is spent: the amount, and a bar that fills up to the
+// limit. The colour only repeats what the status badge says.
 
 import type { AppView } from "@/lib/types";
 import { money } from "@/lib/format";
@@ -7,27 +7,27 @@ import { money } from "@/lib/format";
 type Props = { label: string; spent: number; limit: number; period: "day" | "month"; mode: AppView["mode"] };
 
 export default function Gauge({ label, spent, limit, period, mode }: Props) {
-  const share = limit > 0 ? spent / limit : 0;
-  const figure = money(spent);
+  const used = limit > 0 ? Math.round((spent / limit) * 100) : 0;
   return (
-    <div
-      className="gauge"
-      data-mode={mode}
-      role="meter"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.min(100, Math.round(share * 100))}
-      aria-valuetext={`${figure} of ${money(limit)}, ${Math.round(share * 100)}%`}
-    >
-      <p className="gauge-limit">
-        <span>
-          {Math.round(share * 100)}% of {money(limit)} a {period}
+    <div className="gauge" data-mode={mode}>
+      <p className="flex flex-wrap items-baseline gap-x-2">
+        <span className="figure">{money(spent)}</span>
+        <span className="text-sm text-muted tabular-nums">
+          of {money(limit)} a {period}
         </span>
       </p>
-      <p className="gauge-figure" style={{ "--level": Math.min(share, 1), "--chars": Math.max(figure.length, 5) } as React.CSSProperties}>
-        {figure}
-      </p>
+      <div
+        className="gauge-bar"
+        role="meter"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.min(100, used)}
+        aria-valuetext={`${money(spent)} of ${money(limit)}, ${used}%`}
+      >
+        <span style={{ width: `${Math.min(used, 100)}%` }} />
+      </div>
+      <p className="text-sm text-muted tabular-nums">{used}% used</p>
     </div>
   );
 }

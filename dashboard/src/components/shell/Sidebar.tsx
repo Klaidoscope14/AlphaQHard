@@ -70,7 +70,7 @@ function Account({ compact = false }: { compact?: boolean }) {
 
 function Logo() {
   return (
-    <span className="px-3 text-xl font-semibold tracking-[-0.04em] [font-stretch:88%] max-lg:px-0">AlphaQHard</span>
+    <span className="px-3 text-xl font-semibold tracking-[-0.04em] [font-stretch:88%] max-lg:px-0">Arthos</span>
   );
 }
 
