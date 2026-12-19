@@ -1,10 +1,11 @@
 import Link from "next/link";
 import Frame from "@/components/site/Frame";
+import Stage from "@/components/site/Stage";
 
 export default function NotFound() {
   return (
     <Frame>
-      <section className="head head-dark lost">
+      <Stage name="lost" tone="dark">
         <p className="lost-number" aria-hidden>
           $4.04
         </p>
@@ -18,7 +19,7 @@ export default function NotFound() {
             Open the dashboard
           </a>
         </p>
-      </section>
+      </Stage>
     </Frame>
   );
 }

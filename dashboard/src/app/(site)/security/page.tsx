@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Closing, Rows } from "@/components/site/Frame";
-import { Rise } from "@/components/site/Type";
+import Stage from "@/components/site/Stage";
+import { Giant, Rise } from "@/components/site/Type";
 
 export const metadata: Metadata = {
   title: "Security",
@@ -11,12 +12,25 @@ export const metadata: Metadata = {
 export default function SecurityPage() {
   return (
     <>
-      <section className="head head-dark">
-        <h1>
-          <Rise by="letter">Security</Rise>
-        </h1>
-        <p className="lead">We see numbers and names. Never your prompts, the answers or your keys.</p>
-      </section>
+      <Stage
+        name="vault"
+        tone="dark"
+        length={3}
+        cuts="0.06,0.6"
+        behind={
+          <h1>
+            <Giant>Security</Giant>
+          </h1>
+        }
+      >
+        <p className="lead head-lead">We see numbers and names. Never your prompts, the answers or your keys.</p>
+        <ul className="callouts">
+          <li>
+            <b>One window</b>
+            <span>Through it we read the numbers. Everything else stays shut inside your account.</span>
+          </li>
+        </ul>
+      </Stage>
 
       <section className="band sees">
         <div>
@@ -43,8 +57,8 @@ export default function SecurityPage() {
 
       <section className="band split">
         <h2>
-            <Rise>How it is protected</Rise>
-          </h2>
+          <Rise>How it is protected</Rise>
+        </h2>
         <Rows
           items={[
             ["Customers kept apart", "Each has their own key, stored only as a hash. It opens that customer's data and nothing else."],

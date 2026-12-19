@@ -4,7 +4,9 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { SCREENS, SHOTS } from "./Screen";
 
-/** Three screens. Scrolling walks through them; so do the buttons. */
+const stateOf = (i: number, on: number) => (i < on ? "past" : i === on ? "on" : "next");
+
+/** Three screens, each under its own giant word. Scrolling walks through them; so do the buttons. */
 export default function Screens() {
   const [on, setOn] = useState(0);
   const root = useRef<HTMLDivElement>(null);
@@ -28,18 +30,17 @@ export default function Screens() {
     const pin = el?.querySelector<HTMLElement>("[data-pin]");
     const room = el && pin ? el.offsetHeight - pin.offsetHeight : 0;
     if (!el || room <= 40) return setOn(i);
-    const start = el.getBoundingClientRect().top + window.scrollY - 64;
+    const start = el.getBoundingClientRect().top + window.scrollY;
     window.scrollTo({ top: start + room * ((i + 0.5) / SCREENS.length), behavior: "smooth" });
   }
 
   return (
     <div className="screens" ref={root}>
-      <div className="screens-list" role="group" aria-label="Screens">
+      <div className="screens-word" aria-hidden>
         {SCREENS.map((s, i) => (
-          <button key={s.id} type="button" aria-pressed={i === on} onClick={() => pick(i)}>
-            <b>{s.name}</b>
-            <span>{s.text}</span>
-          </button>
+          <span key={s.id} data-state={stateOf(i, on)}>
+            {s.name}
+          </span>
         ))}
       </div>
       <div className="screens-view">
@@ -50,11 +51,19 @@ export default function Screens() {
               src={SHOTS[s.id]}
               alt={i === on ? s.alt : ""}
               aria-hidden={i !== on}
-              data-state={i < on ? "past" : i === on ? "on" : "next"}
-              sizes="(max-width: 900px) 100vw, 1000px"
+              data-state={stateOf(i, on)}
+              sizes="(max-width: 900px) 100vw, 1100px"
             />
           ))}
         </div>
+      </div>
+      <div className="screens-list" role="group" aria-label="Screens">
+        {SCREENS.map((s, i) => (
+          <button key={s.id} type="button" aria-pressed={i === on} onClick={() => pick(i)}>
+            <b>{s.name}</b>
+            <span>{s.text}</span>
+          </button>
+        ))}
       </div>
     </div>
   );

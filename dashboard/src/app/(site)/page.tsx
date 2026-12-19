@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Closing } from "@/components/site/Frame";
 import Screens from "@/components/site/Screens";
 import SpendCounter from "@/components/site/SpendCounter";
+import Stage from "@/components/site/Stage";
 import { Lit, Rise } from "@/components/site/Type";
 
 // Made-up calls for the moving strip.
@@ -30,38 +31,37 @@ const STEPS = [
 
 export default function HomePage() {
   return (
-    // suppressHydrationWarning: Motion.tsx may set a variable on these before React is done with the page.
     <>
-      <section className="open" data-scene suppressHydrationWarning>
-        <div className="open-pin" data-pin>
-          <div className="hero">
-            <div className="hero-intro">
-              <p>We count what your AI agents spend, and check with you before they go over budget.</p>
-              <p className="actions">
-                <a className="pill pill-light" href="/demo">
-                  Try the demo
-                </a>
-                <Link className="pill" href="/how-it-works">
-                  How it works
-                </Link>
-              </p>
-            </div>
-            <SpendCounter />
-            <h1>
-              <span>Know what your AI agents cost </span>
-              <span>before the bill does.</span>
-            </h1>
-          </div>
-          {/* The limit line of the counter grows into this wall. */}
-          <div className="wall">
-            <p>
-              <Lit>An agent can get stuck and ask the same thing all night. You find out when the bill arrives. Unless something stops it first.</Lit>
+      <Stage name="meter" tone="dark" length={6} cuts="0.05,0.14,0.6,0.74">
+        <div className="hero">
+          <SpendCounter />
+          <h1>
+            <span>Know what your AI agents cost </span>
+            <span>before the bill does.</span>
+          </h1>
+          <div className="hero-intro">
+            <p>We count what your AI agents spend, and check with you before they go over budget.</p>
+            <p className="actions">
+              <a className="pill pill-signal" href="/demo">
+                Try the demo
+              </a>
+              <Link className="pill" href="/how-it-works">
+                How it works
+              </Link>
             </p>
           </div>
         </div>
-      </section>
+        {/* Said while the camera backs off and the other meters come into view. */}
+        <div className="night">
+          <p>
+            <Lit>An agent can get stuck and ask the same thing all night. You find out when the bill arrives.</Lit>
+          </p>
+          <p className="night-stop">Unless something stops it first.</p>
+        </div>
+        <div className="flood" aria-hidden />
+      </Stage>
 
-      <div className="tape" aria-hidden>
+      <div className="tape signal" aria-hidden>
         <div data-tape suppressHydrationWarning>
           {[0, 1, 2, 3].map((copy) => (
             <ul key={copy}>
@@ -75,8 +75,8 @@ export default function HomePage() {
         </div>
       </div>
 
-      <section className="tour" data-scene suppressHydrationWarning>
-        <div className="band stage" data-pin>
+      <section className="tour signal" data-scene suppressHydrationWarning>
+        <div className="tour-pin" data-pin>
           <h2>
             <Rise>Everything your agents spend, on one screen</Rise>
           </h2>
@@ -84,8 +84,8 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section className="band dark proof">
-        <div>
+      <Stage name="stacks" tone="dark" length={4} cuts="0.3,0.8">
+        <div className="proof">
           <h2>
             <Rise>Cheaper on paper, dearer in real life</Rise>
           </h2>
@@ -93,20 +93,21 @@ export default function HomePage() {
             We tried a model with a 51% lower price. Its answers to short questions were four times as long, so they cost 91% more. Now we test
             before we tell you to switch.
           </p>
+          <p className="label">
+            <span className="with-world">One disc is 1% of what a call cost before. </span>
+            Our own test on Hive, 18 Dec 2026.
+          </p>
         </div>
-        <div>
-          <ul className="bars" data-reveal suppressHydrationWarning>
-            {PROOF.map(([name, size, change], i) => (
-              <li key={name} data-worse={size > 100 || undefined} style={{ "--i": i } as React.CSSProperties}>
-                <span>{name}</span>
-                <b>{change}</b>
-                <i style={{ width: `${(size / 191) * 100}%` }} />
-              </li>
-            ))}
-          </ul>
-          <p className="label">Our own test on Hive, 18 Dec 2026</p>
-        </div>
-      </section>
+        <ul className="bars" data-reveal suppressHydrationWarning>
+          {PROOF.map(([name, size, change], i) => (
+            <li key={name} data-stack={i} data-worse={size > 100 || undefined} style={{ "--i": i } as React.CSSProperties} suppressHydrationWarning>
+              <span>{name}</span>
+              <b>{change}</b>
+              <i style={{ width: `${(size / 191) * 100}%` }} />
+            </li>
+          ))}
+        </ul>
+      </Stage>
 
       <section className="deck-band">
         <h2>

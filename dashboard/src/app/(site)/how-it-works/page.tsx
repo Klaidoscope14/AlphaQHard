@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Closing, Rows } from "@/components/site/Frame";
-import { Rise } from "@/components/site/Type";
+import Stage from "@/components/site/Stage";
+import { Giant, Rise } from "@/components/site/Type";
 
 export const metadata: Metadata = {
   title: "How it works",
@@ -17,12 +18,29 @@ const STEPS = [
 export default function HowItWorksPage() {
   return (
     <>
-      <section className="head">
-        <h1>
-          <Rise>How it works</Rise>
-        </h1>
-        <p className="lead">Your AI calls pass through a small gateway in your own AWS account. It counts them and applies your limits.</p>
-      </section>
+      <Stage
+        name="flow"
+        tone="silver"
+        length={3.5}
+        cuts="0.08,0.52"
+        behind={
+          <h1>
+            <Giant>How it works</Giant>
+          </h1>
+        }
+      >
+        <p className="lead head-lead">Your AI calls pass through a small gateway in your own AWS account. It counts them and applies your limits.</p>
+        <ul className="callouts">
+          <li>
+            <b>Calls pass, numbers drop out</b>
+            <span>The call goes on to your AI provider. We only get the count.</span>
+          </li>
+          <li>
+            <b>At the limit, calls wait</b>
+            <span>Nothing new is sent until you say so.</span>
+          </li>
+        </ul>
+      </Stage>
 
       <section className="band dark flow">
         <h2>

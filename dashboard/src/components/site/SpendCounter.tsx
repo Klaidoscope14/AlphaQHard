@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Digits, at, usd } from "./Digits";
+import { meter } from "./world/signal";
 
 const START = 18.4;
 const FIRST_LIMIT = 50;
@@ -31,6 +32,7 @@ export default function SpendCounter() {
     const from = usd(spend.current);
     const to = usd(value);
     spend.current = value;
+    meter.set({ value, limit: max, held: false, roll });
     el.style.setProperty("--level", String(value / max));
     for (const copy of el.children) {
       [...copy.children].forEach((digit, i) => {
@@ -74,6 +76,9 @@ export default function SpendCounter() {
     return () => timers.forEach(clearTimeout);
   }, [state, limit, show]);
 
+  // The bar of the machine comes down when calls are held.
+  useEffect(() => meter.set({ held: state !== "running" }), [state]);
+
   // While held, more calls join the queue.
   useEffect(() => {
     if (state !== "held") return;
@@ -109,7 +114,8 @@ export default function SpendCounter() {
 
   return (
     <div className="counter" data-state={state} onPointerMove={lean} onPointerLeave={rest}>
-      <p className="counter-limit" data-line>
+      {/* The plain counter: shown until the machine is there, and where there is no 3D. */}
+      <p className="counter-limit" aria-hidden>
         <span>Limit {usd(limit)}</span>
       </p>
       <p className="counter-number" ref={number} aria-hidden style={{ "--level": START / FIRST_LIMIT } as React.CSSProperties}>

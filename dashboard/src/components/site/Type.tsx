@@ -20,7 +20,7 @@ export function Rise({ children, by = "word" }: { children: string; by?: "word" 
   );
 }
 
-/** Words light up one after another while their scene is held. */
+/** Words light up one after another while their stage is held. */
 export function Lit({ children }: { children: string }) {
   const words = children.split(" ");
   return (
@@ -34,5 +34,23 @@ export function Lit({ children }: { children: string }) {
         ))}
       </span>
     </>
+  );
+}
+
+/** A giant word. Its letters come in narrow and open up, and widen near the pointer (Motion.tsx). */
+export function Giant({ children }: { children: string }) {
+  return (
+    <span className="giant" data-flex data-reveal suppressHydrationWarning>
+      <span className="sr-only">{children}</span>
+      {children.split(" ").map((word, w) => (
+        <span key={w} aria-hidden className="giant-line">
+          {[...word].map((c, i) => (
+            <span key={i} className="giant-letter" style={{ "--i": i + w * 2 } as React.CSSProperties} suppressHydrationWarning>
+              {c}
+            </span>
+          ))}
+        </span>
+      ))}
+    </span>
   );
 }

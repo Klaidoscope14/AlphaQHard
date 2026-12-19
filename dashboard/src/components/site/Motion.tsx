@@ -7,6 +7,9 @@
 //   data-scene   a section that holds still while it plays. Gets --p (0 to 1
 //                while held) and --enter (0 to 1 while it comes into view), and
 //                a "scene" event for parts that need to know.
+//                With data-cuts="0.2,0.6" it also gets data-step, which goes up
+//                at each of those points.
+//   data-flex    a giant word whose letters widen near the pointer.
 //   data-reveal  gets data-in once, when it comes into view.
 //   data-tape    a strip that drifts, and speeds up with the scrolling.
 
@@ -15,7 +18,7 @@ import { useEffect } from "react";
 
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
 
-type Scene = { el: HTMLElement; pin: HTMLElement | null; p: number; enter: number };
+type Scene = { el: HTMLElement; pin: HTMLElement | null; p: number; enter: number; cuts: number[] };
 
 export default function Motion() {
   const path = usePathname();
@@ -41,6 +44,7 @@ export default function Motion() {
       pin: el.querySelector<HTMLElement>("[data-pin]"),
       p: -1,
       enter: -1,
+      cuts: (el.dataset.cuts ?? "").split(",").filter(Boolean).map(Number),
     }));
     const tapes = [...document.querySelectorAll<HTMLElement>("[data-tape]")].map((el) => ({ el, x: 0, seen: false }));
     const near = new IntersectionObserver((es) => {
@@ -52,13 +56,30 @@ export default function Motion() {
     });
     tapes.forEach((t) => t.el.parentElement && near.observe(t.el.parentElement));
 
+    const mouse = { x: 0, y: 0, on: false };
+    const words = [...document.querySelectorAll<HTMLElement>("[data-flex]")].map((el) => ({
+      el,
+      seen: false,
+      letters: [...el.querySelectorAll<HTMLElement>(".giant-letter")].map((l) => ({ el: l, k: 0 })),
+    }));
+    const inView = new IntersectionObserver((es) => {
+      for (const e of es) {
+        const w = words.find((x) => x.el === e.target);
+        if (w) w.seen = e.isIntersecting;
+      }
+    });
+    words.forEach((w) => inView.observe(w.el));
+    const point = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      Object.assign(mouse, { x: e.clientX, y: e.clientY, on: true });
+      if (words.some((w) => w.seen)) wake();
+    };
+
     const measure = () => {
       for (const { el, pin } of scenes) {
         if (!pin) continue;
         // A pin taller than the window sticks once its bottom edge is reached, so nothing is cut off.
-        el.style.setProperty("--pin-top", `${Math.min(64, window.innerHeight - pin.offsetHeight)}px`);
-        const line = pin.querySelector<HTMLElement>("[data-line]");
-        if (line) el.style.setProperty("--line", `${line.getBoundingClientRect().bottom - pin.getBoundingClientRect().top - 2}px`);
+        el.style.setProperty("--pin-top", `${Math.min(0, window.innerHeight - pin.offsetHeight)}px`);
       }
     };
 
@@ -87,7 +108,7 @@ export default function Motion() {
           s.enter = ne;
           s.el.style.setProperty("--p", np.toFixed(4));
           s.el.style.setProperty("--enter", ne.toFixed(4));
-          s.el.toggleAttribute("data-covered", np > 0.42);
+          if (s.cuts.length) s.el.dataset.step = String(s.cuts.filter((c) => np >= c).length);
           s.el.dispatchEvent(new CustomEvent("scene", { detail: np }));
         }
         if (np !== p || ne !== enter) busy = true;
@@ -98,6 +119,18 @@ export default function Motion() {
         const half = t.el.scrollWidth / 2;
         t.x = (((t.x - (70 + speed * 0.35) * dt) % half) - half) % half;
         t.el.style.transform = `translate3d(${t.x.toFixed(1)}px,0,0) skewX(${Math.max(-10, Math.min(10, -speed / 260)).toFixed(2)}deg)`;
+      }
+      for (const w of words) {
+        if (!w.seen) continue;
+        for (const l of w.letters) {
+          const box = l.el.getBoundingClientRect();
+          const d = Math.hypot((mouse.x - box.left - box.width / 2) / box.height, (mouse.y - box.top - box.height / 2) / box.height);
+          const want = mouse.on ? Math.max(0, 1 - d / 0.9) : 0;
+          if (Math.abs(want - l.k) < 0.004) continue;
+          l.k += (want - l.k) * Math.min(1, dt * 7);
+          l.el.style.setProperty("--k", l.k.toFixed(3));
+          busy = true;
+        }
       }
       frame = busy ? requestAnimationFrame(tick) : 0;
     };
@@ -116,9 +149,12 @@ export default function Motion() {
     document.fonts?.ready.then(resized);
     window.addEventListener("scroll", wake, { passive: true });
     window.addEventListener("resize", resized);
+    window.addEventListener("pointermove", point, { passive: true });
     return () => {
       reveal.disconnect();
       near.disconnect();
+      inView.disconnect();
+      window.removeEventListener("pointermove", point);
       cancelAnimationFrame(frame);
       window.removeEventListener("scroll", wake);
       window.removeEventListener("resize", resized);

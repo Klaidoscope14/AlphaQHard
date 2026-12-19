@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Closing, Rows } from "@/components/site/Frame";
-import { Rise } from "@/components/site/Type";
+import { Giant, Rise } from "@/components/site/Type";
+import Stage from "@/components/site/Stage";
 import { SCREENS, Screen } from "@/components/site/Screen";
 
 export const metadata: Metadata = {
@@ -37,15 +38,37 @@ const PARTS = [
   },
 ] as const;
 
+const CALLOUTS = [
+  ["The wheels count", "Every call adds what it cost, seconds after it was made."],
+  ["The bar stops", "At your limit it comes down, and new calls wait for you."],
+  ["The parts swap", "Another model can take over a job, once a test shows it costs less."],
+] as const;
+
 export default function ProductPage() {
   return (
     <>
-      <section className="head head-signal">
-        <h1>
-          <Rise by="letter">Product</Rise>
-        </h1>
-        <p className="lead">See the cost. Set the limit. Check a saving before you count on it.</p>
-      </section>
+      <Stage
+        name="product"
+        tone="signal"
+        length={5}
+        cuts="0.07,0.4,0.68"
+        behind={
+          <h1>
+            <Giant>Product</Giant>
+          </h1>
+        }
+      >
+        <p className="lead head-lead">See the cost. Set the limit. Check a saving before you count on it.</p>
+        {/* One for each way the machine comes apart */}
+        <ul className="callouts">
+          {CALLOUTS.map(([name, text]) => (
+            <li key={name}>
+              <b>{name}</b>
+              <span>{text}</span>
+            </li>
+          ))}
+        </ul>
+      </Stage>
       {PARTS.map((p, i) => (
         <section key={p.title} className="band part">
           <h2>

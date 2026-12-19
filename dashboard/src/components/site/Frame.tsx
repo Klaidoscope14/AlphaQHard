@@ -1,6 +1,9 @@
 import Motion from "./Motion";
 import Nav from "./Nav";
-import { Rise } from "./Type";
+import Stage from "./Stage";
+import Turn from "./Turn";
+import { Giant, Rise } from "./Type";
+import World from "./world/Canvas";
 import Link from "next/link";
 import { archivo, plex } from "@/lib/fonts";
 import "./site.css";
@@ -20,6 +23,8 @@ export default function Frame({ children }: { children: React.ReactNode }) {
         Skip to content
       </a>
       <Nav />
+      <World />
+      <Turn />
       <main id="content">{children}</main>
       <footer className="foot">
         <div className="foot-links">
@@ -37,7 +42,7 @@ export default function Frame({ children }: { children: React.ReactNode }) {
           </nav>
         </div>
         <p className="foot-name" aria-hidden>
-          <Rise by="letter">AlphaQHard</Rise>
+          <Giant>AlphaQHard</Giant>
         </p>
         <p className="label">Built for Winter Hacks, December 2026</p>
       </footer>
@@ -61,11 +66,11 @@ export function Rows({ items }: { items: (readonly [string, React.ReactNode])[] 
 
 export function Closing({ title }: { title: string }) {
   return (
-    <section className="closing">
+    <Stage name="closing" tone="signal">
       <h2>
         <Rise>{title}</Rise>
       </h2>
-      <div>
+      <div className="closing-copy">
         <p>The demo is a made-up shop. Click anything.</p>
         {/* Plain links: both are answered by the server, which sets cookies and redirects. */}
         <p className="actions">
@@ -77,6 +82,6 @@ export function Closing({ title }: { title: string }) {
           </a>
         </p>
       </div>
-    </section>
+    </Stage>
   );
 }
