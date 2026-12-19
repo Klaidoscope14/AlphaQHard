@@ -207,3 +207,14 @@ Decision (user): keep this branch's persona-reviewed design and pages; rebuild m
 - **Budget pop-up:** shorter wording. After an answer it always shows the right confirmation; before, a refresh could replace it with "you already decided".
 - **Sign in:** the Google button carries Google's logo. It shows only where Google sign-in is set up.
 - **Connect:** a Kubernetes section under the apps, only for customers who have EKS clusters. Each cluster says what is needed next: two commands to let us look, or the apps found with the line to add.
+
+## Round 7, 20 Dec 2026: alerts and reasons a newcomer can read
+
+- **Spike alerts** are about the app they name. Before, the explanation compared all apps together, so an app's rise could be "explained" by another app's fall. They show now, usual and since, then one reason. Amounts are per hour. Older alerts are shown the same way.
+- **Every alert leads somewhere:** the whole row opens the place where it can be dealt with (`src/lib/alerts.ts`), at the time of the alert for a spike. Slack and email links do the same (`pageFor` in the notification service).
+- **Why did cost change?** One line on what happened, the AI's three short sentences, what made it go up with a bar each, and buttons for the next step. Shares, ranges and the table are under "All the figures". It can be asked for one app.
+- **Releases** are compared over their whole life, not the last 24 hours, always with the name of the version they are compared with, and with how sure we are: too early (under 20 calls), not sure yet (under a day in use, or a wide range) or well measured. Older releases are remembered when their calls are no longer read.
+- **GPU servers** are a list: three recommended (most GPU memory for the money, the cheapest of each size), the rest by price, 8 a page, next to the customer's own AI bill. "Launch for me" shows only on a server the account may start.
+- **Pages:** Requests 25 at a time, alerts 10 at a time (the newest 100), GPU servers 8 (`Pager.tsx`).
+- **Drop-downs** have their own background and text colour, because some systems drew light text on a white list.
+- The made-up shop releases a new version every two days instead of three times a day.

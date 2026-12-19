@@ -59,7 +59,7 @@ export default function LoopGuard({ apps }: { apps: string[] }) {
       : `None right now. ${rule?.action === "stop" ? "We stop them for you." : rule?.action === "off" ? "We don't act on them." : "We ask you first if it happens."}`;
 
   return (
-    <Fold title="Agents repeating themselves" now={now} urgent={running.length > 0}>
+    <Fold id="loops" title="Agents repeating themselves" now={now} urgent={running.length > 0}>
       <p className="mb-4 max-w-2xl text-sm text-muted">
         Sometimes an agent asks for the same thing again and again and gets the same answer. Every try costs money.
       </p>

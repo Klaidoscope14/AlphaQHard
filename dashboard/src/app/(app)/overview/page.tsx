@@ -383,14 +383,14 @@ export default function ObservePage() {
                 <p className="text-sm text-muted tabular-nums">{usd(data.last_hour.cost_usd)} spent, minute by minute</p>
               </div>
               <button
-                onClick={() => window.dispatchEvent(new CustomEvent(EXPLAIN_EVENT))}
+                onClick={() => window.dispatchEvent(new CustomEvent(EXPLAIN_EVENT, { detail: { app: spike?.app } }))}
                 className="inline-flex min-h-10 items-center rounded-full border border-border-input px-4 text-sm font-medium hover:bg-surface-muted"
               >
                 {spike ? "Why did it go up?" : "Why did cost change?"}
               </button>
             </div>
             <MinuteChart points={data.per_minute} spike={spike} />
-            <WhyPanel />
+            <WhyPanel apps={Object.keys(appForecasts)} />
           </section>
 
           <Details

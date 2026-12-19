@@ -13,8 +13,10 @@ import { downloadCsv, plural } from "@/lib/csv";
 import { type AppView, waitingText } from "@/lib/types";
 import { type WindowKey, WINDOWS, rowStatus, useRequests, MAX_ROWS } from "@/lib/requests";
 import { count, modelName, money } from "@/lib/format";
+import { pageOf } from "@/lib/pages";
+import Pager from "@/components/Pager";
 
-const PAGE = 50;
+const PAGE = 25;
 const time = (ms: number) => new Date(ms).toLocaleTimeString("en-GB");
 const day = (ms: number) => {
   const d = new Date(ms).toDateString();
@@ -48,7 +50,7 @@ function RequestsLog() {
   const { rows, truncated, error, range } = useRequests(win, 10_000, fixed);
   const [open, setOpen] = useState<string | null>(null);
   const [more, setMore] = useState(false);
-  const [limit, setLimit] = useState(PAGE);
+  const [page, setPage] = useState(1);
   const [holding, setHolding] = useState<{ app: string; waiting?: number }[]>([]);
 
   // Held calls are still waiting inside the proxy: they reach this log only
@@ -74,7 +76,7 @@ function RequestsLog() {
   }, []);
 
   function set(key: string, value: string) {
-    setLimit(PAGE);
+    setPage(1);
     const next = new URLSearchParams(params.toString());
     if (value) next.set(key, value);
     else next.delete(key);
@@ -116,6 +118,8 @@ function RequestsLog() {
       return `${id}-${n}`;
     });
   }, [shown]);
+  const now = pageOf(shown, page, PAGE);
+  const first = (now.page - 1) * PAGE;
   const total = shown.reduce((t, r) => t + r.cost_usd, 0);
   const refused = shown.filter((r) => rowStatus(r).tone === "hold").length;
   const errors = shown.filter((r) => rowStatus(r).tone === "error").length;
@@ -224,7 +228,7 @@ function RequestsLog() {
           <button
             onClick={() => {
               setMore(false);
-              setLimit(PAGE);
+              setPage(1);
               router.replace(`${path}?window=${win}${fixed ? `&from=${fixed.from}&to=${fixed.to}` : ""}`, { scroll: false });
             }}
             className="inline-flex min-h-10 items-center gap-1 px-2 text-primary"
@@ -283,12 +287,12 @@ function RequestsLog() {
                   </tr>
                 </thead>
                 <tbody className="tabular-nums">
-                  {shown.slice(0, limit).map((r, i) => {
+                  {now.items.map((r, i) => {
                     const st = rowStatus(r);
                     // Not the position: new calls push rows down, and an open one must stay open.
-                    const id = ids[i];
+                    const id = ids[first + i];
                     const isOpen = open === id;
-                    const newDay = i === 0 ? day(r.ts_ms) !== "Today" : day(shown[i - 1].ts_ms) !== day(r.ts_ms);
+                    const newDay = i === 0 ? day(r.ts_ms) !== "Today" : day(now.items[i - 1].ts_ms) !== day(r.ts_ms);
                     const result = st.tone === "ok" ? "Answered" : st.label;
                     return (
                       <Fragment key={id}>
@@ -396,13 +400,7 @@ function RequestsLog() {
                   })}
                 </tbody>
               </table>
-              {shown.length > limit && (
-                <div className="border-t border-border p-4 text-center">
-                  <button onClick={() => setLimit(limit + 100)} className="btn">
-                    Show more
-                  </button>
-                </div>
-              )}
+              <Pager page={now.page} size={PAGE} total={shown.length} onPage={setPage} what="calls" />
             </div>
           )}
         </section>

@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { FlaskConical } from "lucide-react";
 import CostTests, { type Idea } from "@/components/CostTests";
-import { type GpuAnswer, GpuLaunchButton, GpuServer } from "@/components/GpuLaunch";
+import { type GpuAnswer, GpuServer } from "@/components/GpuLaunch";
+import GpuList from "@/components/GpuList";
+import type { GpuCard } from "@/lib/gpus";
 import SwitchResults from "@/components/SwitchResults";
 import { useAdmin } from "@/components/Me";
 import { usePoll } from "@/lib/poll";
@@ -30,17 +32,6 @@ type Rec = {
   limit?: string;
 };
 
-type Card = {
-  instance_type: string;
-  gpus: number; // may be a fraction, e.g. 0.125 = 1/8 of a GPU
-  gpu_memory: string;
-  vcpus: number;
-  memory: string;
-  usd_per_hour: number;
-  usd_per_month: number;
-  quota_group: string;
-};
-
 type SelfHost = {
   model: string;
   verdict: "api_cheaper" | "server_cheaper" | "below_break_even" | "";
@@ -55,7 +46,7 @@ type SelfHost = {
 
 type Gpus = {
   region: string;
-  cards: Card[];
+  cards: GpuCard[];
   warning: string;
   self_host: SelfHost;
   hours_per_month: number;
@@ -167,7 +158,6 @@ export default function OptimisePage() {
   const [gpuError, setGpuError] = useState<string | null>(null);
   // Limits come from the connected account; ours would say nothing about theirs.
   const limits = usePoll<GpuAnswer>("/api/gpu", 60_000)[0]?.limits ?? null;
-  const fits = (c: Card) => !!limits && c.vcpus <= (c.quota_group === "P" ? limits.p_vcpus : limits.g_and_vt_vcpus);
   // undefined: the test form is closed. null: open and empty.
   const [idea, setIdea] = useState<Idea | null | undefined>(undefined);
   const admin = useAdmin();
@@ -237,13 +227,14 @@ export default function OptimisePage() {
         )}
       </section>
 
+      <div id="tests" className="scroll-mt-24" />
       <CostTests idea={idea} onAsk={setIdea} />
 
       <GpuServer />
 
       <div className="mt-10 panel">
       <SwitchResults />
-      <Fold title="Running a model yourself" now={gpuError ? "Could not be loaded" : gpus ? VERDICT[gpus.self_host.verdict] : "Loading…"}>
+      <Fold id="own-server" title="Running a model yourself" now={gpuError ? "Could not be loaded" : gpus ? VERDICT[gpus.self_host.verdict] : "Loading…"}>
         <p className="mb-4 max-w-2xl text-sm text-muted">
           Instead of paying for every call, you can rent a server with a graphics card (GPU) from AWS and run an open model on it. You pay for every
           hour it is on.
@@ -252,42 +243,8 @@ export default function OptimisePage() {
         {!gpus && !gpuError && <p className="text-sm text-muted">Reading AWS GPU prices…</p>}
         {gpus && (
           <>
-            <p className="mb-3 text-sm text-muted">
-              AWS prices in {gpus.region}, for a server that is always on.{" "}
-              {limits ? (
-                <>
-                  Your AWS account may use {limits.g_and_vt_vcpus} vCPUs of G and VT servers and {limits.p_vcpus} of P servers.{" "}
-                  {limits.g_and_vt_vcpus === 0 && limits.p_vcpus === 0 && (
-                    <a href={gpus.quota_request_url} target="_blank" rel="noreferrer" className="underline">
-                      Request a higher GPU limit
-                    </a>
-                  )}
-                </>
-              ) : (
-                <>Connect your AWS account to see which of these you can start.</>
-              )}
-              {gpus.warning && <span className="text-warning"> {gpus.warning}</span>}
-            </p>
-
             <SelfHostCheck s={gpus.self_host} />
-
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {gpus.cards.map((c) => (
-                <div key={c.instance_type} className="rounded-lg border border-border p-4 text-sm">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-medium">{c.instance_type}</h3>
-                    {limits && <Tag tone={fits(c) ? "mint" : "plain"}>{fits(c) ? "Within your limit" : "Needs a higher limit"}</Tag>}
-                  </div>
-                  <p className="mt-1 text-muted">
-                    {c.gpus >= 1 ? `${c.gpus} GPU` : `1/${Math.round(1 / c.gpus)} of a GPU`} with {c.gpu_memory} of memory
-                  </p>
-                  <p className="mt-2 tabular-nums">
-                    <b>${c.usd_per_hour.toFixed(2)}</b> an hour, {money(c.usd_per_month)} a month
-                  </p>
-                  <GpuLaunchButton type={c.instance_type} usdPerHour={c.usd_per_hour} fits={fits(c)} />
-                </div>
-              ))}
-            </div>
+            <GpuList cards={gpus.cards} region={gpus.region} limits={limits} quotaUrl={gpus.quota_request_url} warning={gpus.warning} />
           </>
         )}
       </Fold>

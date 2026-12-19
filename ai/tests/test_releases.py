@@ -1,7 +1,7 @@
 import random
 
 from ai import detector
-from ai.releases import check_all, check_app, message
+from ai.releases import check_all, check_app, history, message
 
 
 def reqs(version, n, cost, start=0, app="shop", **over):
@@ -62,3 +62,36 @@ def test_one_alert_per_release(monkeypatch):
     rows.clear()
     detector.check_releases("dev")
     assert saved == {}
+
+
+HOUR = 3_600_000
+
+
+def spread(version, n, cost, start_h, hours, **over):
+    """n calls over some hours."""
+    return [{**r, "ts_ms": int((start_h + hours * i / n) * HOUR)} for i, r in enumerate(reqs(version, n, cost, **over))]
+
+
+def test_releases_are_compared_over_their_whole_life():
+    v2, v1 = history(spread("v1", 200, 0.001, 0, 48) + spread("v2", 200, 0.0014, 48, 30))
+    assert (v2["version"], v2["live"], v1["live"], v1["against"]) == ("v2", True, False, None)
+    a = v2["against"]
+    assert (a["previous"], a["verdict"], a["confidence"]["level"]) == ("v1", "dearer", "good")
+    assert a["low_pct"] < a["change_pct"] < a["high_pct"] and 30 < a["change_pct"] < 50
+
+
+def test_a_new_release_is_not_trusted_yet():
+    base = spread("v1", 200, 0.001, 0, 48)
+    young = history(base + spread("v2", 60, 0.002, 48, 3))[0]["against"]
+    assert young["confidence"]["level"] == "low" and "In use for 3 hours" in young["confidence"]["why"]
+    few = history(base + spread("v2", 5, 0.002, 48, 1))[0]["against"]
+    assert (few["verdict"], few["change_pct"], few["confidence"]["level"]) == ("learning", None, "early")
+
+
+def test_an_old_release_is_remembered_when_its_calls_are_gone():
+    v1, v2 = spread("v1", 200, 0.001, 0, 48), spread("v2", 200, 0.0014, 48, 30)
+    first = history(v1 + v2)
+    later = history(v1[-30:] + v2, first)
+    assert [(r["version"], r["calls"], r["first_ms"]) for r in later] == [(r["version"], r["calls"], r["first_ms"]) for r in first]
+    gone = history(v2, first)
+    assert gone[1]["calls"] == 200 and gone[0]["against"]["previous"] == "v1"

@@ -25,7 +25,14 @@ function mayAskAi(tenant: string): boolean {
 /** The calculated answer, without the AI. Demo visitors always get this one. */
 async function calculated(asked: Record<string, unknown>, tenant: string) {
   const minutes = (v: unknown) => (typeof v === "number" ? v : 60);
-  const body = { tenant, use_ai: false, current_minutes: minutes(asked?.current_minutes), baseline_minutes: minutes(asked?.baseline_minutes) };
+  const body = {
+    tenant,
+    use_ai: false,
+    app: typeof asked?.app === "string" ? asked.app : undefined,
+    end_ms: typeof asked?.end_ms === "number" ? asked.end_ms : undefined,
+    current_minutes: minutes(asked?.current_minutes),
+    baseline_minutes: minutes(asked?.baseline_minutes),
+  };
   const res = await fetch(`${SERVICES.ai}/v1/explain`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-api-key": KEY },

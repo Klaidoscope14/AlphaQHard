@@ -142,14 +142,21 @@ func (o *outbox) finish(most time.Duration) {
 	}
 }
 
-var pageFor = map[string]string{"drift": "/connect", "cost_test": "/optimise", "gpu": "/optimise"}
+// Where each alert can be dealt with. Anything else opens Control. {app} is
+// the app's name. The dashboard has the same list in src/lib/alerts.ts.
+var pageFor = map[string]string{
+	"drift": "/connect", "cost_test": "/optimise#tests", "gpu": "/optimise#gpu", "loop": "/control#loops",
+	"spike": "/overview?why={app}#why", "spike_over": "/overview?why={app}#why", "release_cost": "/apps/{app}#releases",
+	"unpriced": "/settings", "limit_stopped": "/apps/{app}", "budget_warning": "/apps/{app}",
+}
 
 func (o *outbox) link(a Alert) string {
 	page := "/control"
 	if p, ok := pageFor[a.Kind]; ok {
 		page = p
 	}
-	return strings.TrimRight(o.appURL, "/") + page
+	// The name comes from the customer's app, so it must not be able to end the link.
+	return strings.TrimRight(o.appURL, "/") + strings.ReplaceAll(page, "{app}", strings.ReplaceAll(url.QueryEscape(a.App), "+", "%20"))
 }
 
 // permanent errors are not worth another try.

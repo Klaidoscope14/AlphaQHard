@@ -16,6 +16,7 @@ import { openSwitch } from "@/components/SwitchModelDialog";
 import { type AppView, NUSD, postJSON } from "@/lib/types";
 import { count, modelName, money } from "@/lib/format";
 import { groupBy, rowStatus, useRequests } from "@/lib/requests";
+import ReleaseTable, { useReleases } from "@/components/ReleaseTable";
 
 type Forecast = { month_spent_usd: number; daily_rate_usd: number; days_left: number; month_end_usd: number };
 type Pattern = { assessment: { status: string; ratio: number | null; expected_low_usd_per_min: number; expected_high_usd_per_min: number; recent_usd_per_min?: number } };
@@ -71,20 +72,15 @@ function AppDetail() {
   }, [app]);
 
   const mine = useMemo(() => (rows ?? []).filter((r) => r.app === app), [rows, app]);
-  const versions = useMemo(() => {
-    // Oldest release first, so each row can be compared with the one before.
-    const firstSeen = new Map<string, number>();
-    for (const r of mine) firstSeen.set(r.version, Math.min(firstSeen.get(r.version) ?? Infinity, r.ts_ms));
-    const g = groupBy(mine, (r) => r.version).sort((a, b) => (firstSeen.get(a.label) ?? 0) - (firstSeen.get(b.label) ?? 0));
-    return g.map((v, i) => {
-      const per = v.requests ? v.cost / v.requests : 0;
-      const prev = i > 0 && g[i - 1].requests ? g[i - 1].cost / g[i - 1].requests : null;
-      return { ...v, per, change: prev ? (per - prev) / prev : null, tokensPer: v.requests ? v.input / v.requests : 0 };
-    });
-  }, [mine]);
   const models = useMemo(() => groupBy(mine, (r) => r.model), [mine]);
-  const jump = versions.filter((v) => v.change !== null && v.change > 0.25).at(-1);
-  const prevOf = (label: string) => versions[versions.findIndex((v) => v.label === label) - 1];
+  const { releases, failed: releasesFailed } = useReleases(app);
+  // Releases arrive after the page, so an alert's link is followed here.
+  const ready = releases !== null && view !== undefined;
+  useEffect(() => {
+    if (ready && window.location.hash === "#releases") document.getElementById("releases")?.scrollIntoView({ block: "start" });
+  }, [ready]);
+  const newest = releases?.[0];
+  const jump = newest?.live && newest.against?.verdict === "dearer" ? newest.against : null;
 
   if (view === undefined) {
     return (
@@ -111,13 +107,13 @@ function AppDetail() {
       {failed && <Unavailable what="This app's budget" stale={!!view} />}
       {!view && !failed && <p className="mb-6 text-sm text-muted">No budget data for this app yet. It appears after its first call through the proxy.</p>}
 
-      {jump && (
+      {jump && newest && (
         <p className="mb-6 rounded-xl border border-warning/30 bg-warning-subtle p-4 text-base">
-          Release <b>{jump.label}</b> costs <b>{money(jump.per)}</b> per call, up {(jump.change! * 100).toFixed(0)}% from {prevOf(jump.label)?.label}. It sends about{" "}
-          {count(Math.round(jump.tokensPer))} input tokens per call, against {count(Math.round(prevOf(jump.label)?.tokensPer ?? 0))} before.{" "}
-          <Link href={`/requests?app=${encodeURIComponent(app)}&version=${encodeURIComponent(jump.label)}&window=24h`} className="font-medium text-primary underline">
-            See its calls
-          </Link>
+          A call in <b>{newest.version}</b> costs {jump.change_pct!.toFixed(0)}% more than in {jump.previous}: {money(newest.usd_per_call)} instead of{" "}
+          {money(jump.previous_usd_per_call)}. {jump.confidence.level !== "good" && jump.confidence.why}{" "}
+          <a href="#releases" className="font-medium text-primary underline">
+            Compare the releases
+          </a>
         </p>
       )}
 
@@ -224,55 +220,18 @@ function AppDetail() {
         </section>
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <section aria-labelledby="ver-h" className={card}>
-          <h2 id="ver-h" className="mb-3 font-medium">
-            By release, last 24 hours
-          </h2>
-          {rows === null ? (
-            <div className="h-24 animate-pulse rounded-md bg-surface-muted" />
-          ) : versions.length === 0 ? (
-            <p className="text-sm text-muted">No calls in the last 24 hours.</p>
-          ) : (
-            <div className="relative overflow-x-auto">
-              <table className="w-full min-w-[460px] text-sm tabular-nums">
-                <thead className="text-left text-muted">
-                  <tr>
-                    <th className="pb-2 font-normal">Release</th>
-                    <th className="pb-2 text-right font-normal">Calls</th>
-                    <th className="pb-2 text-right font-normal">Input tokens / call</th>
-                    <th className="pb-2 text-right font-normal">Cost / call</th>
-                    <th className="pb-2 text-right font-normal">Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {versions.map((v) => (
-                    <tr key={v.label} className="border-t border-border">
-                      <td className="py-2">
-                        <Link href={`/requests?app=${encodeURIComponent(app)}&version=${encodeURIComponent(v.label)}&window=24h`} className="text-primary hover:underline">
-                          {v.label}
-                        </Link>
-                      </td>
-                      <td className="py-2 text-right">{count(v.requests)}</td>
-                      <td className="py-2 text-right">{count(Math.round(v.tokensPer))}</td>
-                      <td className="py-2 text-right">
-                        {money(v.per)}
-                        {v.change !== null && Math.abs(v.change) >= 0.05 && (
-                          <span className={`ml-1 text-xs ${v.change > 0 ? "text-warning" : "text-success"}`}>
-                            {v.change > 0 ? "+" : ""}
-                            {(v.change * 100).toFixed(0)}%
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2 text-right">{money(v.cost)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+      <section id="releases" aria-labelledby="ver-h" className={`${card} mt-4 scroll-mt-24`}>
+        <h2 id="ver-h" className="font-medium">
+          Cost of each release
+        </h2>
+        <p className="mt-1 mb-5 max-w-3xl text-sm text-muted">
+          What one AI call costs on average in each version of {app}, over all the time we have seen it, next to the version before it. A busy day does
+          not count against a release: this is the cost of a call, not the total.
+        </p>
+        <ReleaseTable app={app} releases={releases} failed={releasesFailed} />
+      </section>
 
+      <div className="mt-4">
         <section aria-labelledby="mod-h" className={card}>
           <h2 id="mod-h" className="mb-3 font-medium">
             By model, last 24 hours

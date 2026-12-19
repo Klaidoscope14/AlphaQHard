@@ -35,7 +35,19 @@ def invoke(payload: dict) -> dict:
         current_minutes=payload.get("current_minutes", 60),
         baseline_minutes=payload.get("baseline_minutes", 60),
         question=payload.get("prompt") or payload.get("question") or "Why did AI spend change?",
+        **_about(payload),
     )
+
+
+def _about(body: dict) -> dict:
+    """Which app, and up to when. Anything else is ignored: the answer is then about all apps, until now."""
+    out = {}
+    if isinstance(body.get("app"), str):
+        out["app"] = body["app"][:200]
+    end = body.get("end_ms")
+    if isinstance(end, (int, float)) and not isinstance(end, bool) and 0 < end <= time.time() * 1000:
+        out["end_ms"] = int(end)
+    return out
 
 
 def _authed(request: Request) -> bool:
@@ -53,6 +65,7 @@ async def explain_route(request: Request) -> JSONResponse:
             current_minutes=body.get("current_minutes", 60),
             baseline_minutes=body.get("baseline_minutes", 60),
             use_ai=body.get("use_ai", True),
+            **_about(body),
         )
     except Exception as e:
         return JSONResponse({"error": f"could not analyse: {type(e).__name__}"}, status_code=503)
@@ -72,7 +85,8 @@ async def releases_route(request: Request) -> JSONResponse:
         return JSONResponse({"error": "bad api key"}, status_code=401)
     tenant = request.query_params.get("tenant", "dev")
     items = await run_in_threadpool(store.all_items, store.STATE, tenant)
-    return JSONResponse({"apps": {k.removeprefix("REL#"): v for k, v in items.items() if k.startswith("REL#")}})
+    return JSONResponse({"apps": {k.removeprefix("REL#"): v for k, v in items.items() if k.startswith("REL#")},
+                         "history": {k.removeprefix("RELS#"): v["releases"] for k, v in items.items() if k.startswith("RELS#")}})
 
 
 def _conversations(tenant: str) -> dict:

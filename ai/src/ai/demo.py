@@ -21,8 +21,8 @@ HISTORY_MIN = 26 * 60
 BATCH = 100
 BIG, SMALL = "deepseek-ai/deepseek-v4.1-flash-1017", "zai-org/glm-5.3-flash"
 ADMIN = {"x-aq-user": "demo-setup", "x-aq-roles": "admin"}
-# A new release of the support agent every 8 hours; every other one is wasteful.
-RELEASE_MIN = 8 * 60
+# A new release of the support agent every 2 days; every other one is wasteful.
+RELEASE_MIN = 2 * 24 * 60
 LOOP_EVERY_MIN = 120
 
 
@@ -49,7 +49,7 @@ def _event(minute: int, n: int, second: float, app: str, version: str, model: st
 def support_release(minute: int) -> tuple[str, bool]:
     """(version, wasteful) of the support agent at a minute."""
     n = minute // RELEASE_MIN
-    return f"v2.{n % 100}", n % 2 == 1
+    return f"v3.{n % 100}", n % 2 == 1
 
 
 def minute_events(minute: int) -> list[dict]:

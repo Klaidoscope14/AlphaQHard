@@ -65,7 +65,7 @@ function Message({ apps, spikes }: { apps: AppView[]; spikes: Record<string, num
     );
   } else if (first?.kind === "spike") {
     act = (
-      <button className={button} onClick={() => window.dispatchEvent(new CustomEvent(EXPLAIN_EVENT))}>
+      <button className={button} onClick={() => window.dispatchEvent(new CustomEvent(EXPLAIN_EVENT, { detail: { app: first.app } }))}>
         See why
       </button>
     );

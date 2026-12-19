@@ -183,6 +183,17 @@ body {
 }
 
 @layer base {
+  /* The open list of a drop-down is drawn by the system. Without its own
+     colours, some systems put our light text on a white list. */
+  select,
+  option,
+  optgroup {
+    background-color: var(--surface);
+    color: var(--foreground);
+  }
+  option:disabled {
+    color: var(--muted);
+  }
   .app h2 {
     font-size: 1.375rem;
     font-stretch: 86%;

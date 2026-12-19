@@ -106,7 +106,7 @@ func TestEachCustomersAlertsGoOnlyToTheirChannels(t *testing.T) {
 	}
 	var msg struct{ Text string }
 	_ = json.Unmarshal([]byte(strings.SplitN(slacked[0], " ", 2)[1]), &msg)
-	if strings.Contains(msg.Text, "<!channel>") || strings.Contains(msg.Text, "<https://evil") || !strings.Contains(msg.Text, "<https://app.test/control|") {
+	if strings.Contains(msg.Text, "<!channel>") || strings.Contains(msg.Text, "<https://evil") || !strings.Contains(msg.Text, "<https://app.test/control#loops|") {
 		t.Fatal(msg.Text)
 	}
 }
@@ -146,5 +146,22 @@ func TestSubjectIsOnePlainLine(t *testing.T) {
 	s := subject(Alert{App: "böt\nBcc: x" + strings.Repeat("y", 200), Kind: "loop"})
 	if len(s) > 99 || strings.ContainsAny(s, "\n\r") || strings.Contains(s, "ö") {
 		t.Fatalf("%q", s)
+	}
+}
+
+func TestLinksLeadToWhereTheAlertIsDealtWith(t *testing.T) {
+	o := &outbox{appURL: "https://app.test/"}
+	for _, c := range []struct{ kind, app, want string }{
+		{"limit_hold", "bot", "/control"},
+		{"spike", "gift shop", "/overview?why=gift%20shop#why"},
+		{"release_cost", "bot", "/apps/bot#releases"},
+		{"loop", "bot", "/control#loops"},
+		// Nothing in a name may change where the link goes, or end it.
+		{"spike", "a&at=1#x|<b>", "/overview?why=a%26at%3D1%23x%7C%3Cb%3E#why"},
+		{"release_cost", "../connect", "/apps/..%2Fconnect#releases"},
+	} {
+		if got := o.link(Alert{Kind: c.kind, App: c.app}); got != "https://app.test"+c.want {
+			t.Errorf("%s: %s", c.kind, got)
+		}
 	}
 }

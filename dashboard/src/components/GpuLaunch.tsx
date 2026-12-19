@@ -4,10 +4,9 @@
 // a few hours at most. Real money, so the price and the most it can cost are on
 // the button that starts it, and Stop now is always in sight while it runs.
 
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { CircleStop, Play } from "lucide-react";
-import { useAdmin, useMe } from "@/components/Me";
+import { useAdmin } from "@/components/Me";
 import { ErrorText, Notice, Tag, type Tone } from "@/components/ui";
 import { useAction, usePoll } from "@/lib/poll";
 import { postJSON } from "@/lib/types";
@@ -73,7 +72,7 @@ export function GpuServer() {
   const cost = (s.usd_per_hour * Math.max(0, (s.ended_ms || now) - s.started_ms)) / 3_600_000;
   const [label, tone] = STATUS[s.status];
   return (
-    <section aria-label="Your GPU server" className="card mt-8 text-sm">
+    <section id="gpu" aria-label="Your GPU server" className="card scroll-mt-24 mt-8 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2>Your GPU server</h2>
         <Tag tone={tone}>{label}</Tag>
@@ -130,33 +129,24 @@ export function GpuServer() {
 
 const CHANGED = "aq:gpu-changed";
 
-/** The button on a GPU card, and the question before it starts anything. */
-export function GpuLaunchButton({ type, usdPerHour, fits }: { type: string; usdPerHour: number; fits: boolean }) {
+/** The button next to a GPU server, and the question before it starts anything.
+ * Only for a server the connected account may start. */
+export function GpuLaunchButton({ type, usdPerHour }: { type: string; usdPerHour: number }) {
   const admin = useAdmin();
-  const me = useMe();
   const ref = useRef<HTMLDialogElement>(null);
   const [data] = usePoll<GpuAnswer>("/api/gpu", 5000);
   const [connect] = usePoll<{ connection: { status: string; account_id: string } | null }>("/api/connect/status", 30_000);
   const [hours, setHours] = useState(1);
   const { busy, error, run } = useAction();
-  if (!data || data.type !== type || (!admin && !me?.demo)) return null;
+  if (!data || data.type !== type || !admin) return null;
 
   const account = connect?.connection?.status === "connected" ? connect.connection.account_id : null;
   const running = !!data.server && data.server.status !== "ended";
-  if (me?.demo) return <p className="mt-3 text-xs text-muted">With your own account, an admin can launch this one from here.</p>;
-  if (!account)
-    return (
-      <p className="mt-3 text-xs text-muted">
-        <Link href="/connect" className="underline">
-          Connect your AWS account
-        </Link>{" "}
-        to launch this one from here.
-      </p>
-    );
+  if (!account) return null;
 
   return (
     <>
-      <button className="btn btn-main mt-4" disabled={!fits || running} onClick={() => ref.current?.showModal()}>
+      <button className="btn btn-main" disabled={running} onClick={() => ref.current?.showModal()}>
         <Play aria-hidden className="size-4" /> Launch for me
       </button>
       {running && <p className="mt-2 text-xs text-muted">One server at a time. Stop the running one first.</p>}

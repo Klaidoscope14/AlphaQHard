@@ -6,10 +6,14 @@
 
 import { every, read } from "@/lib/live";
 import Link from "next/link";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useState } from "react";
 import { Activity, CircleCheck, CircleStop, Info, PauseCircle, Play, Repeat, TriangleAlert, Unplug, type LucideIcon } from "lucide-react";
 import { type Alert, type Decision, postJSON } from "@/lib/types";
 import { alertText } from "@/lib/format";
+import { alertHref, spikeFacts } from "@/lib/alerts";
+import { pageOf } from "@/lib/pages";
+import Pager from "@/components/Pager";
 import { OPEN_HOLD_EVENT } from "@/components/HoldDialog";
 import { openSwitch } from "@/components/SwitchModelDialog";
 import { useAdmin } from "@/components/Me";
@@ -17,6 +21,8 @@ import { ErrorText, Unavailable } from "@/components/ui";
 import { ago } from "@/lib/poll";
 
 const HOUR = 3600_000;
+const PAGE = 10;
+const NEWEST = 100; // what /api/alerts/all reads
 const LOOP_FOR_MS = HOUR / 2; // a quiet loop has ended by itself
 const SPIKE_FOR_MS = 24 * HOUR;
 
@@ -36,6 +42,8 @@ const KIND: Record<string, { icon: LucideIcon; cls: string; says: string }> = {
 };
 
 function kindOf(a: Alert) {
+  if (a.kind === "spike" && a.extra && "ratio" in a.extra)
+    return { ...KIND.spike, says: a.extra.ratio ? `is spending ${a.extra.ratio.toFixed(1)} times its usual amount` : "has suddenly started spending" };
   if (a.kind === "decision") {
     const why = a.message.includes("(timeout)") ? " because nobody answered" : "";
     return a.message.includes("stopped")
@@ -95,23 +103,43 @@ const when = (ms: number) =>
 function Row({ a, urgent, onDismiss, children }: { a: Alert; urgent?: boolean; onDismiss?: () => void; children?: ReactNode }) {
   const k = kindOf(a);
   const Icon = k.icon;
+  const router = useRouter();
+  const href = alertHref(a);
+  const spike = a.kind === "spike" ? spikeFacts(a) : null;
+  // The whole row leads there for the mouse; the title is the link for the keyboard.
+  const go = (e: MouseEvent) => {
+    if (!(e.target as HTMLElement).closest("a, button") && !window.getSelection()?.toString()) router.push(href);
+  };
   // Most messages start with the app's name, which the title already has.
   const text = alertText(a.message.startsWith(a.app) ? a.message.slice(a.app.length).replace(/^:?\s+/, "") : a.message)
     // Settled since, so nothing waits any more.
     .replace(urgent ? "" : " New AI calls are waiting for an answer.", "");
   return (
-    <li className={`flex flex-wrap items-center gap-x-4 gap-y-2 ${urgent ? "p-5" : "px-5 py-3"} ${a.dismissed ? "opacity-70" : ""}`}>
+    <li onClick={go} className={`flex cursor-pointer flex-wrap items-center gap-x-4 hover:bg-surface-muted gap-y-2 ${urgent ? "p-5" : "px-5 py-3"} ${a.dismissed ? "opacity-70" : ""}`}>
       <Icon aria-hidden className={`size-5 shrink-0 self-start mt-0.5 ${k.cls}`} />
       <div className="min-w-56 flex-1">
         <p className={urgent ? "text-lg" : ""}>
-          <Link href={a.kind === "gpu" ? "/optimise" : `/apps/${encodeURIComponent(a.app)}`} className="font-medium break-all hover:underline">
-            {a.kind === "gpu" ? "Your GPU server" : a.app}
-          </Link>{" "}
-          {k.says}
+          <Link href={href} className="hover:underline">
+            <b className="font-medium break-all">{a.kind === "gpu" ? "Your GPU server" : a.app}</b> {k.says}
+          </Link>
         </p>
-        <p className="mt-0.5 text-sm text-muted">
-          {text.charAt(0).toUpperCase() + text.slice(1)} <span className="whitespace-nowrap">{when(a.ts_ms)}.</span>
-        </p>
+        {spike && spike.facts.length > 0 ? (
+          <>
+            <dl className="mt-1 flex flex-wrap gap-x-6 gap-y-1 text-sm tabular-nums">
+              {spike.facts.map(([name, value]) => (
+                <div key={name} className="flex gap-1.5">
+                  <dt className="text-muted">{name}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+            {spike.reason && <p className="mt-1 max-w-2xl text-sm text-muted">{spike.reason}</p>}
+          </>
+        ) : (
+          <p className="mt-0.5 max-w-2xl text-sm text-muted">
+            {text.charAt(0).toUpperCase() + text.slice(1)} <span className="whitespace-nowrap">{when(a.ts_ms)}.</span>
+          </p>
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {children}
@@ -137,19 +165,10 @@ function Answer({ a, admin }: { a: Alert; admin: boolean }) {
         {admin ? "Decide" : "See details"}
       </button>
     );
-  const [href, label] =
-    a.kind === "spike"
-      ? ["/overview#why", "See why"]
-      : a.kind === "loop"
-        ? ["/control", "Stop it on Control"]
-        : a.kind === "drift"
-          ? ["/connect", "Connect it again"]
-          : a.kind === "unpriced"
-            ? [`/settings?price=${encodeURIComponent(a.extra?.models?.[0] ?? "")}`, "Add the price"]
-            : [`/apps/${encodeURIComponent(a.app)}`, "Start it again"];
+  const label = { spike: "See why", loop: "Stop it on Control", drift: "Connect it again", unpriced: "Add the price" }[a.kind] ?? "Start it again";
   if (!admin && a.kind !== "spike") return null;
   return (
-    <Link href={href} className="btn btn-main">
+    <Link href={alertHref(a)} className="btn btn-main">
       {label}
     </Link>
   );
@@ -161,13 +180,14 @@ export default function AlertsPage() {
   const [waiting, setWaiting] = useState<Set<string>>(new Set());
   const [now, setNow] = useState(0);
   const [showDismissed, setShowDismissed] = useState(false);
+  const [page, setPage] = useState(1);
   const [failed, setFailed] = useState(false);
   const [actError, setActError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       const [b, d] = await Promise.all([
-        read("/api/alerts").then((r) => (r.ok ? r.json() : Promise.reject(new Error("unavailable")))),
+        read("/api/alerts/all", 5000).then((r) => (r.ok ? r.json() : Promise.reject(new Error("unavailable")))),
         read("/api/control/decisions").then((r) => (r.ok ? r.json() : Promise.reject(new Error("unavailable")))),
       ]);
       setAlerts(b.alerts ?? []);
@@ -181,7 +201,7 @@ export default function AlertsPage() {
   }, []);
 
   useEffect(() => {
-    return every(5000, load);
+    return every(10_000, load);
   }, [load]);
 
   async function dismiss(a: Alert) {
@@ -197,7 +217,9 @@ export default function AlertsPage() {
   const rest = all.filter((a) => !open.includes(a));
   const hidden = rest.filter((a) => a.dismissed).length;
   const days: { day: string; items: Alert[] }[] = [];
-  for (const a of rest.filter((x) => showDismissed || !x.dismissed)) {
+  const listed = rest.filter((x) => showDismissed || !x.dismissed);
+  const shown = pageOf(listed, page, PAGE);
+  for (const a of shown.items) {
     const day = dayLabel(a.ts_ms);
     if (days.at(-1)?.day !== day) days.push({ day, items: [] });
     days.at(-1)!.items.push(a);
@@ -247,7 +269,10 @@ export default function AlertsPage() {
                 </h2>
                 {hidden > 0 && (
                   <button
-                    onClick={() => setShowDismissed(!showDismissed)}
+                    onClick={() => {
+                      setShowDismissed(!showDismissed);
+                      setPage(1);
+                    }}
                     className="min-h-10 text-sm text-muted underline underline-offset-4 hover:text-foreground"
                   >
                     {showDismissed ? "Hide dismissed" : `Show ${hidden} dismissed`}
@@ -266,13 +291,18 @@ export default function AlertsPage() {
                           </button>
                         )}
                         {a.kind === "release_cost" && !a.dismissed && (
-                          <Link href="/control" className="btn">
+                          <Link href={alertHref(a)} className="btn">
                             Compare versions
                           </Link>
                         )}
                         {a.kind === "cost_test" && !a.dismissed && (
-                          <Link href="/optimise" className="btn">
+                          <Link href={alertHref(a)} className="btn">
                             See the result
+                          </Link>
+                        )}
+                        {a.kind === "spike" && !a.dismissed && (
+                          <Link href={alertHref(a)} className="btn">
+                            See why
                           </Link>
                         )}
                       </Row>
@@ -280,6 +310,8 @@ export default function AlertsPage() {
                   </ul>
                 </div>
               ))}
+              <Pager page={shown.page} size={PAGE} total={listed.length} onPage={setPage} what="alerts" />
+              {all.length >= NEWEST && <p className="mt-2 text-xs text-muted">These are your newest {NEWEST} alerts.</p>}
             </section>
           )}
         </>

@@ -43,6 +43,8 @@ export function alertText(msg: string): string {
     .replace(/\bday AI budget\b/g, "daily AI budget")
     .replace(/\bmonth AI budget\b/g, "monthly AI budget")
     .replace("New AI calls are on hold: continue or stop?", "New AI calls are waiting for an answer.")
+    // Older alerts: figures that only a statistician would miss.
+    .replace(/ \((?:likely|about) [^)]*%[^)]*\)/g, "")
     .replace(/\(timeout\)/g, "(nobody answered in time, so your default applied)")
     .replace(/\(you\)/g, "(by you)");
 }

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from strands import Agent, tool
 from strands.models.openai import OpenAIModel
 
-from . import clients, config
+from . import clients, config, plain
 from .attribution import DIMENSIONS, compare
 
 SYSTEM_PROMPT = """You are a cost analyst for AI applications. Find out why AI spend changed.
@@ -28,12 +28,17 @@ How to work:
 - Use top_requests to see what the most expensive requests look like, and budget_state if limits matter.
 - Every number you write must be copied from a tool result. Never calculate, estimate or invent numbers.
 - If a tool says within_normal_variation is true, say the change is within normal variation.
-- share_of_change_pct is each cause's part of all movement (rises and falls together); write money as plain decimals like $0.000058.
+- Give money per hour (the usd_per_hour fields), as plain decimals like $0.0035.
 
-Answer in at most 110 words, in this shape:
-Summary: one sentence.
-Causes: up to 3 bullets, each with its share of the change and its likely range.
-Next step: one sentence."""
+Write for someone who sees this page for the first time. Short sentences, everyday words.
+Do not write about shares, ranges, probabilities, windows, baselines or field names.
+
+Answer in at most 70 words, as exactly these three lines:
+What happened: one sentence with the spending now and before.
+Why: one sentence that names the app and version, and whether it made more calls or each call cost more.
+What to do: one sentence with one concrete step."""
+
+
 
 def _plain(v: float) -> str:
     """A float as a short plain decimal (never scientific notation)."""
@@ -81,12 +86,15 @@ class Investigation:
         c = compare(base, cur, dimension, baseline_minutes, current_minutes).to_dict()
         c["segments"] = c["segments"][:5]
         for s in c["segments"]:
+            s["baseline_usd_per_hour"], s["current_usd_per_hour"] = s["baseline_usd_per_min"] * 60, s["current_usd_per_min"] * 60
+            s["plain"] = plain.cause(s)
             s["current_vs_baseline_ratio"] = (
                 s["current_usd_per_min"] / s["baseline_usd_per_min"] if s["baseline_usd_per_min"] > 0 else None
             )
         c["current_vs_baseline_ratio"] = (
             c["current_usd_per_min"] / c["baseline_usd_per_min"] if c["baseline_usd_per_min"] > 0 else None
         )
+        c["baseline_usd_per_hour"], c["current_usd_per_hour"] = c["baseline_usd_per_min"] * 60, c["current_usd_per_min"] * 60
         c["filters"] = {k: v for k, v in filters.items() if v}
         return c
 
@@ -182,31 +190,7 @@ def unsupported_numbers(answer: str, sources: list[str]) -> list[str]:
 
 
 def calculated_summary(c: dict) -> str:
-    if c["current_requests"] == 0 and c["baseline_requests"] == 0:
-        return "No AI requests in either window."
-    pct = f" ({c['change_pct']:+.1f}%)" if c["change_pct"] is not None else ""
-    lines = [
-        f"Spend went from ${c['baseline_usd_per_min']:.6f} to ${c['current_usd_per_min']:.6f} per minute"
-        f"{pct}, likely change ${c['change_low_usd_per_min']:.6f} to ${c['change_high_usd_per_min']:.6f} per minute."
-    ]
-    if c["within_normal_variation"]:
-        lines.append("This is within normal variation.")
-    for s in c["segments"][:3]:
-        if abs(s["change_usd_per_min"]) < 1e-12:
-            continue
-        why = (
-            "more requests"
-            if s["current_requests_per_min"] > s["baseline_requests_per_min"] * 1.2
-            and s["current_usd_per_request"] <= s["baseline_usd_per_request"] * 1.2
-            else "pricier requests"
-            if s["current_usd_per_request"] > s["baseline_usd_per_request"] * 1.2
-            else "a mix of both"
-        )
-        lines.append(
-            f"{s['label']}: {s['share_of_change_pct']:.1f}% of the change "
-            f"(likely {s['share_low_pct']:.1f}% to {s['share_high_pct']:.1f}%), mostly {why}."
-        )
-    return " ".join(lines)
+    return " ".join(t for t in (plain.headline(c), plain.reason(c)) if t)
 
 
 # ---------- entry point ----------
@@ -219,14 +203,20 @@ def explain(
     end_ms: int | None = None,
     question: str = "Why did AI spend change?",
     use_ai: bool = True,
+    app: str = "",
 ) -> dict:
+    """Compares the minutes before `end_ms` with the minutes before those, for
+    one app or, without `app`, all of them together."""
     current_minutes = max(1, min(int(current_minutes), 24 * 60))
     baseline_minutes = max(1, min(int(baseline_minutes), 24 * 60))
     inv = Investigation(tenant, end_ms or int(time.time() * 1000), current_minutes, baseline_minutes)
-    breakdown = inv.compare("version", current_minutes, baseline_minutes, {})
+    breakdown = inv.compare("version", current_minutes, baseline_minutes, {"app": app})
     calculated = calculated_summary(breakdown)
     result = {
         "tenant": tenant,
+        "app": app,
+        "headline": plain.headline(breakdown),
+        "reason": plain.reason(breakdown),
         "current_minutes": current_minutes,
         "baseline_minutes": baseline_minutes,
         "end_ms": inv.end_ms,
@@ -257,6 +247,8 @@ def explain(
     )
     agent = Agent(model=model, tools=build_tools(inv), system_prompt=SYSTEM_PROMPT, callback_handler=None)
     window = f"The current window is the last {current_minutes} minutes; the baseline is the {baseline_minutes} minutes before it."
+    if app:
+        window += f" Look only at the app {json.dumps(app)}: pass it as the app filter."
     try:
         answer = str(agent(f"{question}\n{window}")).strip()
     except Exception as e:  # the page must work without the AI

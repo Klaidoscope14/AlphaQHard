@@ -82,7 +82,16 @@ export type Alert = {
   message: string;
   ts_ms: number;
   dismissed: boolean;
-  extra?: { suggestion?: Suggestion | null; decision_id?: string; loop_id?: string | null; models?: string[] };
+  extra?: { suggestion?: Suggestion | null; decision_id?: string; loop_id?: string | null; models?: string[] } & {
+    // On a spike. Older ones have no reason and no usual rate.
+    ratio?: number | null;
+    change_ms?: number;
+    current_usd_per_min?: number;
+    usual_usd_per_min?: number;
+    current_minutes?: number;
+    baseline_minutes?: number;
+    reason?: string;
+  };
 };
 
 export const NUSD = 1e9;

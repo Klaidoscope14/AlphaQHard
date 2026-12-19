@@ -9,6 +9,7 @@ import Fold from "@/components/Fold";
 import { ErrorText, Tag, type Tone, Unavailable } from "@/components/ui";
 import { ago, useAction, usePoll } from "@/lib/poll";
 import { postJSON, usd } from "@/lib/types";
+import { type Confidence, Sure } from "@/components/ReleaseTable";
 
 type Check = {
   version: string;
@@ -23,6 +24,7 @@ type Check = {
   low_pct: number | null;
   high_pct: number | null;
   reason: string;
+  confidence?: Confidence;
   conversation: {
     verdict: "dearer" | "cheaper" | "same";
     conversations: number;
@@ -38,7 +40,6 @@ type Check = {
 type Choice = { id: string; version: string; when: string; newer: boolean };
 type Choices = { current?: string; releases: Choice[]; why_none?: string };
 
-const NEEDED = 20;
 const TONE: Record<Check["verdict"], Tone> = { learning: "plain", dearer: "red", cheaper: "mint", same: "mint" };
 
 function signed(v: number): string {
@@ -112,7 +113,7 @@ export default function Releases() {
         ? "Nothing to compare until an app gets a second version"
         : "No new version costs more than the one before";
   return (
-    <Fold title="New versions of your apps" now={now} urgent={dearer.length > 0}>
+    <Fold id="releases" title="New versions of your apps" now={now} urgent={dearer.length > 0}>
       <p className="mb-4 max-w-2xl text-sm text-muted">
         Does the newest version cost more than the one before? We compare the cost of each AI call and each conversation.
       </p>
@@ -131,7 +132,7 @@ export default function Releases() {
                     ? "Measuring"
                     : c.verdict === "same"
                       ? "About the same"
-                      : `${signed(c.change_pct ?? 0)} per call`}
+                      : `${Math.abs(c.change_pct ?? 0).toFixed(0)}% ${c.verdict === "dearer" ? "more" : "less"} per call than ${c.previous}`}
                 </Tag>
               </div>
               <dl className="mt-3 grid grid-cols-2 gap-3">
@@ -150,11 +151,10 @@ export default function Releases() {
                 ))}
               </dl>
               <p className="mt-3 text-muted">
-                {c.verdict === "learning"
-                  ? `We need ${NEEDED} calls on each version to compare them.`
-                  : `Likely range: ${signed(c.low_pct ?? 0)} to ${signed(c.high_pct ?? 0)}.`}
-                {c.verdict !== "learning" && c.reason && ` Measured difference: ${c.reason}.`}
+                {c.verdict !== "learning" && `The true difference is most likely between ${signed(c.low_pct ?? 0)} and ${signed(c.high_pct ?? 0)}.`}
+                {c.verdict !== "learning" && c.reason && ` Main reason: ${c.reason}.`}
               </p>
+              {c.confidence && <Sure c={c.confidence} />}
               {c.conversation && (
                 <p className="mt-3 border-t border-line pt-3">
                   Per conversation:{" "}
@@ -162,8 +162,7 @@ export default function Releases() {
                     {c.conversation.verdict === "same" ? "About the same" : signed(c.conversation.change_pct)}
                   </Tag>{" "}
                   {usd(c.conversation.previous_usd)} before, {usd(c.conversation.usd)} now, with {c.conversation.previous_calls.toFixed(1)} calls
-                  before and {c.conversation.calls.toFixed(1)} now. Likely range: {signed(c.conversation.low_pct)} to{" "}
-                  {signed(c.conversation.high_pct)}.
+                  before and {c.conversation.calls.toFixed(1)} now.
                 </p>
               )}
               {admin && <RollBack app={app} />}

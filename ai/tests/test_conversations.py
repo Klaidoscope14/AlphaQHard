@@ -52,7 +52,7 @@ def test_more_calls_at_the_same_price_is_a_dearer_release():
     c = releases.check_all(ordered(*before, *after), NOW)["shop"]
     assert c.verdict == "same", "per request nothing changed"
     assert c.conversation.verdict == "dearer" and releases.dearer(c)
-    assert "more per conversation" in (text := releases.message("shop", c)) and "8.0 calls per conversation instead of 3.5" in text
+    assert "more per conversation" in (text := releases.message("shop", c)) and "8.0 calls per conversation, before 3.5" in text
 
 
 def test_too_few_conversations_give_no_verdict():

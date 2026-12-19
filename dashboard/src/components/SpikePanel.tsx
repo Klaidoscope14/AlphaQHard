@@ -102,7 +102,7 @@ export default function SpikePanel() {
               </p>
               {status === "spike" && (
                 <button
-                  onClick={() => window.dispatchEvent(new CustomEvent(EXPLAIN_EVENT))}
+                  onClick={() => window.dispatchEvent(new CustomEvent(EXPLAIN_EVENT, { detail: { app } }))}
                   className="mt-2 min-h-9 rounded-full border border-border-input px-4 text-xs font-medium hover:bg-surface-muted"
                 >
                   Why did it change?

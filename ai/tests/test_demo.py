@@ -1,6 +1,6 @@
 import pytest
 
-from ai import config, demo
+from ai import config, demo, detector
 from ai.conversations import group
 from ai.releases import check_all
 
@@ -33,7 +33,7 @@ def test_the_same_minute_is_always_the_same():
 
 def test_the_story_shows_up_in_the_data():
     events = [e for m in range(START - demo.RELEASE_MIN, START + demo.RELEASE_MIN) for e in demo.minute_events(m)]
-    assert 500 < len(events) < 6000
+    assert 500 < len(events) < detector.RELEASE_REQUESTS * 1.5
     assert max(e["loop"]["repeats"] for e in events if "loop" in e) >= 5
     rows = stored(events)
     now = rows[-1]["ts_ms"] + 3_600_000

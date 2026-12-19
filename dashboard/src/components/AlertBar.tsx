@@ -12,6 +12,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CircleStop, PauseCircle, Play, Repeat, Unplug, X } from "lucide-react";
 import { type Alert, type Decision, postJSON } from "@/lib/types";
 import { alertText } from "@/lib/format";
+import { alertHref } from "@/lib/alerts";
 import { OPEN_HOLD_EVENT } from "@/components/HoldDialog";
 import { useAdmin } from "@/components/Me";
 
@@ -127,7 +128,9 @@ export default function AlertBar() {
         <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-hold/40 bg-hold-subtle px-3 py-2 text-sm">
           <PauseCircle aria-hidden className="size-4 shrink-0 text-hold" />
           <span className="min-w-48 flex-1">
-            <b>{a.app}</b> used up its budget. New AI calls are waiting for {admin ? "your answer" : "an admin to answer"}.
+            <Link href={alertHref(a)} className="hover:underline">
+              <b>{a.app}</b> used up its budget. New AI calls are waiting for {admin ? "your answer" : "an admin to answer"}.
+            </Link>
           </span>
           <button
             onClick={() => window.dispatchEvent(new CustomEvent(OPEN_HOLD_EVENT, { detail: a.extra?.decision_id }))}
@@ -141,9 +144,13 @@ export default function AlertBar() {
         <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-warning/40 bg-warning-subtle px-3 py-2 text-sm">
           <Repeat aria-hidden className="size-4 shrink-0 text-warning" />
           <span className="min-w-48 flex-1">
-            {confirming === a.id
-              ? "Stop this loop? The agent's next repeated call gets an error instead of an answer, so it can't keep spending."
-              : alertText(a.message)}
+            {confirming === a.id ? (
+              "Stop this loop? The agent's next repeated call gets an error instead of an answer, so it can't keep spending."
+            ) : (
+              <Link href={alertHref(a)} className="hover:underline">
+                {alertText(a.message)}
+              </Link>
+            )}
           </span>
           {admin && a.extra?.loop_id && confirming !== a.id && (
             <button onClick={() => setConfirming(a.id)} className={secondary}>
@@ -169,7 +176,11 @@ export default function AlertBar() {
       {drifts.map((a) => (
         <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-critical/40 bg-critical-subtle px-3 py-2 text-sm">
           <Unplug aria-hidden className="size-4 shrink-0 text-critical" />
-          <span className="min-w-48 flex-1">{alertText(a.message)}</span>
+          <span className="min-w-48 flex-1">
+            <Link href={alertHref(a)} className="hover:underline">
+              {alertText(a.message)}
+            </Link>
+          </span>
           {admin && (
             <Link href="/connect" className={primary}>
               Open Connect
@@ -194,8 +205,10 @@ export default function AlertBar() {
               <Play aria-hidden className="size-4 shrink-0 text-success" />
             )}
             <span className="min-w-48 flex-1">
-              Nobody answered in time, so your default ran: <b>{a.app}</b>{" "}
-              {stopped ? "is stopped. Its AI calls now get a budget error." : "continues with a 50% higher limit."}
+              <Link href={alertHref(a)} className="hover:underline">
+                Nobody answered in time, so your default ran: <b>{a.app}</b>{" "}
+                {stopped ? "is stopped. Its AI calls now get a budget error." : "continues with a 50% higher limit."}
+              </Link>
             </span>
             {stopped && admin && (
               <Link href={`/apps/${encodeURIComponent(a.app)}`} className={primary}>

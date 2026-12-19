@@ -8,17 +8,22 @@ versions; we only call a release dearer (or cheaper) when the whole range says s
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import asdict, dataclass
 
 import numpy as np
 
 from . import conversations
+from .plain import money
 
 # Label of the calls our proxy copies for cost tests; not a release.
 TEST_VERSION = "cost-test"
 ENOUGH = 20  # requests needed on each side
 NOTABLE_PCT = 5.0  # smaller changes are reported as "about the same"
+A_DAY_MS = 86_400_000
+WIDE_PCT = 40.0  # a likely range wider than this says little
+KEEP = 12  # releases of one app to show
 BOOTSTRAP = 1000
 SEED = 7  # fixed, so the same data always gives the same range
 
@@ -164,27 +169,104 @@ def reason(c: ReleaseCheck) -> str:
     return " and ".join(parts)
 
 
-def message(app: str, c: ReleaseCheck) -> str:
+def confidence(calls: int, previous_calls: int, live_ms: float, low: float | None, high: float | None) -> dict:
+    """How far to trust a comparison, and why not further."""
+    if calls < ENOUGH or previous_calls < ENOUGH:
+        few = min(calls, previous_calls)
+        return {"level": "early", "why": f"Only {few} {'call' if few == 1 else 'calls'} measured on one side. We compare from {ENOUGH}."}
+    if live_ms < A_DAY_MS:
+        hours = live_ms / 3_600_000
+        age = "less than an hour" if hours < 1 else "1 hour" if hours < 1.5 else f"{hours:.0f} hours"
+        return {"level": "low", "why": f"In use for {age} so far. Busy and quiet hours can differ, so look again after a full day."}
+    if low is None or high is None or high - low > WIDE_PCT:
+        return {"level": "low", "why": "The cost differs a lot from call to call, so the true figure could be some way off."}
+    return {"level": "good", "why": "Measured over at least a full day, on enough calls."}
+
+
+def confidence_of(c: ReleaseCheck, now_ms: int) -> dict:
+    return confidence(c.requests, c.previous_requests, now_ms - c.since_ms, c.low_pct, c.high_pct)
+
+
+def _stats(version: str, rows: list[dict]) -> dict:
+    costs = np.array([r["cost_usd"] for r in rows])
+    return {
+        "version": version,
+        "first_ms": rows[0]["ts_ms"],
+        "last_ms": rows[-1]["ts_ms"],
+        "calls": len(rows),
+        "usd_per_call": float(costs.mean()),
+        "sd_usd": float(costs.std(ddof=1)) if len(rows) > 1 else 0.0,
+        "input_tokens": _mean(rows, "input_tokens"),
+        "output_tokens": _mean(rows, "output_tokens"),
+    }
+
+
+def _against(new: dict, old: dict) -> dict:
+    """The cost of a call in one release against the one before, with a 95% range."""
+    out = {"previous": old["version"], "previous_usd_per_call": old["usd_per_call"], "verdict": "learning", "change_pct": None, "low_pct": None, "high_pct": None}
+    if min(new["calls"], old["calls"]) >= ENOUGH and new["usd_per_call"] > 0 and old["usd_per_call"] > 0:
+        ratio = new["usd_per_call"] / old["usd_per_call"]
+        # The spread of both averages, on a log scale because it is a ratio.
+        error = math.sqrt(sum(r["sd_usd"] ** 2 / r["calls"] / r["usd_per_call"] ** 2 for r in (new, old)))
+        low, high = (100 * (ratio * math.exp(sign * 1.96 * error) - 1) for sign in (-1, 1))
+        verdict = "dearer" if low > NOTABLE_PCT else "cheaper" if high < -NOTABLE_PCT else "same"
+        out |= {"verdict": verdict, "change_pct": 100 * (ratio - 1), "low_pct": low, "high_pct": high}
+    out["confidence"] = confidence(new["calls"], old["calls"], new["last_ms"] - new["first_ms"], out["low_pct"], out["high_pct"])
+    return out
+
+
+def history(reqs: list[dict], saved: list[dict] | None = None) -> list[dict]:
+    """One app's releases, newest first, each over its whole life and against
+    the one before it. `saved` is the last answer: it still knows releases
+    whose calls are no longer in `reqs`."""
+    by: dict[str, list[dict]] = {}
+    for r in filter(_usable, reqs):
+        by.setdefault(r["version"], []).append(r)
+    live = max(by, key=lambda v: by[v][-1]["ts_ms"]) if by else None
+    all_ = {r["version"]: r for r in saved or []}
+    for version, rows in by.items():
+        new, was = _stats(version, rows), all_.get(version)
+        if was:
+            first, last = min(was["first_ms"], new["first_ms"]), max(was["last_ms"], new["last_ms"])
+            # An old release's calls leave one by one: keep the fuller figures.
+            if version != live and was["calls"] > new["calls"]:
+                new = {k: was[k] for k in new}
+            new |= {"first_ms": first, "last_ms": last}
+        all_[version] = new
+    order = sorted(all_.values(), key=lambda r: r["first_ms"])[-KEEP:]
+    out = []
+    for i, r in enumerate(order):
+        plain = {k: r[k] for k in ("version", "first_ms", "last_ms", "calls", "usd_per_call", "sd_usd", "input_tokens", "output_tokens")}
+        out.append({**plain, "against": _against(r, order[i - 1]) if i else None, "live": r["version"] == live})
+    return out[::-1]
+
+
+def message(app: str, c: ReleaseCheck, now_ms: int | None = None) -> str:
     talk = c.conversation
     if talk and talk.verdict == "dearer":
         what = (
-            f"{app} {c.version} costs {talk.change_pct:.0f}% more per conversation than {c.previous} "
-            f"(likely {talk.low_pct:.0f}% to {talk.high_pct:.0f}%, {talk.conversations} conversations measured)."
+            f"{app} {c.version} costs {talk.change_pct:.0f}% more per conversation than {c.previous}: "
+            f"{money(talk.usd)} instead of {money(talk.previous_usd)}."
         )
         if talk.calls >= talk.previous_calls * 1.1:
-            what += f" Agents now make {talk.calls:.1f} calls per conversation instead of {talk.previous_calls:.1f}."
+            what += f" It now makes {talk.calls:.1f} calls per conversation, before {talk.previous_calls:.1f}."
     else:
         what = (
-            f"{app} {c.version} costs {c.change_pct:.0f}% more per request than {c.previous} "
-            f"(likely {c.low_pct:.0f}% to {c.high_pct:.0f}%, {c.requests} requests measured)."
+            f"{app} {c.version} costs {c.change_pct:.0f}% more per call than {c.previous}: "
+            f"{money(c.usd_per_request)} instead of {money(c.previous_usd_per_request)}."
         )
     why = reason(c)
-    return what + (f" Main difference: {why}." if why else "") + " You can roll back on the Control page."
+    sure = confidence_of(c, now_ms if now_ms is not None else int(time.time() * 1000))
+    return what + (f" Main reason: {why}." if why else "") + (f" {sure['why']}" if sure["level"] != "good" else "")
 
 
-def check_all(requests: list[dict], now_ms: int | None = None) -> dict[str, ReleaseCheck]:
+def by_app(requests: list[dict]) -> dict[str, list[dict]]:
     apps: dict[str, list[dict]] = {}
     for r in requests:
         apps.setdefault(r["app"], []).append(r)
-    found = {app: check_app(rows, now_ms) for app, rows in apps.items()}
+    return apps
+
+
+def check_all(requests: list[dict], now_ms: int | None = None) -> dict[str, ReleaseCheck]:
+    found = {app: check_app(rows, now_ms) for app, rows in by_app(requests).items()}
     return {app: c for app, c in found.items() if c}

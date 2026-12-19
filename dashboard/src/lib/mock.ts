@@ -93,10 +93,48 @@ function store(): Store {
         app: "gift-shop-python",
         level: "info",
         kind: "spike",
-        message: "gift-shop-python spends 4.3× its usual rate since 12 min ago. Likely cause: release v2.4 sends ~3,400 input tokens per call, up from ~900.",
+        message: "gift-shop-python is spending 4.3 times its usual amount: $2.64 an hour instead of $0.61, for 12 minutes now. Main reason: gift-shop-python v2.4 pays 3.8 times as much for each call ($0.00098, before $0.00026).",
         ts_ms: now - 9 * MIN,
         dismissed: false,
+        extra: {
+          ratio: 4.3,
+          change_ms: now - 21 * MIN,
+          current_usd_per_min: 0.044,
+          usual_usd_per_min: 0.0102,
+          current_minutes: 12,
+          baseline_minutes: 60,
+          reason: "Main reason: gift-shop-python v2.4 pays 3.8 times as much for each call ($0.00098, before $0.00026).",
+        },
       },
+      {
+        id: "al-release",
+        app: "gift-shop-python",
+        level: "warning",
+        kind: "release_cost",
+        message: "gift-shop-python v2.4 costs 277% more per call than v2.3: $0.00098 instead of $0.00026. Main reason: prompts are 278% longer. In use for 5 hours so far. Busy and quiet hours can differ, so look again after a full day.",
+        ts_ms: now - 40 * MIN,
+        dismissed: false,
+      },
+      {
+        // As alerts looked before: one long paragraph.
+        id: "al-old-spike",
+        app: "image-tagger",
+        level: "warning",
+        kind: "spike",
+        message: "Spike in image-tagger: spending from near zero for 9 minutes (100% probability the pattern changed around 15:22). Spend went from $0.0021 to $0.00044 per minute (-79.4%), likely change $-0.001857 to $-0.001535 per minute. support-bot v1.9: -66.4% of the change (likely -72.7% to -59.7%), mostly a mix of both.",
+        ts_ms: now - 26 * 60 * MIN,
+        dismissed: false,
+        extra: { ratio: null, change_ms: now - 26 * 60 * MIN - 9 * MIN, current_usd_per_min: 0.00044 },
+      },
+      ...Array.from({ length: 24 }, (_, i) => ({
+        id: `al-past-${i}`,
+        app: ["support-bot", "gift-shop-python", "image-tagger"][i % 3],
+        level: "info" as const,
+        kind: ["spike_over", "budget_warning", "cost_test", "released"][i % 4],
+        message: ["Spending is back within its expected range.", "Has used 80% of its $5.00 daily budget.", "The cost test is finished: 20 of 20 calls measured.", "AI calls go through again."][i % 4],
+        ts_ms: now - (28 + i * 5) * 60 * MIN,
+        dismissed: false,
+      })),
     ],
     connection: null,
     gpu: null,
@@ -325,50 +363,103 @@ function anomaly() {
   return { apps: out };
 }
 
-function explain() {
+/** The same answer for every window: enough to see every part of the panel. */
+function explain(asked: { app?: string; current_minutes?: number; baseline_minutes?: number; end_ms?: number; use_ai?: boolean }) {
+  const all = [
+    {
+      label: "gift-shop-python v2.4",
+      plain: "pays 3.8 times as much for each call ($0.00098, before $0.00026)",
+      baseline_usd_per_min: 0.012,
+      current_usd_per_min: 0.044,
+      change_usd_per_min: 0.032,
+      share_of_change_pct: 86.2,
+      share_low_pct: 79.1,
+      share_high_pct: 91.4,
+      baseline_requests_per_min: 46.2,
+      current_requests_per_min: 44.9,
+      baseline_usd_per_request: 0.00026,
+      current_usd_per_request: 0.00098,
+    },
+    {
+      label: "support-bot v1.9",
+      plain: "makes more calls (2,502 an hour, before 1,806)",
+      baseline_usd_per_min: 0.009,
+      current_usd_per_min: 0.013,
+      change_usd_per_min: 0.004,
+      share_of_change_pct: 10.8,
+      share_low_pct: 6.2,
+      share_high_pct: 17.9,
+      baseline_requests_per_min: 30.1,
+      current_requests_per_min: 41.7,
+      baseline_usd_per_request: 0.0003,
+      current_usd_per_request: 0.00031,
+    },
+    {
+      label: "image-tagger v3.1",
+      plain: "makes fewer calls (120 an hour, before 186)",
+      baseline_usd_per_min: 0.003,
+      current_usd_per_min: 0.0019,
+      change_usd_per_min: -0.0011,
+      share_of_change_pct: -3.0,
+      share_low_pct: -4.1,
+      share_high_pct: -1.9,
+      baseline_requests_per_min: 3.1,
+      current_requests_per_min: 2,
+      baseline_usd_per_request: 0.00097,
+      current_usd_per_request: 0.00095,
+    },
+  ];
+  const segments = all.filter((x) => !asked.app || x.label.startsWith(`${asked.app} `));
+  const sum = (key: "baseline_usd_per_min" | "current_usd_per_min") => segments.reduce((t, x) => t + x[key], 0);
+  const [was, now] = [sum("baseline_usd_per_min"), sum("current_usd_per_min")];
+  const times = now >= 2 * was ? `is ${(now / was).toFixed(1)} times what it was` : `went ${now > was ? "up" : "down"} ${Math.abs(100 * (now / was - 1)).toFixed(0)}%`;
+  const figures = `$${(now * 60).toFixed(2)} an hour now, $${(was * 60).toFixed(2)} an hour before`;
   return {
-    current_minutes: 60,
-    baseline_minutes: 60,
+    app: asked.app ?? "",
+    headline: `Spending ${times}: ${figures}.`,
+    current_minutes: asked.current_minutes ?? 60,
+    baseline_minutes: asked.baseline_minutes ?? 60,
+    end_ms: asked.end_ms ?? Date.now(),
     ai_summary:
-      "Spend rose from $0.024/min to $0.061/min (+154%) in the last hour. 86% of the increase comes from gift-shop-python v2.4: its requests per minute stayed about the same, but cost per request went from $0.00026 to $0.00098 because prompts grew from about 900 to 3,400 input tokens after the v2.4 release.",
+      asked.use_ai === false
+        ? null
+        : `What happened: Spending went from $${(was * 60).toFixed(2)} to $${(now * 60).toFixed(2)} an hour.\nWhy: ${segments[0]?.label} ${segments[0]?.plain}.\nWhat to do: Compare this version with the one before it, and go back if the extra cost was not planned.`,
     ai_checked: true,
     ai_note: null,
-    calculated_summary:
-      "Cost per minute rose 154% (from $0.024 to $0.061). gift-shop-python v2.4 accounts for 86% of the change (likely 79–91%).",
-    tool_calls: ["get_cost_breakdown", "get_version_history", "get_token_stats"],
-    breakdown: {
-      baseline_usd_per_min: 0.024,
-      current_usd_per_min: 0.061,
-      change_pct: 154,
-      within_normal_variation: false,
-      segments: [
-        {
-          label: "gift-shop-python v2.4",
-          baseline_usd_per_min: 0.012,
-          current_usd_per_min: 0.044,
-          change_usd_per_min: 0.032,
-          share_of_change_pct: 86.2,
-          share_low_pct: 79.1,
-          share_high_pct: 91.4,
-          baseline_requests_per_min: 46.2,
-          current_requests_per_min: 44.9,
-          baseline_usd_per_request: 0.00026,
-          current_usd_per_request: 0.00098,
-        },
-        {
-          label: "support-bot v1.9",
-          baseline_usd_per_min: 0.009,
-          current_usd_per_min: 0.013,
-          change_usd_per_min: 0.004,
-          share_of_change_pct: 11.4,
-          share_low_pct: 6.2,
-          share_high_pct: 17.9,
-          baseline_requests_per_min: 30.1,
-          current_requests_per_min: 41.7,
-          baseline_usd_per_request: 0.0003,
-          current_usd_per_request: 0.00031,
-        },
+    breakdown: { baseline_usd_per_min: was, current_usd_per_min: now, change_usd_per_min: now - was, within_normal_variation: false, segments },
+  };
+}
+
+function releases() {
+  const H = 3_600_000;
+  const now = Date.now();
+  const release = (version: string, from: number, to: number, calls: number, usd_per_call: number, input_tokens: number, output_tokens: number) => ({
+    version, first_ms: now - from * H, last_ms: now - to * H, calls, usd_per_call, input_tokens, output_tokens, live: to === 0,
+  });
+  const shop = [release("v2.4", 5, 0, 13_200, 0.00098, 3400, 310), release("v2.3", 80, 5, 61_400, 0.00026, 900, 300), release("v2.2", 200, 80, 90_100, 0.00031, 1100, 320)];
+  const bot = [release("v1.9", 3, 0, 12, 0.00031, 820, 210), release("v1.8", 170, 3, 30_800, 0.0003, 800, 205)];
+  const good = { level: "good", why: "Measured over at least a full day, on enough calls." };
+  const against = (previous: string, previous_usd_per_call: number, verdict: string, pct: [number, number, number] | null, confidence: object) => ({
+    previous, previous_usd_per_call, verdict, change_pct: pct?.[0] ?? null, low_pct: pct?.[1] ?? null, high_pct: pct?.[2] ?? null, confidence,
+  });
+  const young = { level: "low", why: "In use for 5 hours so far. Busy and quiet hours can differ, so look again after a full day." };
+  return {
+    history: {
+      "gift-shop-python": [
+        { ...shop[0], against: against("v2.3", 0.00026, "dearer", [277, 268, 286], young) },
+        { ...shop[1], against: against("v2.2", 0.00031, "cheaper", [-16, -18, -14], good) },
+        { ...shop[2], against: null },
       ],
+      "support-bot": [
+        { ...bot[0], against: against("v1.8", 0.0003, "learning", null, { level: "early", why: "Only 12 calls measured on one side. We compare from 20." }) },
+        { ...bot[1], against: null },
+      ],
+    },
+    apps: {
+      "gift-shop-python": {
+        version: "v2.4", previous: "v2.3", verdict: "dearer", since_ms: now - 5 * H, requests: 13_200, previous_requests: 61_400, usd_per_request: 0.00098,
+        previous_usd_per_request: 0.00026, change_pct: 277, low_pct: 268, high_pct: 286, reason: "prompts are 278% longer", confidence: young, conversation: null,
+      },
     },
   };
 }
@@ -422,10 +513,22 @@ function gpus() {
   return {
     region: "ap-south-1",
     cards: [
-      { instance_type: "g4dn.xlarge", gpus: 1, gpu_memory: "16 GB", vcpus: 4, memory: "16 GiB", usd_per_hour: 0.579, usd_per_month: 423, quota_group: "G and VT" },
-      { instance_type: "g6.xlarge", gpus: 1, gpu_memory: "24 GB", vcpus: 4, memory: "16 GiB", usd_per_hour: 0.98, usd_per_month: 715, quota_group: "G and VT" },
-      { instance_type: "g5.xlarge", gpus: 1, gpu_memory: "24 GB", vcpus: 4, memory: "16 GiB", usd_per_hour: 1.21, usd_per_month: 883, quota_group: "G and VT" },
-      { instance_type: "g6e.xlarge", gpus: 1, gpu_memory: "48 GB", vcpus: 4, memory: "32 GiB", usd_per_hour: 2.24, usd_per_month: 1635, quota_group: "G and VT" },
+      { instance_type: "g6f.large", gpus: 0.125, gpu_memory: "3 GB", vcpus: 2, memory: "", usd_per_hour: 0.243, usd_per_month: 177, quota_group: "G and VT" },
+      { instance_type: "g6f.xlarge", gpus: 0.125, gpu_memory: "3 GB", vcpus: 4, memory: "", usd_per_hour: 0.285, usd_per_month: 208, quota_group: "G and VT" },
+      { instance_type: "g6f.2xlarge", gpus: 0.25, gpu_memory: "6 GB", vcpus: 8, memory: "", usd_per_hour: 0.57, usd_per_month: 416, quota_group: "G and VT" },
+      { instance_type: "g4dn.xlarge", gpus: 1, gpu_memory: "16 GB", vcpus: 4, memory: "", usd_per_hour: 0.579, usd_per_month: 423, quota_group: "G and VT" },
+      { instance_type: "g4dn.2xlarge", gpus: 1, gpu_memory: "16 GB", vcpus: 8, memory: "", usd_per_hour: 0.828, usd_per_month: 604, quota_group: "G and VT" },
+      { instance_type: "g6.xlarge", gpus: 1, gpu_memory: "24 GB", vcpus: 4, memory: "", usd_per_hour: 0.966, usd_per_month: 705, quota_group: "G and VT" },
+      { instance_type: "g6.2xlarge", gpus: 1, gpu_memory: "24 GB", vcpus: 8, memory: "", usd_per_hour: 1.174, usd_per_month: 857, quota_group: "G and VT" },
+      { instance_type: "g5.xlarge", gpus: 1, gpu_memory: "24 GB", vcpus: 4, memory: "", usd_per_hour: 1.208, usd_per_month: 882, quota_group: "G and VT" },
+      { instance_type: "g4dn.4xlarge", gpus: 1, gpu_memory: "16 GB", vcpus: 16, memory: "", usd_per_hour: 1.325, usd_per_month: 967, quota_group: "G and VT" },
+      { instance_type: "g5.2xlarge", gpus: 1, gpu_memory: "24 GB", vcpus: 8, memory: "", usd_per_hour: 1.455, usd_per_month: 1062, quota_group: "G and VT" },
+      { instance_type: "p2.xlarge", gpus: 1, gpu_memory: "NA", vcpus: 4, memory: "", usd_per_hour: 1.718, usd_per_month: 1254, quota_group: "P" },
+      { instance_type: "g6e.xlarge", gpus: 1, gpu_memory: "48 GB", vcpus: 4, memory: "", usd_per_hour: 2.235, usd_per_month: 1632, quota_group: "G and VT" },
+      { instance_type: "g7e.2xlarge", gpus: 1, gpu_memory: "96 GB", vcpus: 8, memory: "", usd_per_hour: 5.493, usd_per_month: 4010, quota_group: "G and VT" },
+      { instance_type: "g6.12xlarge", gpus: 4, gpu_memory: "96 GB", vcpus: 48, memory: "", usd_per_hour: 5.526, usd_per_month: 4034, quota_group: "G and VT" },
+      { instance_type: "p4d.24xlarge", gpus: 8, gpu_memory: "320 GB HBM2", vcpus: 96, memory: "", usd_per_hour: 26.34, usd_per_month: 19228, quota_group: "P" },
+      { instance_type: "p5en.48xlarge", gpus: 8, gpu_memory: "141 GB HBM3e", vcpus: 192, memory: "", usd_per_hour: 75.96, usd_per_month: 55451, quota_group: "P" },
     ],
     warning: "Sample data: prices are illustrative.",
     self_host: { model: MODELS[1], verdict: "", reason: "Sample data: no comparison for these models." },
@@ -535,7 +638,7 @@ export async function mockResponse(url: string, init: RequestInit = {}): Promise
       return json(anomaly());
     case "/v1/explain":
       await new Promise((r) => setTimeout(r, 1200));
-      return json(explain());
+      return json(explain(body));
     case "/v1/detection/settings":
       if (method === "PUT") {
         s.detection[body.app ?? "*"] = { wait_minutes: body.wait_minutes, min_usd_per_min: body.min_usd_per_min };
@@ -656,7 +759,7 @@ export async function mockResponse(url: string, init: RequestInit = {}): Promise
     case "/v1/loops/stop":
       return json({ ok: true });
     case "/v1/releases":
-      return json({ apps: {} });
+      return json(releases());
     case "/v1/tests":
       if (method === "POST") return json({ ok: true });
       return json({ tests: [] });
