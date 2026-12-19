@@ -2,7 +2,22 @@
 
 **Status, 19 Dec 2026:** step 1 is built. Steps 2 and 3 are planned.
 
-**Tested:** against a stand-in cluster (finding apps, every reason a cluster stays closed, adding and removing the line), and our sign-in to a cluster against real AWS, which accepted it for the right cluster name and refused it for another. **Not tested yet:** a real EKS cluster.
+**Tested on a real EKS cluster** in Mumbai on 19 Dec 2026, with our platform in one AWS account and the cluster in another:
+
+| Check | Result |
+|---|---|
+| Cluster still being created | Shown as not ready |
+| Before anyone lets us in | Shown as closed, with the two commands |
+| After running exactly those commands | Open within about 15 seconds. Both AI apps found, in two namespaces; the app without AI not marked as likely |
+| Our role tries to list or read Secrets, change or delete a Deployment, start a pod | Refused each time (HTTP 403) |
+| "Check now" before the line is there, and after | Refused with the reason, then connected |
+| The line is removed again | Noticed: the app counts as disconnected |
+| Access limited to the `live` namespace | Only the apps in `live` are listed |
+| Time to look into the cluster | 1 to 2 seconds |
+
+The cluster had no servers and existed for about 10 minutes. The test deleted it and its roles.
+
+**Not tested yet:** an AI call made from inside Kubernetes through our proxy, clusters with a private address, and clusters on the old way of access.
 
 ## In short
 
@@ -53,7 +68,7 @@ They deploy it the way they always do and press "I've added it, check now". We l
 
 **Known limits:** 20 clusters and 500 apps in each; the same app and namespace in two clusters count as one app (as with ECS); the version in the line stays as written until the owner changes it.
 
-**Still to do:** try it on a real test cluster with three apps, one of them without AI. The two AI apps are found, the copied line makes their cost appear, and our role is refused when it tries to change anything or read a Secret.
+**Still to do:** an AI call from an app on EKS, through the proxy, with its cost on the dashboard.
 
 ## Step 2: connect with a click
 

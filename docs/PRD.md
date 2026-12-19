@@ -135,7 +135,7 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 | Sign-up and sign-in with the new pages | Not tested on AWS yet |
 | Connecting an app, then a real AI call through the proxy in Lambda | Not tested on AWS yet |
 | Continue with Google | Set up on 19 Dec, not tested on AWS yet |
-| Finding apps on a real EKS cluster | Not tested yet |
+| Finding apps on a real EKS cluster, and checking the line the owner adds | Tested between two accounts (`plans/kubernetes.md`) |
 | Agent on Bedrock AgentCore | Built, switched off: a new AWS account has a limit of 0. The AI service runs the same agent instead |
 
 | Feature | Built | Planned |
@@ -149,7 +149,7 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 | F7 Cost check before switching | Yes, on live calls, with a likely range; after a switch, shows what it really saved | |
 | F8 Savings ideas | Cheaper models worth testing, then the measured saving; notes on long answers, caching and cut-off answers | Flex and Batch prices; a model per request type; recommendation agent |
 | F9 GPU | Prices, the connected account's own limit, self-host break-even from a published speed test; **Launch for me** for one small server (g4dn.xlarge), 3 hours at most | Larger servers, Spot prices, stop when idle, installing a model |
-| F10 App discovery | Lambda and ECS, connected with a click; EKS: finds the apps and checks the line the owner adds (not tried on a real cluster yet) | Connecting on EKS with a click (`plans/kubernetes.md`) |
+| F10 App discovery | Lambda and ECS, connected with a click; EKS: finds the apps and checks the line the owner adds (tested on a real cluster) | Connecting on EKS with a click (`plans/kubernetes.md`) |
 | F11 Notifications | Dashboard, Slack, email | Teams |
 | F12 Accounts | Open sign-up with email or Google, a workspace each, separate customers, team invites, admin and viewer roles, a key per customer | Organisations with several teams |
 | Providers | Hive, OpenAI and any OpenAI-compatible address | Bedrock and Anthropic request formats |
