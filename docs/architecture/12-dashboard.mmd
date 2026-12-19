@@ -16,7 +16,6 @@ flowchart LR
   end
 
   SRV -->|"private network"| SVC["Our services"]
-  STAT["Status page<br/>planned"]:::planned
+  STAT["Status page<br/>Lightsail, another region"]
   VISIT -.-> STAT
 
-  classDef planned stroke-dasharray: 5 5,opacity:0.6

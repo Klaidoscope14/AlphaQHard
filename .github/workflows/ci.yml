@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        module: [services/go/kit, services/go/control, services/go/notification, services/go/optimisation, services/go/account]
+        module: [services/go/kit, services/go/control, services/go/notification, services/go/optimisation, services/go/account, services/go/status]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6

@@ -14,6 +14,7 @@ Everything on AWS, written as code with AWS CDK in Go.
 | `make deploy` | Deploys to the AWS account you are signed in to. Costs money |
 | `make redeploy` | Updates the demo account, after checking it is the one named in `.env` (`AQ_ACCOUNT`) |
 | `make status` | Shows what is running there |
+| `make status-page` | Puts the public status page on Lightsail ($5 a month) |
 | `make destroy` | Removes everything |
 
 Settings such as `COPIES`, `AGENTCORE` and `ALERT_EMAIL` are explained at the top of `scripts/deploy.sh`. How the parts fit together: [13-infrastructure.mmd](../docs/architecture/13-infrastructure.mmd).

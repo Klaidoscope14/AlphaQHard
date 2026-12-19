@@ -1,0 +1,35 @@
+# Runs the sample shop apps on your own machine with AWS SAM CLI, the way they
+# run on AWS Lambda. Nothing is deployed from here (infra/demo does that).
+#   make sam-demo            both apps, their AI calls through the local Arthos
+#   sam local invoke GiftShopPython --template samples/template.yaml
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Arthos sample shop apps, for running locally
+
+Globals:
+  Function:
+    Architectures: [arm64]
+    Timeout: 360 # at a budget limit a call can wait 5 minutes for an answer
+    Environment:
+      Variables:
+        # SAM fills these in from your shell. The second one is the only
+        # setting Arthos changes when it connects an app.
+        HIVE_API_KEY: ""
+        OPENAI_BASE_URL: https://api-cdn.thehive.ai/api/v3
+
+Resources:
+  GiftShopPython:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.13
+      Handler: handler.handler
+      CodeUri: lambda-python/
+      MemorySize: 256
+
+  GiftShopJava:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: java21
+      Handler: GiftShop::handleRequest
+      CodeUri: lambda-java/build/gift-shop.jar
+      MemorySize: 512

@@ -6,6 +6,8 @@ flowchart LR
     COR["Corretto<br/>sample Java app through the proxy"]
     E2E["make e2e<br/>whole platform, fake AI provider,<br/>kills the active copies"]
     LOAD["Load tests<br/>made-up customers and spikes"]
+    SAM["make sam-demo<br/>sample Lambda apps with SAM CLI"]
+    LSTK["make localstack-test<br/>Connect, on a pretend AWS"]
   end
 
   subgraph CI["GITHUB ACTIONS - every push"]

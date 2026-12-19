@@ -2,7 +2,9 @@
 
 // The canvas behind the public pages. It is part of the layout, so the machine
 // stays while pages change. The 3D code loads after the page is readable; until
-// it has drawn its first picture (html.world), the plain page shows instead.
+// it has drawn its first picture (html.world), the plain page shows instead,
+// except the plain counter: that waits up to 4 seconds (html.world-soon, set in
+// Frame.tsx), so it does not flash by just before the machine.
 
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
@@ -19,7 +21,7 @@ export default function World() {
     const el = canvas.current;
     if (!el) return;
     const off = () => {
-      root.classList.remove("world");
+      root.classList.remove("world", "world-soon");
       world.current?.dispose();
       world.current = null;
     };
@@ -33,6 +35,7 @@ export default function World() {
           font,
           ready: () => {
             root.classList.add("world");
+            root.classList.remove("world-soon");
             window.dispatchEvent(new Event("resize")); // some sections are shorter now: measure again
           },
           failed: off,

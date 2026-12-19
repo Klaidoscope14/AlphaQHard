@@ -15,5 +15,10 @@ done
 for TOPIC in $(aws sns list-topics --region "$REGION" --query 'Topics[?contains(TopicArn,`:aq-alerts-`)].TopicArn' --output text); do
   aws sns delete-topic --topic-arn "$TOPIC" --region "$REGION"
 done
+# The status page is on Lightsail in another region.
+if aws lightsail get-instance --instance-name arthos-status --region "${STATUS_REGION:-ap-southeast-1}" >/dev/null 2>&1; then
+  aws lightsail delete-instance --instance-name arthos-status --region "${STATUS_REGION:-ap-southeast-1}" >/dev/null
+  echo "status page deleted"
+fi
 cd infra && cdk destroy PlatformStack DemoAppsStack --force
 echo "Done. DynamoDB tables, logs and images were removed with the stacks."

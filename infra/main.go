@@ -46,6 +46,9 @@ func main() {
 	// customer's account and region.
 	customer.NewStack(app, "CustomerStack", &awscdk.StackProps{
 		Description: jsii.String("AI cost platform: proxy and role in the customer's account"),
+		// Customers' accounts have never seen CDK. Without this the template asks
+		// for a setting only CDK's own setup makes, and cannot be created at all.
+		Synthesizer: awscdk.NewDefaultStackSynthesizer(&awscdk.DefaultStackSynthesizerProps{GenerateBootstrapVersionRule: jsii.Bool(false)}),
 	})
 
 	demo.NewStack(app, "DemoAppsStack", &awscdk.StackProps{

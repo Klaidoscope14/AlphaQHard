@@ -1,5 +1,5 @@
 # Common tasks. Run `make help` to list them.
-.PHONY: help build test dev dev-up dev-down tables prices synth hive-test traffic e2e load load-test load-synth load-spike seed-testenv audit build-lambdas deploy redeploy status destroy
+.PHONY: help build test dev sam-demo dev-up dev-down tables prices synth hive-test traffic e2e localstack-test load load-test load-synth load-spike seed-testenv audit build-lambdas deploy redeploy status status-page destroy
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -19,6 +19,7 @@ test: ## Run all tests: Rust, Go, Python (no AI calls, no AWS)
 	cd services/go/control && go test ./...
 	cd services/go/optimisation && go test ./...
 	cd services/go/account && go test ./...
+	cd services/go/status && go test ./...
 	cd ai && PYTHONPATH=src uv run --no-editable pytest -q
 	python3 scripts/check-prices.py --self-test
 	python3 scripts/check-bill.py --self-test
@@ -31,6 +32,9 @@ dev: ## Start everything locally: DynamoDB, proxy, ingestion, cost, dashboard
 
 tables: ## Create the local DynamoDB tables
 	scripts/create-tables.sh
+
+sam-demo: ## Run the sample shop apps as local Lambda functions, through the local Arthos (needs `make dev`)
+	scripts/sam-demo.sh
 
 dev-up: ## Start DynamoDB Local in Docker (port 8000)
 	docker compose up -d
@@ -59,6 +63,9 @@ redeploy: ## Update the demo AWS account with the current code
 status: ## What is running on the demo AWS account
 	scripts/redeploy.sh status
 
+status-page: ## Put the public status page online, or update it (Lightsail, $$5 a month)
+	scripts/status-page.sh up
+
 destroy: ## Remove everything from AWS
 	scripts/destroy.sh
 
@@ -69,6 +76,14 @@ e2e: ## Whole platform on this machine with a fake AI provider (needs Docker)
 	go build -o .dev/bin/notification ./services/go/notification
 	go build -o .dev/bin/optimisation ./services/go/optimisation
 	python3 tests/e2e/run.py
+
+localstack-test: ## Connect an app from start to finish on a pretend AWS (needs Docker Desktop)
+	[ -f target/lambda/proxy/bootstrap ] || cargo lambda build --release --arm64 -p proxy
+	cargo build -q -p ingestion -p cost -p limit
+	mkdir -p .dev/bin
+	go build -o .dev/bin/account ./services/go/account
+	cd infra && cdk synth CustomerStack --quiet -o ../.dev/cdk.out
+	python3 tests/localstack/run.py
 
 load: ## How much time the proxy adds at 50 requests a second
 	cargo run -q --release -p proxy --example load
@@ -87,6 +102,6 @@ seed-testenv: ## A production-like test environment on the local platform: 20 cu
 
 audit: ## Check every dependency for known vulnerabilities
 	cargo audit
-	for m in kit control notification optimisation account; do (cd services/go/$$m && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...) || exit 1; done
+	for m in kit control notification optimisation account status; do (cd services/go/$$m && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...) || exit 1; done
 	cd dashboard && npm audit --omit=dev --audit-level=high
 	cd ai && uv export --frozen --no-dev --no-emit-project -o /tmp/aq-req.txt -q && uvx pip-audit --disable-pip -r /tmp/aq-req.txt

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="60">
+<title>{{headline .State}} · Arthos status</title>
+<style>
+  :root { color-scheme: light dark; --page: #ebebed; --panel: #fafafa; --ink: #0c0c0d; --muted: #5c5c63; --line: #d3d3d8; --ok: #177a4c; --slow: #8a5a00; --down: #b42318; --none: #d3d3d8 }
+  @media (prefers-color-scheme: dark) { :root { --page: #0c0c0d; --panel: #18181a; --ink: #f0f0f2; --muted: #a2a2a9; --line: #2e2e33; --ok: #4bb98a; --slow: #e0a030; --down: #f97066; --none: #2e2e33 } }
+  * { box-sizing: border-box; margin: 0 }
+  body { background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; padding: 24px 20px 48px }
+  main, header, footer { max-width: 760px; margin: 0 auto }
+  header { display: flex; justify-content: space-between; font-weight: 600 }
+  a { color: inherit; text-underline-offset: 4px }
+  h1 { font-size: clamp(2rem, 7vw, 3.2rem); line-height: 1.05; letter-spacing: -.03em; margin: 56px 0 8px }
+  .sub, .what, footer { color: var(--muted) }
+  .sub { margin-bottom: 36px }
+  ul { list-style: none; padding: 0; background: var(--panel); border-top: 1px solid var(--ink) }
+  .check { padding: 18px 20px; border-bottom: 1px solid var(--line) }
+  .top { display: flex; justify-content: space-between; gap: 16px; align-items: baseline }
+  h2 { font-size: 1.05rem; font-weight: 600 }
+  .what { font-size: .875rem }
+  .state { font-weight: 600; white-space: nowrap }
+  .ok { --c: var(--ok) } .slow { --c: var(--slow) } .down { --c: var(--down) } .unknown, .none { --c: var(--none) }
+  .state { color: var(--c) } .state.unknown { color: var(--muted) }
+  .bars { display: flex; gap: 2px; height: 26px; margin-top: 12px }
+  .bars i { flex: 1; background: var(--c); border-radius: 1px }
+  .ends { display: flex; justify-content: space-between; font-size: .75rem; color: var(--muted); margin-top: 4px }
+  footer { margin-top: 24px; font-size: .875rem }
+</style>
+</head>
+<body>
+<header><a href="{{.Site}}/">Arthos</a><span>Status</span></header>
+<main>
+  <h1>{{headline .State}}</h1>
+  <p class="sub">{{if .Checked.IsZero}}The first answers arrive in a few seconds.{{else}}Last checked {{utc .Checked}}. This page checks every minute.{{end}}</p>
+  <ul>
+  {{range .Rows}}
+    <li class="check">
+      <div class="top"><div><h2>{{.Name}}</h2><p class="what">{{.What}}</p></div><span class="state {{.State}}">{{word .State}}</span></div>
+      <div class="bars" role="img" aria-label="{{.Name}}: {{printf "%.1f" .Up}}% of checks worked">{{range .Bars}}<i class="{{.State}}" title="{{.Label}}"></i>{{end}}</div>
+      <div class="ends" aria-hidden="true"><span>24 hours ago</span><span>{{if ne .State "unknown"}}{{printf "%.1f" .Up}}% of checks worked{{end}}</span><span>now</span></div>
+    </li>
+  {{end}}
+  </ul>
+</main>
+<footer>
+  <p>If Arthos is down, your apps' AI calls still go through: our gateway runs in your own AWS account and keeps the last rules it had.</p>
+  {{if not .Since.IsZero}}<p>Counting since {{utc .Since}}. This page runs on Amazon Lightsail, apart from the rest of Arthos.</p>{{end}}
+</footer>
+</body>
+</html>

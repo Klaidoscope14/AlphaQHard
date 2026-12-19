@@ -9,4 +9,5 @@ use (
 	./services/go/kit
 	./services/go/notification
 	./services/go/optimisation
+	./services/go/status
 )

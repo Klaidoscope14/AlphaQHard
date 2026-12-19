@@ -1,3 +1,4 @@
+import { STATUS_PAGE } from "@/lib/links";
 import Motion from "./Motion";
 import Nav from "./Nav";
 import Stage from "./Stage";
@@ -15,7 +16,7 @@ export default function Frame({ children }: { children: React.ReactNode }) {
       {/* Before the first paint, so nothing flashes. React looks after the rest (Motion.tsx). */}
       <script
         dangerouslySetInnerHTML={{
-          __html: `matchMedia("(prefers-reduced-motion: reduce)").matches||document.documentElement.classList.add("motion")`,
+          __html: `matchMedia("(prefers-reduced-motion: reduce)").matches||document.documentElement.classList.add("motion");if(window.WebGL2RenderingContext){document.documentElement.classList.add("world-soon");setTimeout(()=>document.documentElement.classList.remove("world-soon"),4000)}`,
         }}
       />
       <Motion />
@@ -39,6 +40,7 @@ export default function Frame({ children }: { children: React.ReactNode }) {
             <a href="/auth/signup">Create account</a>
             <a href="/auth/login">Sign in</a>
             <a href="https://github.com/Klaidoscope14/AlphaQHard">GitHub</a>
+            {STATUS_PAGE && <a href={STATUS_PAGE}>Status</a>}
           </nav>
         </div>
         <p className="foot-name" aria-hidden>

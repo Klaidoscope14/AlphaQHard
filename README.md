@@ -64,7 +64,7 @@ Your customers' questions and the AI's answers never reach us. They go straight 
 
 ## How we use AWS
 
-We use 12 of the 21 tools on the Winter Hacks list.
+We use 14 of the 21 tools on the Winter Hacks list.
 
 | AWS cloud service | What it does in Arthos |
 |---|---|
@@ -82,6 +82,8 @@ We use 12 of the 21 tools on the Winter Hacks list.
 | Cedar | The budget and permission rules |
 | Corretto | Runs our Java sample app |
 | Finch | Builds our containers (the live demo was built with Docker) |
+| SAM CLI | Runs our sample shop apps as Lambda functions on your own laptop |
+| LocalStack | A pretend AWS where we test connecting an app from start to finish, for free |
 | Firecracker | Works underneath Lambda and Fargate |
 
 We also use CloudFormation and CDK, SNS for email, Secrets Manager, IAM, CloudWatch and Elastic Load Balancing.
@@ -104,6 +106,18 @@ make dev               # starts everything
 ```
 
 Then open http://127.0.0.1:3000. No AWS account is needed.
+
+To see a cost arrive, run our sample shop apps. [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/) runs them the way AWS Lambda would, and their AI calls go through Arthos:
+
+```bash
+make sam-demo          # two real AI calls, far less than a cent
+```
+
+To see a customer connect an AWS account, with nothing real involved:
+
+```bash
+make localstack-test   # two pretend AWS accounts, a stand-in AI provider
+```
 
 ## Read more
 

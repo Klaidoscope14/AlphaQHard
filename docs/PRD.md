@@ -135,6 +135,7 @@ Priority: **P0** = must work in the hackathon demo, **P1** = build if time allow
 | Sign-up and sign-in with the new pages | Not tested on AWS yet |
 | Connecting an app, then a real AI call through the proxy in Lambda | Not tested on AWS yet |
 | Continue with Google | Set up on 19 Dec, not tested on AWS yet |
+| Connecting an app, an AI call through the proxy in Lambda, disconnecting | Tested on LocalStack, a pretend AWS (`make localstack-test`) |
 | Finding apps on a real EKS cluster, and checking the line the owner adds | Tested between two accounts (`plans/kubernetes.md`) |
 | Agent on Bedrock AgentCore | Built, switched off: a new AWS account has a limit of 0. The AI service runs the same agent instead |
 
@@ -256,10 +257,10 @@ Full diagrams: `architecture/00-overview.mmd` (start here) and one file per part
 - **EventBridge** as an event bus between services.
 - **SageMaker AI** forecast, once there are weeks of data to learn from. The forecast is arithmetic today.
 - Measuring a GPU server's real speed, and larger servers on **EC2**.
-- **WAF**, a status page, connecting apps on EKS with a click (`plans/kubernetes.md`), the on-premise edition (EKS Anywhere), and an automatic daily check against the provider's bill.
+- **WAF**, connecting apps on EKS with a click (`plans/kubernetes.md`), the on-premise edition (EKS Anywhere), and an automatic daily check against the provider's bill.
 
 ### 8.3 Tools
-**Used, from the Winter Hacks list.** Open source: Strands Agents, Cedar, Finch (Docker also works), Corretto, Firecracker (underneath Lambda and Fargate). AWS: Lambda, API Gateway, ECS Fargate, S3, DynamoDB, Cognito, and EC2 for the GPU server a customer can start. That is 12 of the 21 tools on the list. The live demo's images were built with Docker.
+**Used, from the Winter Hacks list.** Open source: Strands Agents, Cedar, Finch (Docker also works), Corretto, Firecracker (underneath Lambda and Fargate). AWS: Lambda, API Gateway, ECS Fargate, S3, DynamoDB, Cognito, and EC2 for the GPU server a customer can start. For development: SAM CLI runs the sample apps on a laptop, and LocalStack tests the Connect flow on a pretend AWS. That is 14 of the 21 tools on the list. Built and ready to go online: a status page on Lightsail. The live demo's images were built with Docker.
 
 **Used, other AWS services:** Bedrock AgentCore (optional, off in the live demo), CloudFormation, CDK, ECR, SNS, IAM, Secrets Manager, CloudWatch, Elastic Load Balancing, Price List, Service Quotas.
 
@@ -308,7 +309,7 @@ This was the plan on 18 Dec, kept as a record. Much of the right-hand column was
 | Control: switch model, hold → stop/continue | GPU "Launch for me" |
 | Root cause agent (Strands on Bedrock) | SageMaker forecast (simple moving average instead) |
 | Dashboard: Observe + Control pages | OpenSearch, Kinesis (DynamoDB streams instead), Athena |
-| GPU cards (read-only) from Price List API | PartyRock mini-app |
+| GPU cards (read-only) from Price List API | |
 | Sample apps: Python and Java (Corretto) through the proxy | |
 
 **Demo story (under 3 minutes):** Christmas sale on a shop's AI support agent, as in section 6.3.

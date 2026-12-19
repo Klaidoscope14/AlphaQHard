@@ -61,6 +61,14 @@ Apps get an OpenAI-style `429` with code `aq_budget_reached` when a call is refu
 - **Optimise page:** models worth testing, from every call of the last 7 days; savings once a cost test has measured them; what your switches really saved; and AWS GPU prices with your account's GPU limits (read-only AWS calls, using your own AWS sign-in), with a break-even where a published speed test exists.
 - **Only some calls are easy?** Send those under their own `x-aq-app` name and switch only that app.
 
+## The shop apps on your own machine
+
+`make sam-demo` runs `samples/template.yaml` with AWS SAM CLI while `make dev` runs in another terminal. Each app is a Lambda function in a container, and `OPENAI_BASE_URL` points it at the local proxy, as the Connect page does on AWS.
+
+`make localstack-test` goes through Connect from start to finish on LocalStack: the one-click link, the customer's stack from our real template, borrowing the role between two pretend accounts, finding the app, connecting it, an AI call through the real proxy package in Lambda, its cost, and disconnecting. It uses the last LocalStack release that runs without an account (4.14.0); for a newer one set `LOCALSTACK_IMAGE` and `LOCALSTACK_AUTH_TOKEN`. LocalStack does not check permissions and the free edition has no ECS or EKS, so it does not replace a test on AWS.
+
+On its first run it found that the customer template could be created only in accounts already prepared for CDK. Fixed in `infra/main.go`.
+
 ## On AWS
 
 `make deploy` (not run automatically; it costs money) builds the Lambda packages and container images (with Finch), deploys **PlatformStack** and **DemoAppsStack**, and publishes the customer template. `make destroy` removes everything.
@@ -82,6 +90,8 @@ While calls are on hold, each waits 5 minutes at most. An app that gives up soon
 - **Checks:** `make test`, `make e2e` (whole platform with a fake AI provider, kills the active copies), `make load` (time the proxy adds), `make audit`. CI runs all but the load test on every push.
 - **Prices:** `make prices` compares `config/prices.json` with Hive's price page (CI does it daily). `scripts/check-bill.py` compares our totals with what Hive charged.
 - [Threat model](threat-model.md): what could go wrong, and what is still open.
+
+**Status page:** `make status-page` puts a small page on the smallest Amazon Lightsail server, in another region, that checks the website, sign-in, the demo and the two addresses customers' proxies use, every minute. `scripts/status-page.sh down` deletes it. It costs $5 a month. We chose a server over Lightsail's container service because new AWS accounts are not allowed any. Nobody can sign in to the server except while the script sets it up.
 
 To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheaper demo. `make redeploy` updates the demo account with the settings it needs (put its number in `.env` as `AQ_ACCOUNT`; it refuses any other account), and `make status` shows what is running there.
 
