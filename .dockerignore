@@ -11,3 +11,17 @@ infra/cdk.out
 **/.venv
 **/__pycache__
 samples/lambda-java/build
+
+# In no image. Left in, a change here would rebuild all of them.
+.claude
+.github
+.skills.json
+README.md
+docs
+graphify-out
+infra
+pentest
+samples
+scripts
+tests
+**/.DS_Store

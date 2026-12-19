@@ -5,10 +5,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 REGION="${AWS_REGION:-ap-south-1}"
 
-if aws cloudformation describe-stacks --stack-name aq-connector-dev --region "$REGION" >/dev/null 2>&1; then
-  aws cloudformation delete-stack --stack-name aq-connector-dev --region "$REGION"
-  aws cloudformation wait stack-delete-complete --stack-name aq-connector-dev --region "$REGION"
-  echo "customer stack deleted"
-fi
+# One per workspace that connected this AWS account. (Customers in other accounts delete their own.)
+for STACK in $(aws cloudformation describe-stacks --region "$REGION" --query 'Stacks[?starts_with(StackName,`aq-connector-`)].StackName' --output text); do
+  aws cloudformation delete-stack --stack-name "$STACK" --region "$REGION"
+  aws cloudformation wait stack-delete-complete --stack-name "$STACK" --region "$REGION"
+  echo "$STACK deleted"
+done
+# Email alert topics are made while the platform runs, so no stack owns them.
+for TOPIC in $(aws sns list-topics --region "$REGION" --query 'Topics[?contains(TopicArn,`:aq-alerts-`)].TopicArn' --output text); do
+  aws sns delete-topic --topic-arn "$TOPIC" --region "$REGION"
+done
 cd infra && cdk destroy PlatformStack DemoAppsStack --force
 echo "Done. DynamoDB tables, logs and images were removed with the stacks."

@@ -6,9 +6,7 @@ import "math"
 // continue (raise the limit) or stop. If nobody answers by the deadline, the
 // owner's preset default applies.
 //
-// In AWS this workflow becomes a Step Functions state machine (see
-// infra/stepfunctions/limit-decision.asl.json); locally the control service
-// runs it, saving every step in DynamoDB.
+// The control service runs this workflow, saving every step in DynamoDB.
 type Decision struct {
 	ID         string  `json:"decision_id"`
 	Tenant     string  `json:"tenant"`

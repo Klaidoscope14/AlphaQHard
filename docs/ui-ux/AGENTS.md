@@ -1,6 +1,8 @@
+> The work described here is finished, and its status board (`progress.md`) was deleted on 19 Dec 2026. Kept as a record of how we worked.
+
 # Agents: how we work together on the dashboard UI
 
-Read this before you touch anything. It applies to every agent (and human) working on the UI/UX workstreams in [plan.md](plan.md). Live status lives in [progress.md](progress.md).
+Read this before you touch anything. It applies to every agent (and human) working on the UI/UX workstreams in [plan.md](plan.md). Live status lives in `progress.md`.
 
 ## 1. Ground rules
 

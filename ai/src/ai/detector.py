@@ -6,15 +6,13 @@ from __future__ import annotations
 
 import math
 import os
-import pathlib
 import signal
 import sys
-import tempfile
 import time
 import traceback
 from dataclasses import asdict
 
-from . import clients, config, demo, releases, store
+from . import clients, config, demo, heartbeat, releases, store
 from .agent import explain
 from .changepoint import assess
 from .lease import Lease
@@ -24,10 +22,6 @@ HISTORY_MINUTES = 120
 RELEASE_EVERY_S = 120
 RELEASE_DAYS = 7
 RELEASE_REQUESTS = 5000
-# Touched after every round, so the container health check can see a stuck loop.
-HEARTBEAT = pathlib.Path(tempfile.gettempdir()) / "aq-detector-heartbeat"
-# An explanation can take a minute or two per new spike.
-STUCK_AFTER_S = 600
 
 
 def settings_for(tenant: str) -> dict[str, dict]:
@@ -147,6 +141,7 @@ def run() -> None:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     lease.try_once()
+    heartbeat.beat()  # the first round can be long: it fills in the demo's history
     releases_at = 0.0
     while True:
         with_releases = time.monotonic() >= releases_at
@@ -166,12 +161,5 @@ def run() -> None:
                     check_releases(tenant)
             except Exception:
                 traceback.print_exc()
-        HEARTBEAT.touch()
+        heartbeat.beat()
         time.sleep(config.DETECT_EVERY_S)
-
-
-def alive() -> bool:
-    try:
-        return time.time() - HEARTBEAT.stat().st_mtime < STUCK_AFTER_S
-    except FileNotFoundError:
-        return False

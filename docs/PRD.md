@@ -293,7 +293,7 @@ This was the plan on 18 Dec. Section 7.0 has the current state.
 | Proxy (Rust) for OpenAI-format APIs | EKS discovery, code rollback |
 | One-click CloudFormation stack + Lambda app discovery | EKS Anywhere on-premise edition |
 | Ingestion, Cost, Limit (Cedar), Detection (spike), Notification (email + dashboard) | Daily bill reconciliation |
-| Control: switch model, hold → stop/continue (Step Functions) | GPU "Launch for me" |
+| Control: switch model, hold → stop/continue | GPU "Launch for me" |
 | Root cause agent (Strands on Bedrock) | SageMaker forecast (simple moving average instead) |
 | Dashboard: Observe + Control pages | OpenSearch, Kinesis (DynamoDB streams instead), Athena |
 | GPU cards (read-only) from Price List API | PartyRock mini-app |
@@ -329,7 +329,7 @@ Ordered so a working demo exists as early as possible; each phase adds to someth
 |---|---|---|---|
 | **0. Setup** | 18 Dec, 2–3 h | Repo folders (`proxy/`, `services/`, `ai/`, `dashboard/`, `infra/`); AWS CDK (Go) skeleton; Zero spend budget alert; IAM user per teammate (stop using root); redeem the $100 code; one test Bedrock call in Mumbai | An empty stack deploys and a Bedrock call answers |
 | **1. Core loop** | 18 Dec – early 19 Dec | Proxy (Rust): forward to Bedrock (re-signed), count tokens, send usage; Ingestion + Cost into DynamoDB; dashboard Observe page | A sample app's request appears on the dashboard with the right cost (**minimum demo**) |
-| **2. Control** | 19 Dec | Limit service with Cedar rules, fetched by the proxy; 80% warning + Switch model; 100% hold with Step Functions stop/continue; email + dashboard alerts | The Christmas sale story works: warning → hold → continue |
+| **2. Control** | 19 Dec | Limit service with Cedar rules, fetched by the proxy; 80% warning + Switch model; 100% hold with stop/continue; email + dashboard alerts | The Christmas sale story works: warning → hold → continue |
 | **3. Intelligence** | Late 19 Dec | Probabilistic spike detection (Bayesian change-point with an expected-range band; SageMaker Random Cut Forest after the AWS deploy); agent-led cause investigation (Strands, Hive via our own proxy) with bootstrapped confidence ranges; month-end forecast; Optimise page with savings ideas and read-only GPU cards (Price List API, Service Quotas); loop detector if time allows | A spike alert arrives with its probability and a plain-English explanation whose numbers match the data |
 | **4. One-click onboarding** | Morning 20 Dec | CloudFormation stack (proxy, role); Lambda app discovery; sample apps in Python and Java (Corretto) | Account ID to cost on dashboard in about 2 minutes |
 | **5. Demo + submission** | Afternoon/evening 20 Dec | Video under 3 minutes; writeup + README (problem, build, AWS fit, tool checklist, AI coding tools used); submit with 2 h buffer; switch off hourly-charged resources | Submitted before midnight |

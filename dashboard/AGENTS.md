@@ -18,4 +18,4 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 ## UI/UX workstreams
 
-Before changing anything in this folder for the UI/UX work, read `docs/ui-ux/AGENTS.md` (file ownership, branches, how to report progress), `docs/ui-ux/plan.md` and `docs/ui-ux/progress.md`.
+Before changing anything in this folder for the UI/UX work, read `docs/ui-ux/AGENTS.md` (file ownership, branches, how to report progress) and `docs/ui-ux/plan.md`.

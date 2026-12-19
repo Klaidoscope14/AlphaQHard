@@ -1,7 +1,7 @@
 # Dashboard UX and UI plan
 
 **Owner:** UI/UX workstream · **Branch base:** `ui/ux-plan` · **Deadline:** 20 Dec 2026, midnight IST (submission)
-**Related:** [design-system.md](design-system.md) (tokens, components, patterns) · [ui-map.md](ui-map.md) (diagrams) · [AGENTS.md](AGENTS.md) (how agents work together) · [progress.md](progress.md) (live status) · [PRD](../PRD.md)
+**Related:** [design-system.md](design-system.md) (tokens, components, patterns) · [ui-map.md](ui-map.md) (diagrams) · [AGENTS.md](AGENTS.md) (how agents work together) · [PRD](../PRD.md)
 
 ## 1. Goal
 
@@ -14,7 +14,7 @@ Two kinds of work:
 - **UX smoothing:** fewer clicks, clear next steps, no dead ends, obvious urgent moments.
 - **UI beautification:** one design system, real charts, consistent components, both themes.
 
-Out of scope: backend changes. If a screen needs data the API does not give, note it in `progress.md` under *Blockers* instead of changing a service.
+Out of scope: backend changes. If a screen needs data the API does not give, tell the coordinator instead of changing a service.
 
 ## 2. Who uses it
 
@@ -178,8 +178,7 @@ Workstreams are sized for one agent each. **WS0 must merge before any other star
 - [ ] Status never shown by colour alone
 - [ ] Only design tokens, no raw hex in components
 - [ ] Icons from `lucide-react`, no emoji
-- [ ] Checked against the real local stack (`make dev`) or, if that is not running, with the reason noted in `progress.md`
-- [ ] `progress.md` updated
+- [ ] Checked against the real local stack (`make dev`) or, if that is not running, with the reason noted
 
 ## 7. Demo checklist (WS7 runs this last)
 

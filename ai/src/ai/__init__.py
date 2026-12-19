@@ -10,7 +10,7 @@ import sys
 
 def _healthy(role: str) -> bool:
     if role == "detect":
-        from .detector import alive
+        from .heartbeat import alive
 
         return alive()
     import os

@@ -7,6 +7,9 @@
 #
 #   ALERT_EMAIL=you@example.com   who hears about platform problems (required)
 #   COPIES=1                      one copy of each service instead of two (cheaper demo)
+#   AGENTCORE=0                   leave out Bedrock AgentCore (new AWS accounts have a limit of 0);
+#                                 the ai service runs the same agent instead
+#   CDK_ARGS=--no-rollback        keep what was created when a deploy fails, to look into it
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -34,7 +37,7 @@ cdk deploy PlatformStack DemoAppsStack \
   --parameters "PlatformStack:AlertEmail=$ALERT_EMAIL" \
   --parameters "DemoAppsStack:HiveApiKey=$KEY" \
   ${GOOGLE[@]+"${GOOGLE[@]}"} \
-  --require-approval never --outputs-file cdk-outputs.json
+  --require-approval never --outputs-file cdk-outputs.json ${CDK_ARGS:-}
 
 # What customers download when they connect: the proxy's code, then the template.
 cdk synth CustomerStack --quiet
@@ -49,7 +52,7 @@ import json
 o = json.load(open("cdk-outputs.json"))["PlatformStack"]
 print("\nDeployed.")
 print("  Dashboard:     ", o["DashboardUrl"])
-print("  Agent runtime: ", o["AgentRuntimeArn"])
+print("  Agent runtime: ", o.get("AgentRuntimeArn", "the ai service (AGENTCORE=0)"))
 print("Next: open the dashboard address and create an account. Everyone who signs up gets their own workspace.")
 print("Then press 'Connect AWS'. (scripts/add-user.sh adds someone to a workspace by hand.)")
 PY

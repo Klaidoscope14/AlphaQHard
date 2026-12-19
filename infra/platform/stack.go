@@ -101,6 +101,10 @@ func copies() int {
 	return 2
 }
 
+// useAgentCore: AGENTCORE=0 leaves Bedrock AgentCore out, for AWS accounts whose
+// limit for it is 0 (new accounts start that way).
+func useAgentCore() bool { return os.Getenv("AGENTCORE") != "0" }
+
 // SignInSuffix makes the address of the sign-in pages unique to our AWS account
 // without showing the account's number.
 func SignInSuffix(account string) string {
@@ -322,44 +326,18 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	templateURL := fmt.Sprintf("https://%s.s3.%s.amazonaws.com/customer-stack.json", *downloads.BucketName(), *stack.Region())
 
 	// --- the root-cause agent on Bedrock AgentCore Runtime ---
-	agentRole := awsiam.NewRole(stack, jsii.String("AgentRuntimeRole"), &awsiam.RoleProps{
-		AssumedBy:   awsiam.NewServicePrincipal(jsii.String("bedrock-agentcore.amazonaws.com"), nil),
-		Description: jsii.String("Runs the root-cause agent container"),
-	})
-	aiAsset.Repository().GrantPull(agentRole)
-	agentRole.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
-		Actions:   jsii.Strings("logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"),
-		Resources: jsii.Strings(fmt.Sprintf("arn:aws:logs:%s:%s:log-group:/aws/bedrock-agentcore/*", *stack.Region(), *stack.Account())),
-	}))
-	agentRole.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
-		Actions: jsii.Strings("ecr:GetAuthorizationToken"), Resources: jsii.Strings("*"),
-	}))
-	apiKey.GrantRead(agentRole, nil)
-	hiveKey.GrantRead(agentRole, nil)
-	agent := awsbedrockagentcore.NewCfnRuntime(stack, jsii.String("RcaAgent"), &awsbedrockagentcore.CfnRuntimeProps{
-		AgentRuntimeName: jsii.String("aq_rca_agent"),
-		Description:      jsii.String("Investigates why AI spend changed"),
-		RoleArn:          agentRole.RoleArn(),
-		AgentRuntimeArtifact: &awsbedrockagentcore.CfnRuntime_AgentRuntimeArtifactProperty{
-			ContainerConfiguration: &awsbedrockagentcore.CfnRuntime_ContainerConfigurationProperty{ContainerUri: aiAsset.ImageUri()},
-		},
-		NetworkConfiguration:  &awsbedrockagentcore.CfnRuntime_NetworkConfigurationProperty{NetworkMode: jsii.String("PUBLIC")},
-		ProtocolConfiguration: jsii.String("HTTP"),
-		// The agent reads cost data through the public API with the internal key.
-		EnvironmentVariables: &map[string]*string{
-			"COST_URL":   jsii.String(apiURL),
-			"LIMIT_URL":  jsii.String(apiURL),
-			"NOTIFY_URL": jsii.String(apiURL),
-			// Only where the keys are; the agent reads them when it starts.
-			"AQ_API_KEY_SECRET_ARN":   apiKey.SecretArn(),
-			"HIVE_API_KEY_SECRET_ARN": hiveKey.SecretArn(),
-			"AWS_DEFAULT_REGION":      stack.Region(),
-			"PROXY_URL":               jsii.String(hiveBase),
-			"AI_HOST":                 jsii.String("0.0.0.0"),
-			"AI_PORT":                 jsii.String("8080"),
-		},
-	})
-	agentArn := agent.AttrAgentRuntimeArn()
+	// Without it the dashboard asks the ai service, which runs the same agent.
+	agentArn := ""
+	var mayAskAgent []awsiam.PolicyStatement
+	if useAgentCore() {
+		arn := rootCauseAgent(stack, aiAsset, apiKey, hiveKey, apiURL)
+		agentArn = *arn
+		mayAskAgent = []awsiam.PolicyStatement{awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+			Actions:   jsii.Strings("bedrock-agentcore:InvokeAgentRuntime"),
+			Resources: &[]*string{arn, jsii.String(*arn + "/*")},
+		})}
+		awscdk.NewCfnOutput(stack, jsii.String("AgentRuntimeArn"), &awscdk.CfnOutputProps{Value: arn})
+	}
 
 	// --- services ---
 	binary := []string{"/app/service", "healthcheck"}
@@ -404,13 +382,10 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 		{name: "dashboard", port: 3000, copies: n, health: []string{"node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"}, cpu: 512, memMiB: 1024, image: fromAsset(image("Img_dashboard", "docker/dashboard.Dockerfile", nil)),
 			env: map[string]string{"COST_API_URL": url("cost", 8082), "LIMIT_API_URL": url("limit", 8083), "CONTROL_API_URL": url("control", 8084),
 				"NOTIFY_API_URL": url("notification", 8085), "AI_API_URL": url("ai", 8086), "OPTIMISE_API_URL": url("optimisation", 8087),
-				"ACCOUNT_API_URL": url("account", 8088), "AGENTCORE_RUNTIME_ARN": *agentArn,
+				"ACCOUNT_API_URL": url("account", 8088), "AGENTCORE_RUNTIME_ARN": agentArn,
 				"COGNITO_ISSUER": *users.UserPoolProviderUrl(), "COGNITO_CLIENT_ID": *client.UserPoolClientId(),
 				"COGNITO_DOMAIN": *signIn.BaseUrl(nil), "APP_URL": apiURL, "DEMO_TENANT": demoTenant},
-			extra: []awsiam.PolicyStatement{awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
-				Actions:   jsii.Strings("bedrock-agentcore:InvokeAgentRuntime"),
-				Resources: &[]*string{agentArn, jsii.String(*agentArn + "/*")},
-			})}},
+			extra: mayAskAgent},
 	}
 
 	listeners := map[string]awselasticloadbalancingv2.ApplicationListener{}
@@ -531,7 +506,48 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	awscdk.NewCfnOutput(stack, jsii.String("UserPoolId"), &awscdk.CfnOutputProps{Value: users.UserPoolId()})
 	awscdk.NewCfnOutput(stack, jsii.String("DashboardUrl"), &awscdk.CfnOutputProps{Value: jsii.String(apiURL)})
 	awscdk.NewCfnOutput(stack, jsii.String("DownloadsBucket"), &awscdk.CfnOutputProps{Value: downloads.BucketName()})
-	awscdk.NewCfnOutput(stack, jsii.String("AgentRuntimeArn"), &awscdk.CfnOutputProps{Value: agentArn})
 	awscdk.NewCfnOutput(stack, jsii.String("InternalApiKeySecret"), &awscdk.CfnOutputProps{Value: apiKey.SecretName()})
 	return stack
+}
+
+// rootCauseAgent runs the agent on Bedrock AgentCore Runtime and returns its ARN.
+func rootCauseAgent(stack awscdk.Stack, aiAsset awsecrassets.DockerImageAsset, apiKey, hiveKey awssecretsmanager.Secret, apiURL string) *string {
+	agentRole := awsiam.NewRole(stack, jsii.String("AgentRuntimeRole"), &awsiam.RoleProps{
+		AssumedBy:   awsiam.NewServicePrincipal(jsii.String("bedrock-agentcore.amazonaws.com"), nil),
+		Description: jsii.String("Runs the root-cause agent container"),
+	})
+	aiAsset.Repository().GrantPull(agentRole)
+	agentRole.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+		Actions:   jsii.Strings("logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"),
+		Resources: jsii.Strings(fmt.Sprintf("arn:aws:logs:%s:%s:log-group:/aws/bedrock-agentcore/*", *stack.Region(), *stack.Account())),
+	}))
+	agentRole.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
+		Actions: jsii.Strings("ecr:GetAuthorizationToken"), Resources: jsii.Strings("*"),
+	}))
+	apiKey.GrantRead(agentRole, nil)
+	hiveKey.GrantRead(agentRole, nil)
+	agent := awsbedrockagentcore.NewCfnRuntime(stack, jsii.String("RcaAgent"), &awsbedrockagentcore.CfnRuntimeProps{
+		AgentRuntimeName: jsii.String("aq_rca_agent"),
+		Description:      jsii.String("Investigates why AI spend changed"),
+		RoleArn:          agentRole.RoleArn(),
+		AgentRuntimeArtifact: &awsbedrockagentcore.CfnRuntime_AgentRuntimeArtifactProperty{
+			ContainerConfiguration: &awsbedrockagentcore.CfnRuntime_ContainerConfigurationProperty{ContainerUri: aiAsset.ImageUri()},
+		},
+		NetworkConfiguration:  &awsbedrockagentcore.CfnRuntime_NetworkConfigurationProperty{NetworkMode: jsii.String("PUBLIC")},
+		ProtocolConfiguration: jsii.String("HTTP"),
+		// The agent reads cost data through the public API with the internal key.
+		EnvironmentVariables: &map[string]*string{
+			"COST_URL":   jsii.String(apiURL),
+			"LIMIT_URL":  jsii.String(apiURL),
+			"NOTIFY_URL": jsii.String(apiURL),
+			// Only where the keys are; the agent reads them when it starts.
+			"AQ_API_KEY_SECRET_ARN":   apiKey.SecretArn(),
+			"HIVE_API_KEY_SECRET_ARN": hiveKey.SecretArn(),
+			"AWS_DEFAULT_REGION":      stack.Region(),
+			"PROXY_URL":               jsii.String(hiveBase),
+			"AI_HOST":                 jsii.String("0.0.0.0"),
+			"AI_PORT":                 jsii.String("8080"),
+		},
+	})
+	return agent.AttrAgentRuntimeArn()
 }

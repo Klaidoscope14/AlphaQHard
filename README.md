@@ -36,7 +36,7 @@ Open http://127.0.0.1:3000/overview to watch the cost appear (http://127.0.0.1:3
 
 - At the warning level (default 80%) an alert names a cheaper model with dollars if a cost test found one, or offers to test one. Switching always asks first, and moves all of the app's calls on that model.
 - At 100% the proxy **holds** new calls (or refuses them, if the budget says stop) and asks the owner to **Continue** (raise the limit) or **Stop**. If nobody answers in time, the owner's preset default applies.
-- Budget rules are Cedar policies in `config/policies/limits.cedar`. A Step Functions version of the decision workflow is in `infra/stepfunctions/`; it is not deployed, because the Control service does this job.
+- Budget rules are Cedar policies in `config/policies/limits.cedar`.
 
 Apps get an OpenAI-style `429` with code `aq_budget_reached` when a call is refused. When a model switch applies, responses carry `x-aq-model-switched: from -> to`.
 

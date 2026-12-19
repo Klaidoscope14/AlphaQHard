@@ -7,10 +7,12 @@ COPY dashboard ./
 RUN npm run build
 
 FROM node:24-bookworm-slim
-ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
+ENV NODE_ENV=production PORT=3000
 WORKDIR /app
 COPY --from=build /src/.next/standalone ./
 COPY --from=build /src/.next/static ./.next/static
 USER node
 EXPOSE 3000
-CMD ["node", "server.js"]
+# Set here, not with ENV: Fargate puts its own HOSTNAME in, and the server would
+# then not answer on 127.0.0.1, where the health check asks.
+CMD ["sh", "-c", "HOSTNAME=0.0.0.0 exec node server.js"]

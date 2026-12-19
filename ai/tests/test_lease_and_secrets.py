@@ -73,11 +73,11 @@ def test_heartbeat(tmp_path, monkeypatch, age, ok):
     import os
     import time
 
-    from ai import detector
+    from ai import heartbeat
 
     f = tmp_path / "beat"
     if age is not None:
         f.touch()
         os.utime(f, (time.time() - age, time.time() - age))
-    monkeypatch.setattr(detector, "HEARTBEAT", f)
-    assert detector.alive() is ok
+    monkeypatch.setattr(heartbeat, "FILE", f)
+    assert heartbeat.alive() is ok
