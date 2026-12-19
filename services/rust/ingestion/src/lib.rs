@@ -82,10 +82,10 @@ pub fn problem(ev: &UsageEvent, now_ms: u64) -> Option<&'static str> {
     None
 }
 
-async fn ingest(State(state): State<AppState>, headers: HeaderMap, Json(batch): Json<EventBatch>) -> Response {
+async fn ingest(State(state): State<AppState>, headers: HeaderMap, Json(mut batch): Json<EventBatch>) -> Response {
     let caller = state.keys.identify(headers.get("x-api-key").and_then(|v| v.to_str().ok())).await;
     match caller {
-        Caller::Unknown => return (StatusCode::UNAUTHORIZED, Json(json!({"error": "bad api key"}))).into_response(),
+        Caller::Unknown | Caller::Revoked => return (StatusCode::UNAUTHORIZED, Json(json!({"error": "bad api key"}))).into_response(),
         Caller::Unavailable => {
             return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "try again"}))).into_response();
         }
@@ -98,12 +98,17 @@ async fn ingest(State(state): State<AppState>, headers: HeaderMap, Json(batch): 
     let mut result = IngestResult::default();
     let now = now_ms();
     let mut good = Vec::with_capacity(batch.events.len());
+    for ev in &mut batch.events {
+        // An event that fills a whole table row could not be counted later.
+        ev.shorten();
+    }
     for ev in &batch.events {
         // A customer's key can only report that customer's usage.
         let why = problem(ev, now).or((!caller.may_act_for(&ev.tenant_id)).then_some("key belongs to another customer"));
         match why {
             Some(why) => {
-                warn!(event_id = %ev.event_id, why, "rejected event");
+                // Their text: kept short, and line breaks are written as \n.
+                warn!(event_id = ?aq_types::clip(&ev.event_id, 64), why, "rejected event");
                 result.rejected += 1;
             }
             None => good.push(ev),

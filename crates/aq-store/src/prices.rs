@@ -28,13 +28,20 @@ impl PriceBook {
         Self { db, shared: Arc::new(shared), cache: Arc::default() }
     }
 
-    /// What this customer pays. If their own prices cannot be read: the last known.
+    /// What this customer pays. If their own prices cannot be read: the last
+    /// known, or else the shared list. Good enough to show, not to charge by.
     pub async fn of(&self, tenant: &str) -> Arc<Prices> {
+        self.known(tenant).await.unwrap_or_else(|| self.shared.clone())
+    }
+
+    /// The same, for counting a call for good: `None` if we cannot tell whether
+    /// this customer has prices of their own. Ask again later.
+    pub async fn known(&self, tenant: &str) -> Option<Arc<Prices>> {
         let mut cache = self.cache.lock().await;
         if let Some((at, prices)) = cache.get(tenant)
             && at.elapsed() < REMEMBER
         {
-            return prices.clone();
+            return Some(prices.clone());
         }
         let prices = match self.own(tenant).await {
             Ok(own) if own.is_empty() => self.shared.clone(),
@@ -47,11 +54,11 @@ impl PriceBook {
             }
             Err(e) => {
                 warn!(error = %e, tenant, "could not read own prices");
-                cache.get(tenant).map_or_else(|| self.shared.clone(), |(_, p)| p.clone())
+                cache.get(tenant)?.1.clone()
             }
         };
         cache.insert(tenant.to_string(), (Instant::now(), prices.clone()));
-        prices
+        Some(prices)
     }
 
     /// Only the prices this customer set: (provider, model, price).

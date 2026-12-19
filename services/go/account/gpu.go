@@ -27,6 +27,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/google/uuid"
 )
 
@@ -398,8 +399,22 @@ func (s *server) getGPU(w http.ResponseWriter, r *http.Request) {
 	s.showGPU(w, &g, limits)
 }
 
-func (s *server) mayLaunch(w http.ResponseWriter, r *http.Request) bool {
-	allowed, err := s.may(r, "launch_gpu", "*")
+// unsure: AWS failed on its side, so a server may have started after all.
+// "No capacity" and "too many requests" come as server errors too, but are a clear no.
+func unsure(err error, api smithy.APIError) bool {
+	var resp *smithyhttp.ResponseError
+	failed := errors.As(err, &resp) && resp.HTTPStatusCode() >= 500
+	switch code := api.ErrorCode(); {
+	case strings.HasPrefix(code, "Insufficient"), code == "RequestLimitExceeded":
+		return false
+	case code == "InternalError", code == "InternalFailure", code == "ServiceUnavailable", code == "Unavailable":
+		return true
+	}
+	return failed
+}
+
+func (s *server) mayLaunch(w http.ResponseWriter, r *http.Request, tenant string) bool {
+	allowed, err := s.may(r, tenant, "launch_gpu", "*")
 	if err != nil {
 		slog.Warn("could not check permission", "err", err)
 		fail(w, http.StatusServiceUnavailable, "could not check your permission; try again")
@@ -420,7 +435,7 @@ func (s *server) launchGPU(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, fmt.Sprintf("hours must be 1 to %d", gpuMaxHours))
 		return
 	}
-	if !s.mayLaunch(w, r) {
+	if !s.mayLaunch(w, r, envOr(req.Tenant, "dev")) {
 		return
 	}
 	// Once asked for, finish it even if the browser goes away.
@@ -456,7 +471,7 @@ func (s *server) launchGPU(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Warn("gpu launch refused", "tenant", tenant, "err", err)
 		var api smithy.APIError
-		if why := refusal(""); errors.As(err, &api) || errors.As(err, &why) {
+		if why := refusal(""); (errors.As(err, &api) && !unsure(err, api)) || errors.As(err, &why) {
 			// A clear no: nothing runs. Anything else is found by its tag within a minute.
 			g.Status, g.EndedMs, g.Why, g.USDPerHour = gpuEnded, time.Now().UnixMilli(), "it never started", 0
 			_ = s.saveGPU(ctx, tenant, g, gpuStarting)
@@ -482,7 +497,7 @@ func (s *server) stopGPU(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "bad json")
 		return
 	}
-	if !s.mayLaunch(w, r) {
+	if !s.mayLaunch(w, r, envOr(req.Tenant, "dev")) {
 		return
 	}
 	ctx, tenant := context.WithoutCancel(r.Context()), envOr(req.Tenant, "dev")

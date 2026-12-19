@@ -90,8 +90,13 @@ func (s *server) rollbackChoices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"app": name, "kind": kindOf(app.Function), "current": now.Version, "releases": others})
 }
 
-// may asks the limit service's Cedar rules whether the person asking may do this.
-func (s *server) may(r *http.Request, action, app string) (bool, error) {
+// may asks the limit service's Cedar rules whether the person asking may do
+// this, and the team list whether they are an admin still: a sign-in keeps the
+// role it began with for 8 hours, also after someone was removed.
+func (s *server) may(r *http.Request, tenant, action, app string) (bool, error) {
+	if still, err := s.stillAdmin(r.Context(), tenant, r.Header.Get("x-aq-user")); err != nil || !still {
+		return false, err
+	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, s.limitURL+"/internal/may/"+action+"?app="+url.QueryEscape(app), nil)
 	if err != nil {
 		return false, err
@@ -123,7 +128,7 @@ func (s *server) rollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, tenant := r.Context(), envOr(req.Tenant, "dev")
-	allowed, err := s.may(r, "roll_back", req.App)
+	allowed, err := s.may(r, tenant, "roll_back", req.App)
 	if err != nil {
 		slog.Warn("could not check permission", "err", err)
 		fail(w, http.StatusServiceUnavailable, "could not check your permission; try again")

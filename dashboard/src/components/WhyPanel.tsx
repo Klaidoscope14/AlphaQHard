@@ -166,7 +166,7 @@ export default function WhyPanel() {
               <p className="whitespace-pre-line text-base leading-relaxed">{data.ai_summary}</p>
               <p className="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted">
                 {data.ai_checked && <CircleCheck aria-hidden className="size-3.5 text-success" />}
-                {data.ai_checked ? "Every number above was checked against your data." : "Numbers not yet checked; use the table below."} Based on:{" "}
+                {data.ai_checked ? "The numbers above match your data; the wording is the AI's." : "Numbers not yet checked; use the table below."} Based on:{" "}
                 {data.tool_calls.map((t) => TOOL_NAMES[t] ?? t.replaceAll("_", " ")).join(", ") || "—"}. Each row below opens its calls in the exact
                 window compared.
               </p>

@@ -27,6 +27,8 @@ pub enum Caller {
     Internal,
     /// A customer's proxy; may act for this customer only.
     Tenant(String),
+    /// A key that worked until the customer replaced their connection.
+    Revoked,
     Unknown,
     /// The key table could not be read; the caller should retry.
     Unavailable,
@@ -37,7 +39,7 @@ impl Caller {
         match self {
             Caller::Internal => true,
             Caller::Tenant(t) => t == tenant,
-            Caller::Unknown | Caller::Unavailable => false,
+            Caller::Revoked | Caller::Unknown | Caller::Unavailable => false,
         }
     }
 }
@@ -46,7 +48,7 @@ pub fn hash(key: &str) -> String {
     Sha256::digest(key.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-type Cache = HashMap<String, (Instant, Option<String>)>;
+type Cache = HashMap<String, (Instant, Caller)>;
 
 #[derive(Clone)]
 pub struct KeyRing {
@@ -68,10 +70,10 @@ impl KeyRing {
         if h == *self.internal_hash {
             return Caller::Internal;
         }
-        if let Some((at, tenant)) = self.cache.lock().unwrap().get(&h) {
-            let keep = if tenant.is_some() { REMEMBER_GOOD } else { REMEMBER_BAD };
+        if let Some((at, caller)) = self.cache.lock().unwrap().get(&h) {
+            let keep = if matches!(caller, Caller::Tenant(_)) { REMEMBER_GOOD } else { REMEMBER_BAD };
             if at.elapsed() < keep {
-                return tenant.clone().map_or(Caller::Unknown, Caller::Tenant);
+                return caller.clone();
             }
         }
         let got = self
@@ -82,8 +84,8 @@ impl KeyRing {
             .key("sk", AttributeValue::S("KEY".into()))
             .send()
             .await;
-        let tenant = match got {
-            Ok(out) => out.item.and_then(|it| tenant_of(&it)),
+        let caller = match got {
+            Ok(out) => out.item.map_or(Caller::Unknown, |it| owner_of(&it)),
             Err(e) => {
                 warn!(error = %aws_sdk_dynamodb::error::DisplayErrorContext(&e), "could not look up api key");
                 return Caller::Unavailable;
@@ -93,16 +95,16 @@ impl KeyRing {
         if cache.len() >= MAX_CACHED {
             cache.clear();
         }
-        cache.insert(h, (Instant::now(), tenant.clone()));
-        tenant.map_or(Caller::Unknown, Caller::Tenant)
+        cache.insert(h, (Instant::now(), caller.clone()));
+        caller
     }
 }
 
-fn tenant_of(item: &HashMap<String, AttributeValue>) -> Option<String> {
+fn owner_of(item: &HashMap<String, AttributeValue>) -> Caller {
     if item.get("revoked").and_then(|v| v.as_bool().ok()) == Some(&true) {
-        return None;
+        return Caller::Revoked;
     }
-    item.get("tenant")?.as_s().ok().cloned()
+    item.get("tenant").and_then(|v| v.as_s().ok()).map_or(Caller::Unknown, |t| Caller::Tenant(t.clone()))
 }
 
 #[cfg(test)]
@@ -125,10 +127,12 @@ mod tests {
     }
 
     #[test]
-    fn revoked_keys_have_no_tenant() {
+    fn revoked_keys_are_told_apart() {
         let mut it = HashMap::from([("tenant".to_string(), AttributeValue::S("a".into()))]);
-        assert_eq!(tenant_of(&it).as_deref(), Some("a"));
+        assert_eq!(owner_of(&it), Caller::Tenant("a".into()));
         it.insert("revoked".into(), AttributeValue::Bool(true));
-        assert_eq!(tenant_of(&it), None);
+        assert_eq!(owner_of(&it), Caller::Revoked);
+        assert!(!Caller::Revoked.may_act_for("a"));
+        assert_eq!(owner_of(&HashMap::new()), Caller::Unknown);
     }
 }

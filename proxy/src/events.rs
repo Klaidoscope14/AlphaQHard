@@ -10,6 +10,7 @@
 //!   platform is down at that moment, what it still keeps is lost.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -36,6 +37,8 @@ pub struct Direct {
     api_key: String,
     /// Events our platform has not accepted yet, oldest first.
     unsent: Mutex<VecDeque<UsageEvent>>,
+    /// How many to send at once: fewer after a batch was refused.
+    batch: AtomicUsize,
     after: After,
 }
 
@@ -73,7 +76,7 @@ impl Direct {
     async fn send_some(&self) -> bool {
         let events: Vec<UsageEvent> = {
             let mut unsent = self.unsent.lock().unwrap_or_else(|e| e.into_inner());
-            let n = unsent.len().min(DIRECT_BATCH);
+            let n = unsent.len().min(self.batch.load(Ordering::Relaxed));
             unsent.drain(..n).collect()
         };
         if events.is_empty() {
@@ -91,21 +94,43 @@ impl Direct {
         match sent {
             Ok(r) if r.status().is_success() => {
                 report_rejected(r).await;
+                self.batch.store(DIRECT_BATCH, Ordering::Relaxed);
+                return true;
+            }
+            Ok(r) if for_good(r.status()) => {
+                let n = batch.events.len();
+                if n == 1 {
+                    error!(status = %r.status(), "our platform cannot take this usage event; it is left out, and that call is in no budget");
+                    return true;
+                }
+                warn!(status = %r.status(), events = n, "ingestion refused a batch; sending it in halves");
+                self.batch.store(n / 2, Ordering::Relaxed);
+                self.put_back(batch.events);
                 return true;
             }
             Ok(r) => warn!(status = %r.status(), "ingestion refused events; will retry with the next call"),
             Err(e) => warn!(error = %e, "ingestion unreachable; will retry with the next call"),
         }
+        self.put_back(batch.events);
+        false
+    }
+
+    fn put_back(&self, events: Vec<UsageEvent>) {
         let mut unsent = self.unsent.lock().unwrap_or_else(|e| e.into_inner());
-        for event in batch.events.into_iter().rev() {
+        for event in events.into_iter().rev() {
             unsent.push_front(event);
         }
         while unsent.len() > MAX_BACKLOG {
             unsent.pop_front();
             warn!("usage backlog full; dropped oldest event");
         }
-        false
     }
+}
+
+/// Whether sending the same batch again can never work: it is too large, or
+/// one of its events cannot be read. Refused keys and outages can pass.
+fn for_good(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 400 | 413 | 415 | 422)
 }
 
 /// A refused event is a call nobody counts, so it must not go by in silence.
@@ -117,7 +142,7 @@ async fn report_rejected(answer: reqwest::Response) {
 
 /// Lambda mode: no task of its own.
 pub fn direct(http: reqwest::Client, ingest_url: String, api_key: String, after: After) -> Arc<Direct> {
-    Arc::new(Direct { http, ingest_url, api_key, unsent: Mutex::default(), after })
+    Arc::new(Direct { http, ingest_url, api_key, unsent: Mutex::default(), batch: AtomicUsize::new(DIRECT_BATCH), after })
 }
 
 pub struct FlushSettings {
@@ -158,8 +183,9 @@ async fn run(mut rx: mpsc::Receiver<UsageEvent>, http: reqwest::Client, s: Flush
 }
 
 async fn flush(http: &reqwest::Client, s: &FlushSettings, backlog: &mut VecDeque<UsageEvent>) {
+    let mut most = s.batch_size;
     while !backlog.is_empty() {
-        let n = backlog.len().min(s.batch_size);
+        let n = backlog.len().min(most);
         let batch = EventBatch { events: backlog.iter().take(n).cloned().collect() };
         let sent = http
             .post(&s.ingest_url)
@@ -173,6 +199,15 @@ async fn flush(http: &reqwest::Client, s: &FlushSettings, backlog: &mut VecDeque
                 backlog.drain(..n);
                 debug!(count = n, "sent usage events");
                 report_rejected(r).await;
+                most = s.batch_size;
+            }
+            Ok(r) if for_good(r.status()) && n == 1 => {
+                error!(status = %r.status(), "our platform cannot take this usage event; it is left out, and that call is in no budget");
+                backlog.pop_front();
+            }
+            Ok(r) if for_good(r.status()) => {
+                warn!(status = %r.status(), events = n, "ingestion refused a batch; sending it in halves");
+                most = n / 2;
             }
             Ok(r) => {
                 warn!(status = %r.status(), kept = backlog.len(), "ingestion refused events; will retry");

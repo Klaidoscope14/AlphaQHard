@@ -11,6 +11,7 @@ Extra routes for the dashboard:
 
 from __future__ import annotations
 
+import math
 import time
 
 import httpx
@@ -104,10 +105,11 @@ async def settings_route(request: Request) -> JSONResponse:
     try:
         wait = int(body["wait_minutes"])
         min_usd = float(body.get("min_usd_per_min", config.DEFAULT_MIN_USD_PER_MIN))
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return JSONResponse({"error": "wait_minutes (whole minutes) is required"}, status_code=400)
-    if not app_name or not 1 <= wait <= 60 or min_usd < 0:
-        return JSONResponse({"error": "app is required; wait_minutes must be 1-60"}, status_code=400)
+    # JSON from Python may carry NaN or Infinity, which no spending ever passes.
+    if not app_name or not 1 <= wait <= 60 or not math.isfinite(min_usd) or min_usd < 0:
+        return JSONResponse({"error": "app is required; wait_minutes must be 1-60, min_usd_per_min 0 or more"}, status_code=400)
     data = {"wait_minutes": wait, "min_usd_per_min": min_usd}
     await run_in_threadpool(store.put, store.SETTINGS, body.get("tenant", "dev"), f"APP#{app_name}", data)
     return JSONResponse({"ok": True, "app": app_name, **data})

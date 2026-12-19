@@ -24,6 +24,11 @@ type Decision struct {
 	// the job if this one dies halfway.
 	Choice    string `json:"choice,omitempty"`
 	ClaimedMs int64  `json:"claimed_ms,omitempty"`
+	// The roles of whoever chose, so a copy that finishes the job asks for
+	// their permission and not for an admin's.
+	Roles []string `json:"roles,omitempty"`
+	// Start of the budget's day or month, from the limit service.
+	PeriodMs int64 `json:"period_start_ms,omitempty"`
 }
 
 const (
@@ -57,6 +62,18 @@ func defaultAction(d Decision) (status string, addUSD float64) {
 		return Continued, timeoutAddUSD(d.LimitUSD)
 	}
 	return Stopped, 0
+}
+
+// raisedAlready: did nobody answer, and the budget go up by itself, earlier in
+// this period? Then it must not happen again: each time adds half, so a runaway
+// app would soon have no budget at all.
+func raisedAlready(all []Decision, d Decision) bool {
+	for _, o := range all {
+		if o.App == d.App && o.ID != d.ID && o.PeriodMs == d.PeriodMs && o.Choice == Continued && o.Status != Lapsed && o.ResolvedBy == presetDefault.user {
+			return true
+		}
+	}
+	return false
 }
 
 // abandoned reports whether whoever was applying this decision has died.

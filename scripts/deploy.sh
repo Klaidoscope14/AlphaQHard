@@ -40,11 +40,16 @@ cdk deploy PlatformStack DemoAppsStack \
   --require-approval never --outputs-file cdk-outputs.json ${CDK_ARGS:-}
 
 # What customers download when they connect: the proxy's code, then the template.
+# The code's name contains its fingerprint, and the template names it: that is
+# how CloudFormation notices new code when a customer updates their stack.
+PRINT=$(shasum -a 256 ../target/lambda/proxy/bootstrap | cut -c1-16)
+export PROXY_CODE_KEY="proxy/$PRINT/bootstrap.zip"
 cdk synth CustomerStack --quiet
+grep -q "$PROXY_CODE_KEY" cdk.out/CustomerStack.template.json || { echo "the customer template does not name the new proxy code" >&2; exit 1; }
 BUCKET=$(python3 -c 'import json; print(json.load(open("cdk-outputs.json"))["PlatformStack"]["DownloadsBucket"])')
 ZIP="$(mktemp -d)/bootstrap.zip"
 (cd ../target/lambda/proxy && zip -q -X "$ZIP" bootstrap)
-aws s3 cp "$ZIP" "s3://$BUCKET/proxy/bootstrap.zip" --region "$REGION"
+aws s3 cp "$ZIP" "s3://$BUCKET/$PROXY_CODE_KEY" --region "$REGION"
 aws s3 cp cdk.out/CustomerStack.template.json "s3://$BUCKET/customer-stack.json" --region "$REGION"
 
 python3 - <<'PY'

@@ -89,7 +89,8 @@ func (s *server) recommendations(w http.ResponseWriter, r *http.Request) {
 	tenant := envOr(r.URL.Query().Get("tenant"), "dev")
 	days, groups, err := s.savings(r.Context(), tenant)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		slog.Warn("could not read savings", "tenant", tenant, "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "the savings ideas are not available right now; try again"})
 		return
 	}
 	recs := recommend(groups)

@@ -265,7 +265,7 @@ export default function ConnectPage() {
             <summary className="cursor-pointer text-foreground">Limits, outages, and exactly what the stack creates and may do</summary>
             <ul className="mt-2 list-disc space-y-1 pl-5">
               <li>If our budget service can&apos;t be reached, the proxy keeps the last rules it had (or lets every call through). Your app keeps working.</li>
-              <li>When a budget runs out, new calls wait up to 5 minutes for an admin&apos;s answer. Calls you stop get an HTTP 429 error with code <code className="font-mono text-foreground">aq_budget_reached</code>.</li>
+              <li>When a budget runs out, new calls wait up to 5 minutes for an admin&apos;s answer. At most 5 wait for one app (you can change this in the stack); more get the same error at once. Calls you stop get an HTTP 429 error with code <code className="font-mono text-foreground">aq_budget_reached</code>.</li>
               <li>
                 <b>A proxy</b>: one Lambda function (<code className="font-mono">aq-proxy-&lt;tenant&gt;</code>, 256 MB, arm64) with its own log group.
               </li>

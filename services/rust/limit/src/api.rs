@@ -137,6 +137,10 @@ async fn rules(
     let asked = tenant(q.tenant);
     match keys.identify(headers.get("x-api-key").and_then(|v| v.to_str().ok())).await {
         Caller::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "try again").into_response(),
+        // Said plainly, so the old proxy stops instead of carrying on without rules.
+        Caller::Revoked => {
+            (StatusCode::UNAUTHORIZED, Json(json!({"error": "this connection was replaced", "code": aq_types::CONNECTION_REPLACED}))).into_response()
+        }
         caller if caller.may_act_for(&asked) => Json(e.rules(&asked).await).into_response(),
         _ => (StatusCode::UNAUTHORIZED, "bad api key").into_response(),
     }

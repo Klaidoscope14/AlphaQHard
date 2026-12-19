@@ -97,6 +97,28 @@ func workspaceFor(id string) string {
 	return "w" + hex.EncodeToString(sum[:])[:16]
 }
 
+// freeWorkspace is the workspace this person may start or finish starting.
+// Google gives someone the same sign-in name every time, so a founder who was
+// removed from their old workspace would otherwise get back in as its admin.
+func (s *server) freeWorkspace(ctx context.Context, id, email string) (string, error) {
+	for n := 0; n < 50; n++ {
+		tenant := workspaceFor(id)
+		if n > 0 {
+			tenant = workspaceFor(fmt.Sprintf("%s|%d", id, n))
+		}
+		team, err := s.members(ctx, tenant)
+		if err != nil {
+			return "", err
+		}
+		// Nobody yet, or a sign-up of their own that was interrupted.
+		mine := func(m Member) bool { return m.Email == email && slices.Contains(m.logins(), id) }
+		if len(team) == 0 || slices.ContainsFunc(team, mine) {
+			return tenant, nil
+		}
+	}
+	return "", errors.New("too many workspaces for one sign-in")
+}
+
 // mostWorkspaces: every customer adds background work, so a script that signs
 // up thousands must not slow everyone down. Raise it with MAX_WORKSPACES.
 func mostWorkspaces() int {
@@ -181,6 +203,18 @@ func (s *server) joinSelf(ctx context.Context, id, email string) (string, error)
 				continue
 			}
 			if !slices.Contains(m.logins(), id) {
+				// An invitation nobody has used yet: this person was never asked
+				// whether they want to join. As a viewer they cannot connect an
+				// AWS account by mistake to a team they do not know.
+				if !p.Confirmed && m.Role == "admin" {
+					m.Role = "viewer"
+					for _, l := range m.logins() {
+						if err := s.people.SetRole(ctx, l, m.Role); err != nil {
+							return "", err
+						}
+					}
+					s.writeDown(ctx, p.Tenant, email, "*", email+" joined with Google, as a viewer until an admin changes it")
+				}
 				m.Logins = append(slices.Clone(m.logins()), id)
 			}
 			// Saved first: a sign-in that works must always be one an admin can remove.
@@ -223,7 +257,11 @@ func (s *server) welcome(ctx context.Context, id string) (string, error) {
 	if n >= mostWorkspaces() {
 		return "", errFull
 	}
-	tenant, now := workspaceFor(id), time.Now().UnixMilli()
+	tenant, err := s.freeWorkspace(ctx, id, email)
+	if err != nil {
+		return "", fmt.Errorf("choose a workspace: %w", err)
+	}
+	now := time.Now().UnixMilli()
 	if err := s.addOnce(ctx, "TENANT", tenant, map[string]any{"added_ms": now}); err != nil {
 		return "", fmt.Errorf("save the workspace: %w", err)
 	}

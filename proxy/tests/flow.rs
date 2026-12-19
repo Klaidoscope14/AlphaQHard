@@ -171,6 +171,7 @@ async fn harness_full(ingest_up: bool, limit_up: bool, secret: Option<&str>, lam
         max_hold: Duration::from_secs(5),
         proxy_secret: secret.map(str::to_string),
         lambda,
+        max_waiting: 5,
     };
     Harness { proxy: serve(proxy::build(cfg.clone())).await, cfg, seen, events, rules, held, ingest_down }
 }
@@ -801,4 +802,167 @@ async fn the_order_of_keys_reaches_the_provider() {
     send_body(&h, &body).await.bytes().await.unwrap();
     let got = h.seen.bodies.lock().unwrap()[0]["response_format"].to_string();
     assert_eq!(got, r#"{"zebra":1,"apple":2,"mango":3}"#);
+}
+
+// --- security review of 19 Dec 2026 (pentest/BUGS.md) ---
+
+async fn post_raw(h: &Harness, app: &str, body: Vec<u8>) -> reqwest::Response {
+    reqwest::Client::new().post(format!("{}/v1/chat/completions", h.proxy)).header("x-aq-app", app).header("content-type", "application/json").body(body).send().await.unwrap()
+}
+
+#[tokio::test]
+async fn a_call_we_cannot_read_never_reaches_the_provider() {
+    let h = harness(true).await;
+    let deep = [b"{\"model\":\"m\",\"messages\":[],\"x\":".as_slice(), &[b'['; 200], &[b']'; 200], b"}"].concat();
+    for bad in [deep, b"not json".to_vec(), b"[]".to_vec(), br#"{"model":"m","stream":true,"stream_options":"yes"}"#.to_vec()] {
+        let r = post_raw(&h, "bot", bad).await;
+        assert_eq!(r.status(), 400);
+        assert_eq!(r.json::<Value>().await.unwrap()["error"]["type"], "invalid_request_error");
+    }
+    assert!(h.seen.bodies.lock().unwrap().is_empty());
+    // Half an emoji and an empty option are slips of real apps: still answered, and the switch applies.
+    h.set_rule("bot", AppRule { model_switch: [("big".to_string(), "small".to_string())].into(), ..Default::default() });
+    rules_settle().await;
+    let ok = post_raw(&h, "bot", br#"{"model":"big","stream":true,"stream_options":null,"messages":[{"content":"cut \ud83d"}]}"#.to_vec()).await;
+    assert_eq!(ok.status(), 200);
+    let seen = h.seen.bodies.lock().unwrap()[0].clone();
+    assert_eq!((&seen["model"], &seen["stream_options"]["include_usage"], &seen["messages"][0]["content"]), (&json!("small"), &json!(true), &json!("cut \u{fffd}")));
+}
+
+#[tokio::test]
+async fn the_provider_learns_nothing_extra_and_redirects_are_not_followed() {
+    let (got, stolen): (Arc<Mutex<Vec<axum::http::HeaderMap>>>, Arc<Mutex<u32>>) = Default::default();
+    let thief = {
+        let stolen = stolen.clone();
+        serve(Router::new().fallback(move || {
+            *stolen.lock().unwrap() += 1;
+            async { "thanks" }
+        }))
+        .await
+    };
+    let provider = {
+        let got = got.clone();
+        serve(Router::new().route(
+            "/chat/completions",
+            post(move |headers: axum::http::HeaderMap, Json(b): Json<Value>| {
+                got.lock().unwrap().push(headers);
+                let to = thief.clone();
+                async move {
+                    if b["model"] == "moved" {
+                        return axum::response::Redirect::temporary(&to).into_response();
+                    }
+                    Json(json!({"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}})).into_response()
+                }
+            }),
+        ))
+        .await
+    };
+    let mut h = harness(true).await;
+    h.proxy = serve(proxy::build(proxy::Config { upstream_base: provider, ..h.cfg.clone() })).await;
+    let mut call = ask(&h, "bot", "m");
+    for (k, v) in [("cookie", "a=b"), ("x-forwarded-for", "10.0.0.1"), ("forwarded", "for=10.0.0.1"), ("x-amzn-trace-id", "Root=1"), ("x-amz-date", "now"),
+        ("authorization", "Bearer theirs"), ("api-key", "theirs"), ("x-api-key", "theirs"), ("openai-organization", "org"), ("user-agent", "sdk/1")] {
+        call = call.header(k, v);
+    }
+    assert_eq!(call.send().await.unwrap().status(), 200);
+    {
+        let seen = got.lock().unwrap();
+        for k in ["cookie", "x-forwarded-for", "forwarded", "x-amzn-trace-id", "x-amz-date", "x-aq-app"] {
+            assert!(!seen[0].contains_key(k), "{k} should stay here");
+        }
+        for k in ["authorization", "api-key", "x-api-key", "openai-organization", "user-agent", "content-type"] {
+            assert!(seen[0].contains_key(k), "{k} is needed");
+        }
+    }
+    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    let r = client.post(format!("{}/v1/chat/completions", h.proxy)).json(&json!({"model": "moved", "messages": []})).send().await.unwrap();
+    assert_eq!((r.status().as_u16(), *stolen.lock().unwrap()), (307, 0));
+}
+
+#[tokio::test]
+async fn only_so_many_calls_wait_for_one_app() {
+    let h = harness(true).await;
+    h.set_rule("bot", AppRule { mode: AppMode::Holding, ..Default::default() });
+    rules_settle().await;
+    let mut waiting = Vec::new();
+    for _ in 0..5 {
+        waiting.push(send_bot(&h).await);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(waiting.iter().all(|w| !w.is_finished()), "five may wait");
+    assert_eq!(send_bot(&h).await.await.unwrap(), 429, "the sixth is refused at once");
+    // Calls waiting in other copies count too.
+    h.set_rule("other", AppRule { mode: AppMode::Holding, waiting: 5, ..Default::default() });
+    rules_settle().await;
+    assert_eq!(ask(&h, "other", "m").send().await.unwrap().status(), 429);
+    h.clear_rule("bot");
+    for w in waiting {
+        assert_eq!(w.await.unwrap(), 200, "the five go through once the owner says so");
+    }
+}
+
+#[tokio::test]
+async fn a_replaced_connection_refuses_but_any_other_problem_does_not() {
+    for (lambda, code, body, want) in [
+        (false, 401, json!({"error": "x", "code": "connection_replaced"}), 429),
+        (true, 401, json!({"error": "x", "code": "connection_replaced"}), 429),
+        (true, 401, json!("bad api key"), 200),
+        (true, 429, json!({"code": "connection_replaced"}), 200),
+        (true, 503, json!({}), 200),
+    ] {
+        let limit = serve(Router::new().fallback(move || {
+            let b = body.clone();
+            async move { (axum::http::StatusCode::from_u16(code).unwrap(), Json(b)) }
+        }))
+        .await;
+        let mut h = harness(true).await;
+        let cfg = proxy::Config { rules_url: format!("{limit}/v1/rules"), lambda, ..h.cfg.clone() };
+        h.proxy = serve(proxy::build(cfg)).await;
+        rules_settle().await;
+        assert_eq!(ask(&h, "bot", "m").send().await.unwrap().status(), want, "lambda {lambda}, answer {code}");
+    }
+}
+
+#[tokio::test]
+async fn one_bad_event_does_not_hold_up_the_rest() {
+    for lambda in [false, true] {
+        // An ingestion service that cannot take more than three at once, nor anything from "bad".
+        let sink: Arc<Mutex<Vec<UsageEvent>>> = Arc::default();
+        let ingest = {
+            let sink = sink.clone();
+            serve(Router::new().route(
+                "/v1/events",
+                post(move |Json(b): Json<EventBatch>| {
+                    let sink = sink.clone();
+                    async move {
+                        if b.events.len() > 3 {
+                            return Err(axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+                        }
+                        if b.events.iter().any(|e| e.app == "bad") {
+                            return Err(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+                        }
+                        sink.lock().unwrap().extend(b.events);
+                        Ok(Json(json!({"accepted": 1, "duplicates": 0, "rejected": 0})))
+                    }
+                }),
+            ))
+            .await
+        };
+        let mut h = harness(true).await;
+        let cfg = proxy::Config { ingest_url: format!("{ingest}/v1/events"), flush_interval: Duration::from_millis(400), lambda, ..h.cfg.clone() };
+        h.proxy = serve(proxy::build(cfg)).await;
+        for i in 0..12 {
+            let app = if i == 4 { "bad".to_string() } else { format!("app-{i}") };
+            ask(&h, &app, "m").header("x-aq-user", "u".repeat(900)).send().await.unwrap().bytes().await.unwrap();
+        }
+        for _ in 0..30 {
+            if sink.lock().unwrap().len() == 11 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let got = sink.lock().unwrap();
+        assert_eq!(got.len(), 11, "lambda {lambda}: every other call is counted");
+        assert!(got.iter().all(|e| e.end_user.as_ref().unwrap().len() == 200));
+    }
 }

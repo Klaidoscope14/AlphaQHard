@@ -61,6 +61,7 @@ async fn main() {
         max_hold: Duration::from_secs(5),
         proxy_secret: None,
         lambda: false,
+        max_waiting: 1000,
     }))
     .await;
 

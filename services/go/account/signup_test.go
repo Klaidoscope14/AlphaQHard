@@ -203,3 +203,104 @@ func TestLoginsFallBackToTheAddress(t *testing.T) {
 		t.Fatal("quotes would break the search for an address")
 	}
 }
+
+// --- security review of 19 Dec 2026 (pentest/BUGS.md, findings 7, 17 and 18) ---
+
+func TestARemovedFounderDoesNotComeBackAsAdmin(t *testing.T) {
+	db, rows := tableStub(t, 1)
+	boss := Person{Email: "boss@acme.test", Confirmed: true}
+	f := &fakePeople{all: map[string]Person{"Google_42": boss}}
+	s := &server{db: db, people: f}
+	ctx := context.Background()
+	old, err := s.welcome(ctx, "Google_42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows["MEMBERS#"+old+"|asha@acme.test"] = `{"email":"asha@acme.test","role":"admin"}`
+	// Asha removes them; Google gives the same name at the next sign-in.
+	delete(rows, "MEMBERS#"+old+"|boss@acme.test")
+	f.all["Google_42"] = boss
+	next, err := s.welcome(ctx, "Google_42")
+	if err != nil || next == old {
+		t.Fatal("back in the old workspace:", next, err)
+	}
+	if _, there := rows["MEMBERS#"+old+"|boss@acme.test"]; there {
+		t.Fatal("back in the old team's list")
+	}
+	// The new one is really theirs, and stays the same.
+	f.all["Google_42"] = boss
+	if again, err := s.welcome(ctx, "Google_42"); again != next || err != nil {
+		t.Fatal(again, next, err)
+	}
+}
+
+func TestOnlyTodaysAdminsMayAct(t *testing.T) {
+	cedar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"allowed":` + map[bool]string{true: "true", false: "false"}[strings.Contains(r.Header.Get("x-aq-roles"), "admin")] + `}`))
+	}))
+	defer cedar.Close()
+	db, rows := tableStub(t, 1)
+	rows["MEMBERS#acme|boss@acme.test"] = `{"email":"boss@acme.test","role":"admin"}`
+	rows["MEMBERS#acme|demoted@acme.test"] = `{"email":"demoted@acme.test","role":"viewer"}`
+	rows["MEMBERS#acme|zoë@acme.test"] = `{"email":"zoë@acme.test","role":"admin"}`
+	s := &server{db: db, people: &fakePeople{all: map[string]Person{}}, limitURL: cedar.URL, http: http.DefaultClient}
+	act := func(user string, h http.HandlerFunc, method, body string) int {
+		r := httptest.NewRequest(method, "/?tenant=acme&email=boss@acme.test", strings.NewReader(body))
+		r.Header.Set("x-aq-user", user)
+		r.Header.Set("x-aq-roles", "admin") // what their sign-in still says
+		w := httptest.NewRecorder()
+		h(w, r)
+		return w.Code
+	}
+	for name, try := range map[string]func(string) int{
+		"invite": func(u string) int {
+			return act(u, s.putMember, "PUT", `{"tenant":"acme","email":"friend@evil.test","role":"admin"}`)
+		},
+		"remove":       func(u string) int { return act(u, s.deleteMember, "DELETE", "") },
+		"roll back":    func(u string) int { return act(u, s.rollback, "POST", `{"tenant":"acme","app":"a","id":"1"}`) },
+		"launch a GPU": func(u string) int { return act(u, s.launchGPU, "POST", `{"tenant":"acme","hours":1}`) },
+		"stop a GPU":   func(u string) int { return act(u, s.stopGPU, "POST", `{"tenant":"acme"}`) },
+		"connect":      func(u string) int { return act(u, s.start, "POST", `{"tenant":"acme","account_id":"123456789012"}`) },
+		"find apps":    func(u string) int { return act(u, s.discover, "GET", "") },
+		"list apps":    func(u string) int { return act(u, s.listApps, "GET", "") },
+	} {
+		for _, user := range []string{"demoted@acme.test", "removed@acme.test", ""} {
+			if code := try(user); code != http.StatusForbidden {
+				t.Errorf("%s by %q answered %d", name, user, code)
+			}
+		}
+	}
+	if len(rows) != 3 {
+		t.Errorf("something was written: %v", rows)
+	}
+	// Real admins still may, also with capitals, or letters the dashboard cannot send.
+	for _, user := range []string{"boss@acme.test", "Boss@Acme.Test", "zo?@acme.test"} {
+		if still, err := s.stillAdmin(context.Background(), "acme", user); !still || err != nil {
+			t.Errorf("%s was turned away: %v", user, err)
+		}
+	}
+	// On a laptop there is no sign-in and no team.
+	if still, _ := (&server{}).stillAdmin(context.Background(), "dev", ""); !still {
+		t.Error("local use must keep working")
+	}
+}
+
+func TestAnUnusedInvitationMakesNobodyAdmin(t *testing.T) {
+	for name, c := range map[string]struct {
+		invited Person
+		role    string
+	}{
+		"never used":       {Person{Email: "v@new.test", Tenant: "acme"}, "viewer"},
+		"signed in before": {Person{Email: "v@new.test", Tenant: "acme", Confirmed: true}, "admin"},
+	} {
+		db, rows := tableStub(t, 1)
+		rows["MEMBERS#acme|v@new.test"] = `{"email":"v@new.test","role":"admin","logins":["inv"]}`
+		f := &fakePeople{all: map[string]Person{"inv": c.invited, "Google_9": {Email: "v@new.test", Confirmed: true}}}
+		s := &server{db: db, people: f}
+		got, err := s.welcome(context.Background(), "Google_9")
+		team, _ := s.members(context.Background(), "acme")
+		if got != "acme" || err != nil || f.joins[0] != "Google_9 acme "+c.role || team[0].Role != c.role {
+			t.Errorf("%s: %s %v %v %+v", name, got, err, f.joins, team)
+		}
+	}
+}

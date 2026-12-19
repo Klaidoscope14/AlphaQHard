@@ -8,6 +8,7 @@
 //! strangers out, and the app and version label requests with no code change.
 
 pub mod after;
+pub mod body;
 pub mod conversation;
 pub mod events;
 pub mod held;
@@ -20,7 +21,7 @@ pub mod trial;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use aq_types::{AppMode, AppRule, ConversationInfo, LoopInfo, Usage, UsageEvent, clean_label};
+use aq_types::{AppMode, AppRule, ConversationInfo, LoopInfo, MAX_LABEL, Usage, UsageEvent, clean_label, clip};
 use axum::body::{Body, Bytes};
 use std::collections::HashMap;
 
@@ -85,6 +86,8 @@ pub struct Config {
     pub proxy_secret: Option<String>,
     /// Running inside AWS Lambda: no background tasks between requests.
     pub lambda: bool,
+    /// Most calls that may wait for one app, in all copies together.
+    pub max_waiting: u32,
 }
 
 impl Config {
@@ -110,6 +113,7 @@ impl Config {
             max_hold: Duration::from_secs(var("MAX_HOLD_S", "300").parse().unwrap_or(300)),
             proxy_secret: std::env::var("PROXY_SECRET").ok().filter(|s| !s.is_empty()),
             lambda: std::env::var("AWS_LAMBDA_RUNTIME_API").is_ok(),
+            max_waiting: var("MAX_WAITING", "").parse().unwrap_or(if std::env::var("AWS_LAMBDA_RUNTIME_API").is_ok() { 5 } else { 1000 }),
         }
     }
 }
@@ -156,6 +160,9 @@ fn assemble(cfg: Config) -> (Router, Option<tokio::task::JoinHandle<()>>, Option
         // Longest silence allowed; answers may stream for as long as they like.
         .read_timeout(SILENCE_TIMEOUT)
         .pool_idle_timeout(Duration::from_secs(90))
+        // A redirect would take the prompt and the provider key to another
+        // address. The app gets the provider's answer as it is.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("http client");
     let rules_settings = RulesSettings {
@@ -289,15 +296,16 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
     let started = Instant::now();
     let ts_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
 
-    // Read the request. Anything that is not JSON is forwarded untouched.
-    let mut parsed: Option<Value> = serde_json::from_slice(&body).ok();
-    let mut model = parsed
-        .as_ref()
-        .and_then(|v| v.get("model"))
-        .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_string();
-    let streamed = parsed.as_ref().and_then(|v| v.get("stream")).and_then(Value::as_bool) == Some(true);
+    // The rules below need to read the request, so one we cannot read goes nowhere.
+    let Some(mut asked) = body::read(&body) else {
+        warn!(bytes = body.len(), "refused a call that is not readable JSON");
+        return bad_request("the request body must be a JSON object");
+    };
+    let mut model = asked.get("model").and_then(Value::as_str).unwrap_or("unknown").to_string();
+    let streamed = asked.get("stream").and_then(Value::as_bool) == Some(true);
+    if asked.get("stream_options").is_some_and(|o| !o.is_object() && !o.is_null()) {
+        return bad_request("stream_options must be an object");
+    }
 
     let label = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
     // Cleaned before the rules are looked up, so they are found under the name we count.
@@ -307,7 +315,7 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
     let salt = state.cfg.proxy_secret.as_deref().unwrap_or(&state.cfg.tenant_id);
     let mut pending = Pending {
         version: name(HDR_VERSION, &state.cfg.default_version),
-        end_user: label(HDR_USER),
+        end_user: label(HDR_USER).map(|u| clip(&u, MAX_LABEL).to_string()),
         app: app.clone(),
         state: state.clone(),
         started,
@@ -316,14 +324,13 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         switched_from: None,
         streamed,
         event_id: uuid::Uuid::new_v4().to_string(),
-        loop_info: parsed.as_ref().and_then(|v| loops::find(v, salt)),
+        loop_info: loops::find(&asked, salt),
         conversation: None,
         copy: None,
         _busy: state.after.work(),
     };
 
-    pending.conversation =
-        parsed.as_ref().and_then(|v| conversation::find(v, salt, &app, pending.end_user.as_deref()));
+    pending.conversation = conversation::find(&asked, salt, &app, pending.end_user.as_deref());
 
     // Apply the owner's rules: wait while held, refuse when stopped.
     let rule = match wait_for_go(&state, &app, started).await {
@@ -345,27 +352,26 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
 
     // Owner-approved model switch.
     let mut switched = None;
-    if let (Some(to), Some(v)) = (rule.model_switch.get(&model), parsed.as_mut()) {
-        v["model"] = json!(to);
+    if let Some(to) = rule.model_switch.get(&model) {
+        asked["model"] = json!(to);
         switched = Some(format!("{model} -> {to}"));
         pending.switched_from = Some(std::mem::replace(&mut model, to.clone()));
     }
     pending.model = model;
-    if let (Some(test), Some(v)) = (&rule.test, parsed.as_ref()) {
+    if let Some(test) = &rule.test {
         let original =
             trial::Original { event_id: pending.event_id.clone(), app, end_user: pending.end_user.clone() };
-        pending.copy = trial::start(&state, test, v, &headers, original);
+        pending.copy = trial::start(&state, test, &asked, &headers, original);
     }
 
-    let out_body = match parsed.as_mut() {
-        Some(v) if streamed || switched.is_some() => {
-            if streamed {
-                // Ask for token usage at the end of the stream; harmless to clients.
-                v["stream_options"]["include_usage"] = json!(true);
-            }
-            Bytes::from(serde_json::to_vec(v).unwrap_or_else(|_| body.to_vec()))
+    let out_body = if streamed || switched.is_some() {
+        if streamed {
+            // Ask for token usage at the end of the stream; harmless to clients.
+            asked["stream_options"]["include_usage"] = json!(true);
         }
-        _ => body,
+        Bytes::from(serde_json::to_vec(&asked).unwrap_or_else(|_| body.to_vec()))
+    } else {
+        body
     };
 
     // In its own task: if the app gives up waiting, the provider still finishes
@@ -448,9 +454,10 @@ async fn forward(pending: Pending, headers: HeaderMap, body: Bytes, switched: Op
     }
 }
 
-/// A provider that answers with an error and reports no usage charged nothing.
+/// A provider that answers with an error, or sends us elsewhere, and reports no
+/// usage charged nothing.
 fn free_if_refused(status: StatusCode) -> Option<Usage> {
-    (status.as_u16() >= 400).then(Usage::default)
+    (status.as_u16() >= 300).then(Usage::default)
 }
 
 fn now_ms() -> u64 {
@@ -494,6 +501,12 @@ async fn hold_loop(
             AppMode::Holding => {
                 held = true;
                 if guard.is_none() {
+                    // On Lambda each waiting call keeps one copy of the function
+                    // busy, and AWS limits those for the customer's whole account.
+                    let waiting = rule.waiting.max(state.held.count(app));
+                    if waiting >= state.cfg.max_waiting {
+                        return Err(format!("AI budget reached for {app}; {waiting} calls are already waiting for a decision"));
+                    }
                     *guard = Some(state.held.enter(app));
                 }
                 state.held.report(app).await;
@@ -519,6 +532,11 @@ async fn hold_loop(
             }
         }
     }
+}
+
+/// OpenAI-style error for a call that cannot be a valid one.
+fn bad_request(message: &str) -> Response {
+    (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": message, "type": "invalid_request_error"}}))).into_response()
 }
 
 /// OpenAI-style error for a call blocked by a budget. The header keeps OpenAI
@@ -584,15 +602,25 @@ fn stream_back(pending: Pending, status: StatusCode, headers: HeaderMap, upstrea
     resp
 }
 
-/// Copies the app's headers for the provider, minus our labels and headers
-/// that belong to one connection only.
+/// Copies the app's headers for the provider, minus our labels, headers that
+/// belong to one connection only, and what Lambda adds about the caller, which
+/// the provider would not have seen without us.
 fn forward_headers(incoming: &HeaderMap) -> HeaderMap {
     let mut out = HeaderMap::new();
+    let named: Vec<String> = incoming
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(',').map(|n| n.trim().to_ascii_lowercase()))
+        .collect();
     for (k, v) in incoming {
         let name = k.as_str();
         if is_hop_header(k)
             || name == "host"
             || name.starts_with("x-aq-")
+            || matches!(name, "cookie" | "forwarded" | "x-real-ip")
+            || ["x-forwarded-", "x-amzn-", "x-amz-"].iter().any(|p| name.starts_with(p))
+            || named.iter().any(|n| n == name)
             // We must read the answer, so it cannot come back compressed.
             || name == "accept-encoding"
         {

@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -99,7 +99,8 @@ func (g *gpuCatalog) get(ctx context.Context) ([]GPUCard, string) {
 	}
 	cards, err := fetchGPUPrices(ctx, g.region)
 	if err != nil {
-		g.err = fmt.Sprintf("could not read AWS GPU prices: %v", err)
+		slog.Warn("could not read AWS GPU prices", "err", err)
+		g.err = "We could not read the GPU prices from AWS right now."
 		return g.cards, g.err
 	}
 	g.cards, g.at, g.err = cards, time.Now(), ""

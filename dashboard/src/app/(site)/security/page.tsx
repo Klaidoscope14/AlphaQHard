@@ -64,7 +64,7 @@ export default function SecurityPage() {
             ["Customers kept apart", "Each customer has their own key, and it only works for their data. We store a fingerprint of the key, not the key."],
             ["Access to your AWS", "Only our AWS account can use the role, and only with a random ID made for you."],
             ["People", "Amazon Cognito checks every sign-in and keeps the passwords. Viewers can look but can't change anything."],
-            ["Changes", "Only admins can connect apps, run tests or roll back. We have no permission to upload code to your account."],
+            ["Changes", "Only admins can connect apps, run tests or roll back. We check the team list each time, so someone you removed can't."],
             ["The AI agent", "It can only read data, and only for one customer at a time."],
             ["Our code", "It's open source. Tests and package checks run on every change."],
           ]}
@@ -80,7 +80,7 @@ export default function SecurityPage() {
         </div>
         <Rows
           items={[
-            ["The role is broad", "AWS can't limit the role to the apps you tick. It could change settings on any Lambda function or ECS service in that account."],
+            ["The role is broad", "AWS can't limit the role to the apps you tick. It could change settings on any Lambda function or ECS service in that account. To change one setting on ECS, AWS also makes us ask for permissions that could start other containers. We only use them for that setting and for going back to an earlier version."],
             ["Settings are visible to us", "When we read an app's settings, AWS also shows us their values. We only use the names and never store the values."],
             ["The gateway address holds a secret", "It can end up in your own logs. Anyone who found it would still need your provider key."],
             ["Sessions last 8 hours", "Someone you remove stays signed in until their session ends."],

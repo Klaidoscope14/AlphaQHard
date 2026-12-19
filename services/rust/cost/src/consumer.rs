@@ -11,15 +11,17 @@
 //! shard, so a restart or takeover continues there instead of re-reading a day.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aq_store::lease::{LEASES, Lease};
 use aq_types::UsageEvent;
+use aq_types::pricing::Prices;
 use aws_sdk_dynamodb::error::SdkError;
 use aws_sdk_dynamodb::operation::transact_write_items::TransactWriteItemsError;
 use aws_sdk_dynamodb::types::{AttributeValue, TransactWriteItem, Update};
 use aws_sdk_dynamodbstreams::types::{AttributeValue as StreamValue, OperationType, ShardIteratorType};
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use aq_store::prices::PriceBook;
 
@@ -46,6 +48,8 @@ fn unix_s() -> u64 {
 pub enum Applied {
     Added,
     AlreadyCounted,
+    /// The database will never take it, however often we try.
+    Unfit,
 }
 
 
@@ -150,6 +154,7 @@ impl Consumer {
 
         let mut lost = Vec::new();
         let mut lag_s = 0;
+        let mut failed = None;
         for (id, iterator) in shards.iter_mut() {
             let Some(current) = iterator.clone() else { continue };
             match self.streams.get_records().shard_iterator(current).limit(1000).send().await {
@@ -166,7 +171,12 @@ impl Consumer {
                         };
                         events.push(ev);
                     }
-                    self.apply_all(&events).await?;
+                    if let Err(e) = self.apply_all(&events).await {
+                        // Read again next time. The other shards hold other
+                        // customers' calls, so they go on.
+                        failed.get_or_insert(e);
+                        continue;
+                    }
                     if let Some(last) = out.records().last().and_then(|r| r.dynamodb()) {
                         if let Some(seq) = last.sequence_number() {
                             self.save_position(id, seq).await?;
@@ -188,7 +198,7 @@ impl Consumer {
         for id in lost {
             shards.remove(&id);
         }
-        Ok(lag_s)
+        failed.map_or(Ok(lag_s), Err)
     }
 
     /// Prices events and adds them to the totals, each once, in batches.
@@ -196,15 +206,20 @@ impl Consumer {
         let mut books = HashMap::new();
         for ev in events {
             if !books.contains_key(&ev.tenant_id) {
-                books.insert(ev.tenant_id.clone(), self.prices.of(&ev.tenant_id).await);
+                books.insert(ev.tenant_id.clone(), self.book(&ev.tenant_id).await?);
             }
         }
         for b in batch::split(events, |e| batch::price(&books[&e.tenant_id], e)) {
-            if self.write(&b).await? == Applied::AlreadyCounted {
+            let written = self.write(&b).await?;
+            if written != Applied::Added {
                 // Read again after a restart or takeover: find which are new.
-                debug!(events = b.events.len(), "batch partly counted before; counting one by one");
+                // Or one of them cannot be stored: find which.
+                debug!(events = b.events.len(), ?written, "batch not taken as a whole; counting one by one");
                 for (ev, _) in &b.events {
-                    self.apply(ev).await?;
+                    if self.apply(ev).await? == Applied::Unfit {
+                        // Left out, so that one bad event cannot stop the counting.
+                        error!(tenant = %ev.tenant_id, event_id = %ev.event_id, "this call could not be counted and was skipped");
+                    }
                 }
                 // Also when every event was counted: a crash may have come
                 // between counting and raising.
@@ -214,9 +229,15 @@ impl Consumer {
         Ok(())
     }
 
+    /// What a customer pays. A call's cost is fixed once it is counted, so we
+    /// wait rather than guess when their own prices cannot be read.
+    async fn book(&self, tenant: &str) -> anyhow::Result<Arc<Prices>> {
+        self.prices.known(tenant).await.ok_or_else(|| anyhow::anyhow!("the prices of {tenant} could not be read"))
+    }
+
     /// Prices one event and adds it to the totals, once.
     pub async fn apply(&self, ev: &UsageEvent) -> anyhow::Result<Applied> {
-        let prices = self.prices.of(&ev.tenant_id).await;
+        let prices = self.book(&ev.tenant_id).await?;
         let mut b = Batch::default();
         b.add(ev, batch::price(&prices, ev));
         self.write(&b).await
@@ -342,6 +363,7 @@ impl Consumer {
             {
                 Applied::AlreadyCounted
             }
+            Err(e) if never(&e) => Applied::Unfit,
             Err(e) => return Err(anyhow::anyhow!(aws_sdk_dynamodb::error::DisplayErrorContext(e).to_string())),
         };
         if applied == Applied::Added {
@@ -383,6 +405,19 @@ impl Consumer {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether trying again is pointless: the data itself is refused (for example,
+/// a row would grow too large). Busy tables and outages are worth another try.
+fn never(e: &SdkError<TransactWriteItemsError>) -> bool {
+    let Some(e) = e.as_service_error() else { return false };
+    match e {
+        TransactWriteItemsError::TransactionCanceledException(c) => {
+            let codes: Vec<_> = c.cancellation_reasons().iter().filter_map(|r| r.code()).filter(|c| *c != "None").collect();
+            !codes.is_empty() && codes.iter().all(|c| matches!(*c, "ValidationError" | "ItemCollectionSizeLimitExceeded"))
+        }
+        other => other.meta().code() == Some("ValidationException"),
     }
 }
 

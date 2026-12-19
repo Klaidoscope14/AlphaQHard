@@ -36,6 +36,15 @@ pub fn clean_label(v: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
+/// The start of a text, at most `max` bytes and never half a character.
+pub fn clip(v: &str, max: usize) -> &str {
+    let mut end = v.len().min(max);
+    while !v.is_char_boundary(end) {
+        end -= 1;
+    }
+    &v[..end]
+}
+
 /// An agent repeating itself: same tool, same input, same result.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoopInfo {
@@ -169,6 +178,17 @@ impl UsageEvent {
                 *v = clean_label(v).unwrap_or_else(|| "unknown".into());
             }
         }
+        self.shorten();
+    }
+
+    /// Cuts the free texts to a size that is safe to store. They are only
+    /// shown, so the start is enough, and the call is still counted.
+    pub fn shorten(&mut self) {
+        for v in [&mut self.end_user, &mut self.finish_reason].into_iter().flatten().chain([&mut self.provider]) {
+            if v.len() > MAX_LABEL {
+                *v = clip(v, MAX_LABEL).to_string();
+            }
+        }
     }
 }
 
@@ -256,7 +276,18 @@ pub struct AppRule {
     pub loops: Option<LoopRule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<TestRule>,
+    /// While holding: calls already waiting, in every proxy together.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub waiting: u32,
 }
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// What our platform answers, as `code`, to a proxy whose connection the
+/// customer replaced. Any other failure means "carry on with the last rules".
+pub const CONNECTION_REPLACED: &str = "connection_replaced";
 
 /// Everything the proxy needs, fetched from the limit service every few seconds.
 /// Apps not listed are unrestricted.
@@ -267,11 +298,17 @@ pub struct Rules {
     /// Loop rule for apps without their own.
     #[serde(default)]
     pub loops: LoopRule,
+    /// Set by the proxy itself: every call is refused, with this explanation.
+    #[serde(skip)]
+    pub closed: Option<String>,
 }
 
 impl Rules {
     /// The rule for one app, with the customer's defaults filled in.
     pub fn for_app(&self, app: &str) -> AppRule {
+        if let Some(why) = &self.closed {
+            return AppRule { mode: AppMode::Stopped, message: Some(why.clone()), ..Default::default() };
+        }
         let mut rule = self.apps.get(app).cloned().unwrap_or_default();
         rule.loops.get_or_insert_with(|| self.loops.clone());
         rule
@@ -305,6 +342,26 @@ mod tests {
         let mut ev = UsageEvent { app: "bot".into(), switched_from: Some("x#y".into()), ..Default::default() };
         ev.clean();
         assert_eq!((ev.app.as_str(), ev.version.as_str(), ev.switched_from.as_deref()), ("bot", "unknown", Some("x-y")));
+    }
+
+    #[test]
+    fn long_texts_are_shortened_not_refused() {
+        let mut ev = UsageEvent { end_user: Some("é".repeat(5000)), provider: "p".repeat(900), ..Default::default() };
+        ev.shorten();
+        assert_eq!((ev.end_user.as_ref().unwrap().len(), ev.provider.len()), (200, 200));
+        let mut fine = UsageEvent { end_user: Some("room#5 é".into()), ..Default::default() };
+        fine.shorten();
+        assert_eq!(fine.end_user.as_deref(), Some("room#5 é"), "nothing else about it changes");
+        assert_eq!((clip("aé", 2), clip("", 5)), ("a", ""));
+    }
+
+    #[test]
+    fn a_closed_connection_refuses_every_app() {
+        let r = Rules { closed: Some("replaced".into()), ..Default::default() };
+        assert_eq!((r.for_app("any").mode, r.for_app("any").message.as_deref()), (AppMode::Stopped, Some("replaced")));
+        // Older services do not send the new field, older proxies do not read it.
+        let old: AppRule = serde_json::from_value(json!({"mode": "holding"})).unwrap();
+        assert_eq!((old.waiting, serde_json::to_value(&old).unwrap()), (0, json!({"mode": "holding"})));
     }
 
     #[test]

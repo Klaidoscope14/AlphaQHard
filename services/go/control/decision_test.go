@@ -44,3 +44,26 @@ func TestAbandoned(t *testing.T) {
 		t.Fatal("finished decisions are never abandoned")
 	}
 }
+
+// Nobody answered: the budget may go up by itself once in a day or month.
+func TestUnansweredContinueRaisesOnlyOnce(t *testing.T) {
+	now := Decision{ID: "new", App: "bot", PeriodMs: 100}
+	raised := Decision{ID: "old", App: "bot", PeriodMs: 100, Status: Continued, Choice: Continued, ResolvedBy: "timeout"}
+	with := func(change func(*Decision)) []Decision { d := raised; change(&d); return []Decision{d} }
+	if !raisedAlready([]Decision{raised}, now) {
+		t.Error("it went up by itself earlier today")
+	}
+	for name, all := range map[string][]Decision{
+		"nothing yet":    nil,
+		"itself":         with(func(d *Decision) { d.ID = "new" }),
+		"another app":    with(func(d *Decision) { d.App = "web" }),
+		"yesterday":      with(func(d *Decision) { d.PeriodMs = 1 }),
+		"the owner did":  with(func(d *Decision) { d.ResolvedBy = "asha@a.test" }),
+		"stopped":        with(func(d *Decision) { d.Status, d.Choice = Stopped, Stopped }),
+		"did not happen": with(func(d *Decision) { d.Status = Lapsed }),
+	} {
+		if raisedAlready(all, now) {
+			t.Errorf("%s: should not count", name)
+		}
+	}
+}

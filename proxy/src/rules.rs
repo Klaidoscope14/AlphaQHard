@@ -9,19 +9,23 @@
 //!
 //! Fail-open either way: if the limit service cannot be reached, the last known
 //! rules stay in force; if none were ever fetched, every app is unrestricted.
+//! The one exception is our platform saying that the customer replaced this
+//! connection: then nobody sets this proxy's rules any more, so it refuses calls.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
-use aq_types::{AppMode, AppRule, Rules};
+use aq_types::{AppMode, AppRule, CONNECTION_REPLACED, Rules};
 use tokio::sync::{Mutex, watch};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::after::After;
 
 /// Rules this old may still be used while new ones are fetched.
 const USABLE: Duration = Duration::from_secs(10);
+/// For the people who look after the app.
+const REPLACED: &str = "this app still uses an Arthos connection that was replaced; connect it again on the Connect page, or remove its OPENAI_BASE_URL setting";
 /// How long a call waits for rules: a little longer for the first ones, because
 /// without any rules a call goes through unchecked.
 const WAIT: Duration = Duration::from_secs(1);
@@ -42,9 +46,16 @@ async fn fetch(http: &reqwest::Client, s: &RulesSettings, most: Duration) -> Res
         .timeout(most)
         .send()
         .await
-        .and_then(|r| r.error_for_status())
         .map_err(|e| e.to_string())?;
-    resp.json::<Rules>().await.map_err(|e| e.to_string())
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        let told = resp.json::<serde_json::Value>().await.unwrap_or_default();
+        if told["code"] == CONNECTION_REPLACED {
+            error!("the customer replaced this connection; refusing every call");
+            return Ok(Rules { closed: Some(REPLACED.into()), ..Default::default() });
+        }
+        return Err("our key was not accepted".into());
+    }
+    resp.error_for_status().map_err(|e| e.to_string())?.json::<Rules>().await.map_err(|e| e.to_string())
 }
 
 /// What happened while waiting for the rules to change.
@@ -155,7 +166,7 @@ pub fn start(http: reqwest::Client, s: RulesSettings) -> RulesHandle {
                     }
                     // Only wake waiting requests when something actually changed.
                     tx.send_if_modified(|cur| {
-                        let changed = cur.apps != rules.apps || cur.loops != rules.loops;
+                        let changed = cur.apps != rules.apps || cur.loops != rules.loops || cur.closed != rules.closed;
                         if changed {
                             *cur = Arc::new(rules);
                         }

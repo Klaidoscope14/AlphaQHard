@@ -79,7 +79,7 @@ On its first run it found that the customer template could be created only in ac
 
 Limitations: the customer's account must use the same region as ours (Mumbai), and only apps that call AI through an OpenAI-style library can be counted. Discovery shows apps that use Bedrock or Anthropic, but leaves them unticked.
 
-While calls are on hold, each waits 5 minutes at most. An app that gives up sooner gets its own timeout error, so set its timeout above 5 minutes (the sample apps use 5.5).
+While calls are on hold, each waits 5 minutes at most, and at most 5 wait for one app (`MaxWaitingCalls` in the customer stack); more are refused at once. An app that gives up sooner gets its own timeout error, so set its timeout above 5 minutes (the sample apps use 5.5).
 
 ## Safe to run
 
@@ -92,6 +92,8 @@ While calls are on hold, each waits 5 minutes at most. An app that gives up soon
 - [Threat model](threat-model.md): what could go wrong, and what is still open.
 
 **What a deploy rebuilds:** each image is made only from its own files (the list is in `infra/platform/stack.go`, next to each image), so a change on the website rebuilds the website and nothing else. The three Rust services are compiled together, once. Needs a file from somewhere new? Add it to that list, or the build cannot find it.
+
+**New proxy code:** each deploy uploads it under a name with its fingerprint. Customers who are already connected get it by updating their stack with the same template address; nothing updates by itself.
 
 **Status page:** `make status-page` puts a small page on the smallest Amazon Lightsail server, in another region, that checks the website, sign-in, the demo and the two addresses customers' proxies use, every minute. `scripts/status-page.sh down` deletes it. It costs $5 a month. We chose a server over Lightsail's container service because new AWS accounts are not allowed any. Nobody can sign in to the server except while the script sets it up.
 

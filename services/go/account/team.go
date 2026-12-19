@@ -13,6 +13,7 @@ import (
 	"net/mail"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/Klaidoscope14/AlphaQHard/services/go/kit/tenants"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -208,9 +209,57 @@ func (s *server) listTeam(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"members": all, "invites_available": s.people != nil})
 }
 
-// mayManageTeam checks the role (Cedar) and that sign-in exists here.
-func (s *server) mayManageTeam(w http.ResponseWriter, r *http.Request) bool {
-	allowed, err := s.may(r, "manage_team", "*")
+// stillAdmin: is this person an admin in the team list right now? Without a
+// sign-in service there is no such list, and the caller's role stands.
+func (s *server) stillAdmin(ctx context.Context, tenant, user string) (bool, error) {
+	if s.people == nil {
+		return true, nil
+	}
+	team, err := s.members(ctx, tenant)
+	if err != nil {
+		return false, err
+	}
+	found := false
+	for _, m := range team {
+		if inHeader(m.Email) != strings.ToLower(user) {
+			continue
+		}
+		if m.Role != "admin" {
+			return false, nil
+		}
+		found = true
+	}
+	return found, nil
+}
+
+// inHeader writes an address as the dashboard sends it (dashboard/src/lib/backend.ts):
+// in JavaScript's own units, with anything but plain ASCII as "?".
+func inHeader(email string) string {
+	var b strings.Builder
+	for _, u := range utf16.Encode([]rune(email)) {
+		if u < 0x21 || u > 0x7e {
+			u = '?'
+		}
+		b.WriteByte(byte(u))
+	}
+	return b.String()
+}
+
+// adminOnly answers for someone who is not an admin any more.
+func (s *server) adminOnly(w http.ResponseWriter, r *http.Request, tenant string) bool {
+	still, err := s.stillAdmin(r.Context(), tenant, r.Header.Get("x-aq-user"))
+	if err != nil {
+		slog.Warn("could not check the team", "err", err)
+		fail(w, http.StatusServiceUnavailable, "could not check your permission; try again")
+	} else if !still {
+		fail(w, http.StatusForbidden, "only admins may do this")
+	}
+	return err == nil && still
+}
+
+// mayManageTeam checks the role (Cedar), the team list, and that sign-in exists here.
+func (s *server) mayManageTeam(w http.ResponseWriter, r *http.Request, tenant string) bool {
+	allowed, err := s.may(r, tenant, "manage_team", "*")
 	switch {
 	case err != nil:
 		slog.Warn("could not check permission", "err", err)
@@ -237,10 +286,10 @@ func (s *server) putMember(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "a valid email address and a role are required")
 		return
 	}
-	if !s.mayManageTeam(w, r) {
+	ctx, tenant, by := r.Context(), envOr(req.Tenant, "dev"), r.Header.Get("x-aq-user")
+	if !s.mayManageTeam(w, r, tenant) {
 		return
 	}
-	ctx, tenant, by := r.Context(), envOr(req.Tenant, "dev"), r.Header.Get("x-aq-user")
 	all, err := s.members(ctx, tenant)
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable, "storage unavailable")
@@ -293,11 +342,11 @@ func (s *server) putMember(w http.ResponseWriter, r *http.Request) {
 
 // DELETE /v1/team?tenant=dev&email=...
 func (s *server) deleteMember(w http.ResponseWriter, r *http.Request) {
-	if !s.mayManageTeam(w, r) {
+	ctx, tenant, by := r.Context(), envOr(r.URL.Query().Get("tenant"), "dev"), r.Header.Get("x-aq-user")
+	if !s.mayManageTeam(w, r, tenant) {
 		return
 	}
 	email, _ := cleanEmail(r.URL.Query().Get("email"))
-	ctx, tenant, by := r.Context(), envOr(r.URL.Query().Get("tenant"), "dev"), r.Header.Get("x-aq-user")
 	all, err := s.members(ctx, tenant)
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable, "storage unavailable")

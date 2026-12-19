@@ -11,6 +11,8 @@
 package customer
 
 import (
+	"os"
+
 	"github.com/aws/aws-cdk-go/awscdk/v2"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awsiam"
 	"github.com/aws/aws-cdk-go/awscdk/v2/awslambda"
@@ -20,9 +22,16 @@ import (
 	"github.com/aws/jsii-runtime-go"
 )
 
-// CodeKey is where scripts/deploy.sh puts the proxy's code in CodeBucket. The
+// codeKey is where scripts/deploy.sh puts the proxy's code in CodeBucket. The
 // stack runs in other people's accounts, so it cannot use our own CDK bucket.
-const CodeKey = "proxy/bootstrap.zip"
+// The name changes with the code (PROXY_CODE_KEY): CloudFormation looks only at
+// the name, so a customer who updates their stack would otherwise keep the old code.
+func codeKey() string {
+	if k := os.Getenv("PROXY_CODE_KEY"); k != "" {
+		return k
+	}
+	return "proxy/bootstrap.zip"
+}
 
 func param(stack awscdk.Stack, id, description string, noEcho bool, def *string) awscdk.CfnParameter {
 	return awscdk.NewCfnParameter(stack, jsii.String(id), &awscdk.CfnParameterProps{
@@ -47,6 +56,10 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 		jsii.String("https://api-cdn.thehive.ai/api/v3"))
 	provider := param(stack, "Provider", "Your AI provider's name, used to look up prices.", false, jsii.String("hive"))
 	codeBucket := param(stack, "CodeBucket", "Our public bucket with the proxy's code (same region as this stack).", false, nil)
+	maxWaiting := awscdk.NewCfnParameter(stack, jsii.String("MaxWaitingCalls"), &awscdk.CfnParameterProps{
+		Type: jsii.String("Number"), Default: jsii.Number(5), MinValue: jsii.Number(1), MaxValue: jsii.Number(500),
+		Description: jsii.String("Most calls of one app that may wait when its budget runs out; more are refused at once. Each keeps one Lambda copy busy, and AWS limits those for your whole account (10 in some new accounts)."),
+	})
 
 	// --- the proxy ---
 	logs := awslogs.NewLogGroup(stack, jsii.String("ProxyLogs"), &awslogs.LogGroupProps{
@@ -59,7 +72,7 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 		Runtime:      awslambda.Runtime_PROVIDED_AL2023(),
 		Architecture: awslambda.Architecture_ARM_64(),
 		Handler:      jsii.String("bootstrap"),
-		Code:         awslambda.Code_FromBucketV2(awss3.Bucket_FromBucketName(stack, jsii.String("Code"), codeBucket.ValueAsString()), jsii.String(CodeKey), nil),
+		Code:         awslambda.Code_FromBucketV2(awss3.Bucket_FromBucketName(stack, jsii.String("Code"), codeBucket.ValueAsString()), jsii.String(codeKey()), nil),
 		MemorySize:   jsii.Number(256),
 		// Requests can be held while the owner decides (up to MAX_HOLD_S), plus the answer.
 		Timeout:  awscdk.Duration_Minutes(jsii.Number(6)),
@@ -73,6 +86,7 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 			"TENANT_ID":         tenant.ValueAsString(),
 			"PROXY_SECRET":      proxySecret.ValueAsString(),
 			"MAX_HOLD_S":        jsii.String("300"),
+			"MAX_WAITING":       maxWaiting.ValueAsString(),
 			"RUST_LOG":          jsii.String("info"),
 		},
 	})
@@ -106,7 +120,9 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	role.AddToPolicy(awsiam.NewPolicyStatement(&awsiam.PolicyStatementProps{
 		// Change an app's AI address, or go back to an earlier version of it. A
 		// Lambda alias and an ECS service need a new version for a new setting.
-		// We cannot upload code: there is no permission for that here.
+		// We cannot upload code to a function. But together with PassRole below,
+		// a task definition could name any image, so whoever took over our platform
+		// could start other containers here. docs/threat-model.md says so too.
 		Sid: jsii.String("PointAppsAtProxyAndRollBack"),
 		Actions: jsii.Strings(
 			"lambda:UpdateFunctionConfiguration", "lambda:PublishVersion", "lambda:UpdateAlias",

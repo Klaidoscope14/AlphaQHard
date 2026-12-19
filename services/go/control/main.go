@@ -110,13 +110,17 @@ func (s *server) manage(ctx context.Context, who actor, body map[string]any) (bo
 	status, text, err := s.post(ctx, s.limitURL+"/internal/manage", body)
 	switch {
 	case err != nil:
-		return false, fmt.Errorf("limit service unreachable: %w", err)
+		slog.Warn("limit service unreachable", "err", err) // holds an internal address
+		return false, errors.New("the budget service did not answer; try again")
 	case status == http.StatusForbidden:
 		var e struct {
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal([]byte(text), &e)
 		return false, fmt.Errorf("%w: %s", errNotAllowed, e.Error)
+	case status >= 500:
+		slog.Warn("limit service failed", "status", status, "answer", text)
+		return false, errors.New("the budget service could not do that right now; try again")
 	case status != http.StatusOK:
 		return false, fmt.Errorf("limit service refused (%d): %s", status, strings.TrimSpace(text))
 	}
@@ -239,7 +243,7 @@ func (s *server) resolve(ctx context.Context, who actor, tenant, id, choice stri
 	if d.Status != Waiting {
 		return d, errDecided
 	}
-	d.Choice, d.AddedUSD, d.ResolvedBy = choice, addUSD, who.user
+	d.Choice, d.AddedUSD, d.ResolvedBy, d.Roles = choice, addUSD, who.user, who.roles
 	return s.apply(ctx, who, d)
 }
 
@@ -260,7 +264,7 @@ func (s *server) apply(ctx context.Context, who actor, d Decision) (Decision, er
 	applied, err := s.manage(ctx, who, body)
 	if err != nil {
 		// Put it back so the owner (or the timeout) can try again.
-		d.Status, d.Choice, d.AddedUSD, d.ResolvedBy, d.ClaimedMs = Waiting, "", 0, "", 0
+		d.Status, d.Choice, d.AddedUSD, d.ResolvedBy, d.Roles, d.ClaimedMs = Waiting, "", 0, "", nil, 0
 		if e := s.put(ctx, d, false); e != nil {
 			slog.Warn("could not reopen decision; it is retried later", "id", d.ID, "err", e)
 		}
@@ -293,6 +297,17 @@ func (s *server) createDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Status, d.CreatedMs = Waiting, time.Now().UnixMilli()
+	if d.OnTimeout == "continue" {
+		// Decided now, so the owner is told what will really happen.
+		all, err := s.list(r.Context(), d.Tenant)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "storage unavailable"})
+			return
+		}
+		if raisedAlready(all, d) {
+			d.OnTimeout = "stop"
+		}
+	}
 	err := s.put(r.Context(), d, true)
 	var cond *types.ConditionalCheckFailedException
 	if err != nil && !errors.As(err, &cond) { // already known is fine
@@ -412,8 +427,9 @@ func (s *server) runTimeouts(ctx context.Context, every time.Duration) {
 					choice, add := defaultAction(d)
 					_, err = s.resolve(ctx, presetDefault, t, d.ID, choice, add)
 				case abandoned(d, now):
-					// Already allowed when it was first chosen.
-					_, err = s.apply(ctx, actor{user: d.ResolvedBy, roles: []string{"admin"}}, d)
+					// Asked again with their own roles: the copy that died may not
+					// have got as far as checking them.
+					_, err = s.apply(ctx, actor{user: d.ResolvedBy, roles: d.Roles}, d)
 				}
 				if err != nil && !errors.Is(err, errDecided) {
 					slog.Warn("could not finish decision", "id", d.ID, "err", err)

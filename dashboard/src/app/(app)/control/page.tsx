@@ -132,7 +132,7 @@ function AppCard({ a, decision, onDone, onEdit }: { a: AppView; decision?: Decis
           <p className="font-medium">{a.waiting_calls ? `${waitingText(a.waiting_calls)}.` : "New AI calls are waiting."}</p>
           {a.hold_until_ms && (
             <p>
-              No answer in <Countdown until={a.hold_until_ms} />? {a.budget?.on_timeout === "continue" ? "The budget goes up by 50%." : "Calls stop."}
+              No answer in <Countdown until={a.hold_until_ms} />? {(decision?.on_timeout ?? a.budget?.on_timeout) === "continue" ? "The budget goes up by 50%." : "Calls stop."}
             </p>
           )}
           <button
@@ -315,11 +315,11 @@ function BudgetForm({ initial, saved, apps, onSaved, onCancel }: { initial: Budg
               <span>minutes,</span>
               <select aria-label="If nobody answers" className={`${field} min-w-0 flex-1`} value={b.on_timeout} onChange={(e) => setB({ ...b, on_timeout: e.target.value as Budget["on_timeout"] })}>
                 <option value="stop">stop the calls</option>
-                <option value="continue">raise the budget by 50%</option>
+                <option value="continue">raise the budget by 50%, once</option>
               </select>
             </span>
             <span className="text-xs text-muted">
-              A single call waits 5 minutes at most. Set your app&apos;s own timeout above that, or it gives up sooner.
+              {b.on_timeout === "continue" && `If it runs out again the same ${b.period}, calls stop. `}A single call waits 5 minutes at most. Set your app&apos;s own timeout above that, or it gives up sooner.
             </span>
           </label>
         )}

@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 type fakeCloud struct {
@@ -280,5 +281,26 @@ func TestAStopThatAWSNeverConfirmedIsRepeated(t *testing.T) {
 	}
 	if g, _ = nextGPU(context.Background(), f, g, start.Add(2*time.Minute)); len(f.ended) != 1 || g.Why != "stopped by asha" {
 		t.Fatalf("%+v", g)
+	}
+}
+
+// Only a clear no from AWS means that nothing was started.
+func TestWhichLaunchErrorsAreClear(t *testing.T) {
+	answer := func(status int, code string) (error, smithy.APIError) {
+		api := &smithy.GenericAPIError{Code: code}
+		return &smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: status}}, Err: api}, api
+	}
+	for _, c := range []struct {
+		status int
+		code   string
+		want   bool
+	}{
+		{403, "UnauthorizedOperation", false}, {400, "VcpuLimitExceeded", false},
+		{500, "InsufficientInstanceCapacity", false}, {503, "RequestLimitExceeded", false},
+		{500, "InternalError", true}, {503, "Unavailable", true}, {502, "SomethingNew", true},
+	} {
+		if err, api := answer(c.status, c.code); unsure(err, api) != c.want {
+			t.Errorf("%d %s: unsure should be %v", c.status, c.code, c.want)
+		}
 	}
 }

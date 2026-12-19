@@ -539,6 +539,7 @@ impl Engine {
                         "app": s.app,
                         "deadline_ms": s.hold_until_ms,
                         "on_timeout": b.on_timeout,
+                        "period_start_ms": s.period_start_ms,
                         "limit_usd": s.limit_nusd as f64 / USD,
                         "spend_usd": s.spend_nusd as f64 / USD,
                     }),
@@ -558,6 +559,7 @@ impl Engine {
 
     pub async fn rules(&self, tenant: &str) -> Rules {
         let map = self.tenants.lock().await;
+        let held = self.held.lock().await;
         let mut apps: BTreeMap<String, AppRule> = BTreeMap::new();
         let mut loops = Default::default();
         if let Some(t) = map.get(tenant) {
@@ -581,6 +583,7 @@ impl Engine {
                         hold_until_ms: s.hold_until_ms,
                         model_switch: s.model_switch.clone(),
                         message,
+                        waiting: if s.mode == AppMode::Holding { held.waiting(tenant, &s.app, now_ms()) } else { 0 },
                         ..Default::default()
                     },
                 );
@@ -594,7 +597,7 @@ impl Engine {
                 apps.entry(app).or_default().test = Some(test);
             }
         }
-        Rules { generated_ms: now_ms(), apps, loops }
+        Rules { generated_ms: now_ms(), apps, loops, ..Default::default() }
     }
 
     /// For the dashboard. Reads what is saved first, so people see the effect of

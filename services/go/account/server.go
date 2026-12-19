@@ -224,6 +224,9 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, tenant := r.Context(), envOr(req.Tenant, "dev")
+	if !s.adminOnly(w, r, tenant) {
+		return
+	}
 	c, secret, err := s.load(ctx, tenant)
 	if err != nil && !errors.Is(err, errNoConnection) {
 		fail(w, http.StatusServiceUnavailable, "storage unavailable")
@@ -233,6 +236,7 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "an AWS account is already connected")
 		return
 	}
+	var leftBehind []string
 	if err != nil || c.AccountID != req.AccountID || c.Region != region || req.Replace {
 		if g, ok, err := s.loadGPU(ctx, tenant); err == nil && ok && g.active() {
 			fail(w, http.StatusConflict, "stop the GPU server in the old account first; we could not reach it any more")
@@ -244,9 +248,11 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		// Apps in the old account are no longer ours to watch.
+		// Apps in the old account are no longer ours to watch. They still use the
+		// old proxy, which refuses calls from now on.
 		if old, err := s.apps(ctx, tenant); err == nil {
 			for _, a := range old {
+				leftBehind = append(leftBehind, Label(a.Function))
 				_ = s.forgetApp(ctx, tenant, a.Function)
 			}
 		}
@@ -280,7 +286,7 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		"CodeBucket":        s.codeBucket,
 		"AllowGpuLaunch":    allowGPU,
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"connection": c.public(), "connect_url": link, "stack_name": StackName(tenant)})
+	writeJSON(w, http.StatusOK, map[string]any{"connection": c.public(), "connect_url": link, "stack_name": StackName(tenant), "left_behind": leftBehind})
 }
 
 // GET /v1/connect/status?tenant=dev
@@ -317,8 +323,12 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 // connected loads a tenant's connection and checks the stack is ready.
 func (s *server) connected(w http.ResponseWriter, ctx context.Context, tenant string) (Connection, bool) {
 	c, _, err := s.load(ctx, tenant)
-	if err != nil {
+	if errors.Is(err, errNoConnection) {
 		fail(w, http.StatusConflict, err.Error())
+		return c, false
+	} else if err != nil {
+		slog.Warn("could not load the connection", "tenant", tenant, "err", err)
+		fail(w, http.StatusServiceUnavailable, "storage unavailable")
 		return c, false
 	}
 	if c.Status != "connected" || c.ProxyBaseURL == "" {
@@ -359,8 +369,11 @@ func envNames(cfg *lambdatypes.EnvironmentResponse) (names []string) {
 
 // GET /v1/discover?tenant=dev — reads names of settings only; values are never kept.
 func (s *server) discover(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	c, ok := s.connected(w, ctx, envOr(r.URL.Query().Get("tenant"), "dev"))
+	ctx, tenant := r.Context(), envOr(r.URL.Query().Get("tenant"), "dev")
+	if !s.adminOnly(w, r, tenant) {
+		return
+	}
+	c, ok := s.connected(w, ctx, tenant)
 	if !ok {
 		return
 	}
@@ -371,7 +384,8 @@ func (s *server) discover(w http.ResponseWriter, r *http.Request) {
 	for p := lambda.NewListFunctionsPaginator(lc, &lambda.ListFunctionsInput{}); p.HasMorePages(); {
 		page, err := p.NextPage(ctx)
 		if err != nil {
-			fail(w, http.StatusBadGateway, "could not list Lambda functions: "+err.Error())
+			slog.Warn("could not list Lambda functions", "tenant", tenant, "err", err)
+			fail(w, http.StatusBadGateway, "could not list your Lambda functions; check that our stack is still in your AWS account, then try again")
 			return
 		}
 		for _, f := range page.Functions {
@@ -484,8 +498,11 @@ func (s *server) change(w http.ResponseWriter, r *http.Request, connect bool) {
 		fail(w, http.StatusBadRequest, "functions: 1 to 50 app names")
 		return
 	}
-	ctx := r.Context()
-	c, ok := s.connected(w, ctx, envOr(req.Tenant, "dev"))
+	ctx, tenant := r.Context(), envOr(req.Tenant, "dev")
+	if !s.adminOnly(w, r, tenant) {
+		return
+	}
+	c, ok := s.connected(w, ctx, tenant)
 	if !ok {
 		return
 	}
@@ -515,7 +532,8 @@ func (s *server) change(w http.ResponseWriter, r *http.Request, connect bool) {
 			err = t.Write(ctx, was, next)
 		}
 		if err != nil {
-			results = append(results, result{Function: fn, Error: err.Error()})
+			_, why := explain(err)
+			results = append(results, result{Function: fn, Error: why})
 			continue
 		}
 		// Remember connected apps, so we notice when a deploy disconnects one.

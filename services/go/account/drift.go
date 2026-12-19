@@ -236,6 +236,9 @@ func (s *server) alert(ctx context.Context, tenant, app, level, kind, message st
 // contains the proxy's secret, so the dashboard shows it to admins only.
 func (s *server) listApps(w http.ResponseWriter, r *http.Request) {
 	ctx, tenant := r.Context(), envOr(r.URL.Query().Get("tenant"), "dev")
+	if !s.adminOnly(w, r, tenant) {
+		return
+	}
 	if r.URL.Query().Get("check") == "1" {
 		if err := s.checkTenant(ctx, tenant); err != nil {
 			slog.Warn("drift check failed", "tenant", tenant, "err", err)
@@ -277,6 +280,9 @@ func (s *server) setAutoVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenant := envOr(req.Tenant, "dev")
+	if !s.adminOnly(w, r, tenant) {
+		return
+	}
 	apps, err := s.apps(r.Context(), tenant)
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable, "storage unavailable")
