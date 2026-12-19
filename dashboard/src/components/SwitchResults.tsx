@@ -4,7 +4,9 @@
 // it would do.
 
 import { useEffect, useState } from "react";
-import { Section, Tag, type Tone } from "@/components/ui";
+import Fold from "@/components/Fold";
+import SwitchCounts from "@/components/SwitchCounts";
+import { Tag, type Tone } from "@/components/ui";
 import { ago, usePoll } from "@/lib/poll";
 import { type SwitchResult, confirmed, totalSaved } from "@/lib/savings";
 import { usd } from "@/lib/types";
@@ -21,13 +23,12 @@ type Switched = {
 
 const short = (m: string) => m.split("/").pop() ?? m;
 const less = (pct: number) => (pct >= 0 ? `${pct.toFixed(0)}% less` : `${(-pct).toFixed(0)}% more`);
-const signed = (v: number) => (v < 0 ? `−${usd(-v)}` : usd(v));
 
 function verdict(s: Switched, r?: SwitchResult): [string, Tone] {
   if (!r || r.saving_pct === null) return [s.until_ms ? "No calls to compare" : "Waiting for calls", "plain"];
   if (!confirmed(r)) return [s.until_ms ? "Too few calls to say" : "Too few calls yet", "plain"];
-  if ((r.saving_low_pct ?? 0) > 0) return [`Confirmed: saved ${usd(r.saved_usd)}`, "mint"];
-  if ((r.saving_high_pct ?? 0) < 0) return [`Confirmed: cost ${usd(-r.saved_usd)} more`, "red"];
+  if ((r.saving_low_pct ?? 0) > 0) return [`Saved ${usd(r.saved_usd)}`, "mint"];
+  if ((r.saving_high_pct ?? 0) < 0) return [`Cost ${usd(-r.saved_usd)} more`, "red"];
   return ["No clear difference", "plain"];
 }
 
@@ -58,7 +59,7 @@ function Result({ s, r }: { s: Switched; r?: SwitchResult }) {
 }
 
 export default function SwitchResults() {
-  const [data] = usePoll<{ switches: Switched[] }>("/api/switches", 30_000);
+  const [data, , failed] = usePoll<{ switches: Switched[] }>("/api/switches", 30_000);
   const [results, setResults] = useState<Record<string, SwitchResult>>({});
   useEffect(() => {
     let stop = false;
@@ -74,19 +75,33 @@ export default function SwitchResults() {
     };
   }, [data]);
   const switches = [...(data?.switches ?? [])].reverse();
-  if (switches.length === 0) return null;
-  const done = switches.map((s) => results[s.id]).filter(Boolean);
+  const done = switches.map((x) => results[x.id]).filter(Boolean);
+  const saved = totalSaved(done);
+  const now = !data
+    ? failed
+      ? "Could not be loaded"
+      : "Loading…"
+    : switches.length === 0
+      ? "You have not switched a model yet"
+      : !done.some(confirmed)
+        ? "Too few calls since the switch to say"
+        : saved < 0
+          ? `They cost ${usd(-saved)} more so far`
+          : `${usd(saved)} saved so far`;
   return (
-    <Section
-      label="Savings from your switches"
-      intro="Cost per call in the week before each switch, against every call since. If your users' questions changed at the same time, part of the difference is theirs."
-      aside={done.some(confirmed) ? <span className="text-2xl tracking-tight tabular-nums">{signed(totalSaved(done))} in total</span> : undefined}
-    >
-      <ul className="card divide-y divide-line text-sm">
-        {switches.map((s) => (
-          <Result key={s.id} s={s} r={results[s.id]} />
-        ))}
-      </ul>
-    </Section>
+    <Fold title="What your switches saved" now={now}>
+      <p className="max-w-2xl text-sm text-muted">
+        After you switch an app to another model, we compare what a call costs now with the week before. If your users&apos; questions changed at the
+        same time, that is part of the difference.
+      </p>
+      {switches.length > 0 && (
+        <ul className="mt-3 divide-y divide-border text-sm">
+          {switches.map((x) => (
+            <Result key={x.id} s={x} r={results[x.id]} />
+          ))}
+        </ul>
+      )}
+      <SwitchCounts />
+    </Fold>
   );
 }

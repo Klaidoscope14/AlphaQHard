@@ -42,6 +42,7 @@ export function alertText(msg: string): string {
     .replace(/\$(\d+\.\d{3,})/g, (_, n: string) => money(Number(n)))
     .replace(/\bday AI budget\b/g, "daily AI budget")
     .replace(/\bmonth AI budget\b/g, "monthly AI budget")
+    .replace("New AI calls are on hold: continue or stop?", "New AI calls are waiting for an answer.")
     .replace(/\(timeout\)/g, "(nobody answered in time, so your default applied)")
     .replace(/\(you\)/g, "(by you)");
 }

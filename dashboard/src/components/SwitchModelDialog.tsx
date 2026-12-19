@@ -103,7 +103,7 @@ export default function SwitchModelDialog() {
               </button>
             ) : (
               <Link
-                href="/optimise#new-test"
+                href={`/optimise?${new URLSearchParams({ app: d.app, from: s.from, to: s.to })}`}
                 onClick={() => setD(null)}
                 className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover"
               >

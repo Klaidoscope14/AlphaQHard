@@ -8,9 +8,9 @@ import { type GpuAnswer, GpuLaunchButton, GpuServer } from "@/components/GpuLaun
 import SwitchResults from "@/components/SwitchResults";
 import { useAdmin } from "@/components/Me";
 import { usePoll } from "@/lib/poll";
-import SwitchCounts from "@/components/SwitchCounts";
+import Fold from "@/components/Fold";
 import { Tag } from "@/components/ui";
-import { money } from "@/lib/format";
+import { alertText, modelName, money } from "@/lib/format";
 import { usd } from "@/lib/types";
 
 type Rec = {
@@ -66,7 +66,7 @@ const count = (v: number) => Math.round(v).toLocaleString("en-US");
 
 function SelfHostCheck({ s }: { s: SelfHost }) {
   return (
-    <div className="mb-4 card text-sm">
+    <div className="mb-4 rounded-lg border border-border p-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-lg tracking-tight break-all">{s.model ? `${s.model} on your own server` : "Your own server"}</h3>
         <Tag tone={s.verdict === "server_cheaper" ? "mint" : "plain"}>{s.verdict ? "Estimate" : "No verdict"}</Tag>
@@ -92,6 +92,74 @@ function SelfHostCheck({ s }: { s: SelfHost }) {
   );
 }
 
+const VERDICT: Record<SelfHost["verdict"], string> = {
+  api_cheaper: "Paying per call is cheaper for you",
+  below_break_even: "Paying per call is cheaper at your volume",
+  server_cheaper: "Your own server could be cheaper",
+  "": "See what it would cost",
+};
+
+// Ideas we can put a figure on come first, then those a test can settle.
+const ORDER = ["cheaper_model", "worth_testing"];
+const rank = (r: Rec) => (ORDER.includes(r.kind) ? ORDER.indexOf(r.kind) : ORDER.length);
+
+function IdeaCard({ r, onTry }: { r: Rec; onTry?: () => void }) {
+  const measured = r.kind === "cheaper_model";
+  const untested = r.kind === "worth_testing";
+  // For the other kinds, `basis` says what to do about it.
+  const more = measured || untested || r.kind === "unmeasured";
+  return (
+    <article className="panel flex flex-col p-5">
+      <p className="text-sm text-muted break-all">{r.app}</p>
+      <h3 className="mt-1 text-lg break-words">
+        {measured ? `Switch to ${modelName(r.to ?? "")}` : untested ? `${modelName(r.to ?? "")} might be cheaper` : r.title}
+      </h3>
+      {r.saving_pct !== null && (
+        <p className="mt-2">
+          <b className="text-success">{r.saving_pct.toFixed(0)}% cheaper</b>
+          {r.monthly_saving_usd !== null && `, about ${money(r.monthly_saving_usd)} a month`}
+        </p>
+      )}
+      <p className="mt-2 text-sm">
+        {measured
+          ? "We measured this on your app's own calls. Check that the answers are still good before you switch."
+          : untested
+            ? "Its prices are lower, but that does not always make the bill lower. A small test will tell."
+            : alertText(r.detail)}
+      </p>
+      {!more && <p className="mt-2 text-sm text-muted">{r.basis}</p>}
+      {more && (
+        <details className="mt-2 text-sm">
+          <summary className="min-h-10 cursor-pointer py-2 text-muted">How do we know?</summary>
+          <div className="grid gap-2 pb-2 text-muted">
+            <p className="break-words">
+              Now on {modelName(r.model)}. {(measured || untested) && alertText(r.detail)}
+            </p>
+            <p>{r.basis}</p>
+          </div>
+        </details>
+      )}
+      <div className="mt-auto flex flex-wrap gap-2 pt-2">
+        {measured && (
+          <Link href="/control" className="btn btn-main">
+            Switch on Control
+          </Link>
+        )}
+        {onTry && r.to && (
+          <button onClick={onTry} className={untested ? "btn btn-main" : "btn"}>
+            <FlaskConical aria-hidden className="size-4" /> {measured ? "Test again" : "Try it on a few calls"}
+          </button>
+        )}
+        {r.kind === "unpriced" && (
+          <Link href="/settings" className="btn btn-main">
+            Add the price
+          </Link>
+        )}
+      </div>
+    </article>
+  );
+}
+
 export default function OptimisePage() {
   const [recs, setRecs] = useState<{ recommendations: Rec[]; requests_analysed: number; days?: number } | null>(null);
   const [recsFailed, setRecsFailed] = useState(false);
@@ -100,8 +168,19 @@ export default function OptimisePage() {
   // Limits come from the connected account; ours would say nothing about theirs.
   const limits = usePoll<GpuAnswer>("/api/gpu", 60_000)[0]?.limits ?? null;
   const fits = (c: Card) => !!limits && c.vcpus <= (c.quota_group === "P" ? limits.p_vcpus : limits.g_and_vt_vcpus);
-  const [idea, setIdea] = useState<Idea | null>(null);
+  // undefined: the test form is closed. null: open and empty.
+  const [idea, setIdea] = useState<Idea | null | undefined>(undefined);
   const admin = useAdmin();
+
+  // The switch dialog sends people here with the test already chosen.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const [app, from, to] = ["app", "from", "to"].map((k) => q.get(k) ?? "");
+    if (!app) return;
+    window.history.replaceState(null, "", "/optimise");
+    const t = setTimeout(() => setIdea({ app, from, to }), 0);
+    return () => clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     fetch("/api/optimise/recommendations", { cache: "no-store" })
@@ -122,91 +201,62 @@ export default function OptimisePage() {
 
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
-      <header className="mb-6">
+      <header className="mb-8">
         <h1 className="page-title">Optimise</h1>
-        <p className="max-w-3xl text-sm text-muted">
-          Spend less on the same calls, worked out from your real ones. We show a saving only after a cost test has measured it on your app. It does
-          not check the answers, so do that yourself before you switch.
-        </p>
+        <p className="text-muted">Ways to pay less for the same AI calls.</p>
       </header>
 
-      <div className="mb-8">
-        <SwitchResults />
-        <SwitchCounts />
-      </div>
-
-      <section>
-        <h2 className="mb-3 font-medium">Savings ideas, last {recs?.days ?? 7} days</h2>
+      <section aria-label="Ideas">
         {!recs && recsFailed ? (
           <p className="text-sm text-critical">Savings ideas could not be loaded. Reload the page to try again.</p>
         ) : !recs ? (
-          <div className="grid gap-3 md:grid-cols-2" aria-busy="true">
-            {[0, 1].map((i) => (
-              <div key={i} className="h-36 animate-pulse rounded-xl bg-surface-muted" />
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" aria-busy="true">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-44 animate-pulse rounded-xl bg-surface-muted" />
             ))}
           </div>
         ) : recs.recommendations.length === 0 ? (
-          <p className="text-sm text-muted">No savings ideas from {recs.requests_analysed} requests. Nothing obvious to change.</p>
+          <p className="rounded-xl border border-dashed border-border-input p-6 text-muted">
+            {recs.requests_analysed > 0
+              ? `We looked at ${count(recs.requests_analysed)} calls from the last ${recs.days ?? 7} days and found nothing to change.`
+              : "Ideas show up here once your apps have made some AI calls."}
+          </p>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2">
-            {recs.recommendations.map((r) => (
-              <div key={r.id} className="panel p-5 text-sm">
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="font-medium">{r.title}</h3>
-                  {r.saving_usd !== null && (
-                    <span className="shrink-0 rounded-full bg-success-subtle px-2 py-0.5 text-xs font-medium text-success">
-                      Measured: {r.saving_pct?.toFixed(0)}% less
-                      {r.monthly_saving_usd !== null && `, ${money(r.monthly_saving_usd)}/month`}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1 text-xs text-muted break-all">
-                  {r.app} · {r.model}
-                </p>
-                <p className="mt-2">{r.detail}</p>
-                <p className="mt-2 text-xs text-muted">How: {r.basis}</p>
-                {r.limit && <p className="mt-1 text-xs text-warning">{r.limit}</p>}
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {admin && r.to && (
-                    <a
-                      href="#new-test"
-                      onClick={() => setIdea({ app: r.app, from: r.model, to: r.to ?? "" })}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-full bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover"
-                    >
-                      <FlaskConical aria-hidden className="size-4" /> Try it on a few calls
-                    </a>
-                  )}
-                  {r.kind === "cheaper_model" && (
-                    <Link href="/control" className="inline-flex min-h-10 items-center rounded-full border border-border-input px-4 font-medium hover:bg-surface-muted">
-                      Review the switch on Control
-                    </Link>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+          <>
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {[...recs.recommendations]
+                .sort((a, b) => rank(a) - rank(b))
+                .map((r) => (
+                  <IdeaCard key={r.id} r={r} onTry={admin ? () => setIdea({ app: r.app, from: r.model, to: r.to ?? "" }) : undefined} />
+                ))}
+            </div>
+            <p className="mt-3 text-sm text-muted">
+              From {count(recs.requests_analysed)} calls in the last {recs.days ?? 7} days.
+            </p>
+          </>
         )}
       </section>
 
-      <CostTests idea={idea} />
+      <CostTests idea={idea} onAsk={setIdea} />
 
       <GpuServer />
 
-      <details className="group mt-8 panel p-5">
-        <summary className="flex min-h-10 cursor-pointer items-center justify-between gap-2 font-medium">
-          Self-host on a GPU instead of paying per request?
-          <span className="text-sm font-normal text-muted group-open:hidden">Show</span>
-        </summary>
-        <div className="mt-3">
+      <div className="mt-10 panel">
+      <SwitchResults />
+      <Fold title="Running a model yourself" now={gpuError ? "Could not be loaded" : gpus ? VERDICT[gpus.self_host.verdict] : "Loading…"}>
+        <p className="mb-4 max-w-2xl text-sm text-muted">
+          Instead of paying for every call, you can rent a server with a graphics card (GPU) from AWS and run an open model on it. You pay for every
+          hour it is on.
+        </p>
         {gpuError && <p className="text-sm text-critical">{gpuError}</p>}
         {!gpus && !gpuError && <p className="text-sm text-muted">Reading AWS GPU prices…</p>}
         {gpus && (
           <>
             <p className="mb-3 text-sm text-muted">
-              AWS on-demand Linux prices in {gpus.region}, {gpus.hours_per_month} hours a month.{" "}
+              AWS prices in {gpus.region}, for a server that is always on.{" "}
               {limits ? (
                 <>
-                  Your account may run {limits.g_and_vt_vcpus} vCPUs of G/VT GPUs and {limits.p_vcpus} of P GPUs.{" "}
+                  Your AWS account may use {limits.g_and_vt_vcpus} vCPUs of G and VT servers and {limits.p_vcpus} of P servers.{" "}
                   {limits.g_and_vt_vcpus === 0 && limits.p_vcpus === 0 && (
                     <a href={gpus.quota_request_url} target="_blank" rel="noreferrer" className="underline">
                       Request a higher GPU limit
@@ -214,7 +264,7 @@ export default function OptimisePage() {
                   )}
                 </>
               ) : (
-                <>Connect your AWS account to see which of these it may run.</>
+                <>Connect your AWS account to see which of these you can start.</>
               )}
               {gpus.warning && <span className="text-warning"> {gpus.warning}</span>}
             </p>
@@ -223,17 +273,16 @@ export default function OptimisePage() {
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {gpus.cards.map((c) => (
-                <div key={c.instance_type} className="panel p-5 text-sm">
+                <div key={c.instance_type} className="rounded-lg border border-border p-4 text-sm">
                   <div className="flex items-center justify-between">
                     <h3 className="font-medium">{c.instance_type}</h3>
                     {limits && <Tag tone={fits(c) ? "mint" : "plain"}>{fits(c) ? "Within your limit" : "Needs a higher limit"}</Tag>}
                   </div>
                   <p className="mt-1 text-muted">
-                    {c.gpus >= 1 ? `${c.gpus} GPU` : `1/${Math.round(1 / c.gpus)} of a GPU`} · {c.gpu_memory} GPU memory · {c.vcpus} vCPU ·{" "}
-                    {c.memory}
+                    {c.gpus >= 1 ? `${c.gpus} GPU` : `1/${Math.round(1 / c.gpus)} of a GPU`} with {c.gpu_memory} of memory
                   </p>
                   <p className="mt-2 tabular-nums">
-                    <b>${c.usd_per_hour.toFixed(3)}</b>/hour · {money(c.usd_per_month)}/month
+                    <b>${c.usd_per_hour.toFixed(2)}</b> an hour, {money(c.usd_per_month)} a month
                   </p>
                   <GpuLaunchButton type={c.instance_type} usdPerHour={c.usd_per_hour} fits={fits(c)} />
                 </div>
@@ -241,8 +290,8 @@ export default function OptimisePage() {
             </div>
           </>
         )}
-        </div>
-      </details>
+      </Fold>
+      </div>
     </main>
   );
 }

@@ -98,7 +98,8 @@ export default function AlertBar() {
   }
 
   // Connect is a setup page; a decision about running apps doesn't belong on it.
-  if (path.startsWith("/connect")) return null;
+  // Alerts lists all of this itself.
+  if (path.startsWith("/connect") || path === "/alerts") return null;
   // Overview opens with the same message, and Control shows both where they are decided.
   const held = path === "/overview" || path === "/control" ? [] : holds;
   const stuck = path === "/control" ? [] : loops;
