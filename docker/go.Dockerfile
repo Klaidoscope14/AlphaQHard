@@ -4,7 +4,9 @@ ARG SERVICE
 WORKDIR /src
 COPY services/go/kit /kit
 COPY services/go/${SERVICE} ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /service .
+# Downloads and compiled packages are kept between builds.
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /service .
 
 FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app

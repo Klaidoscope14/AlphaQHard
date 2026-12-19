@@ -183,7 +183,17 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	url := func(_ string, port int) string { return fmt.Sprintf("http://%s:%d", *alb.LoadBalancerDnsName(), port) }
 
 	// --- images (built with Docker or Finch: CDK_DOCKER=finch) ---
-	image := func(id, file string, args map[string]string) awsecrassets.DockerImageAsset {
+	// Each image is given only the files it is made from. An image is skipped when
+	// those are unchanged, so a change on the website does not rebuild the rest.
+	image := func(id, file string, args map[string]string, from ...string) awsecrassets.DockerImageAsset {
+		only := []*string{jsii.String("*"), jsii.String("!" + file)}
+		for _, f := range from {
+			only = append(only, jsii.String("!"+f))
+		}
+		// Said again, because the lines above let back in what .dockerignore leaves out.
+		for _, f := range []string{"node_modules", ".next", ".venv", "__pycache__", ".pytest_cache", ".env*", ".DS_Store", "*.log", "*.tsbuildinfo"} {
+			only = append(only, jsii.String("**/"+f))
+		}
 		buildArgs := map[string]*string{}
 		for k, v := range args {
 			buildArgs[k] = jsii.String(v)
@@ -193,18 +203,19 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 			File:      jsii.String(file),
 			BuildArgs: &buildArgs,
 			Platform:  awsecrassets.Platform_LINUX_ARM64(),
+			Exclude:   &only,
 		})
 	}
 	fromAsset := func(a awsecrassets.DockerImageAsset) awsecs.ContainerImage {
 		return awsecs.ContainerImage_FromDockerImageAsset(a)
 	}
 	rustImg := func(bin string) awsecs.ContainerImage {
-		return fromAsset(image("Img_"+bin, "docker/rust.Dockerfile", map[string]string{"BIN": bin}))
+		return fromAsset(image("Img_"+bin, "docker/rust.Dockerfile", map[string]string{"BIN": bin}, "Cargo.toml", "Cargo.lock", "crates", "proxy", "services/rust", "config"))
 	}
 	goImg := func(svc string) awsecs.ContainerImage {
-		return fromAsset(image("Img_"+svc, "docker/go.Dockerfile", map[string]string{"SERVICE": svc}))
+		return fromAsset(image("Img_"+svc, "docker/go.Dockerfile", map[string]string{"SERVICE": svc}, "services/go/kit", "services/go/"+svc, "config"))
 	}
-	aiAsset := image("Img_ai", "docker/ai.Dockerfile", nil)
+	aiAsset := image("Img_ai", "docker/ai.Dockerfile", nil, "ai", "config")
 	aiImg := fromAsset(aiAsset)
 
 	// --- API Gateway (public) ---
@@ -385,7 +396,7 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 			env: map[string]string{"AI_PORT": "8086", "COST_URL": url("cost", 8082), "LIMIT_URL": url("limit", 8083), "NOTIFY_URL": url("notification", 8085), "PROXY_URL": hiveBase}},
 		{name: "detector", copies: n, health: append(python[:4:4], "detect"), cpu: 256, memMiB: 1024, image: aiImg, cmd: []string{"detect"}, tables: []string{"detection_state", "detection_settings", "leases"}, reads: []string{"tenants"},
 			env: map[string]string{"CONTROL_URL": url("control", 8084), "INGEST_URL": url("ingestion", 8081), "DEMO_TENANT": demoTenant, "COST_URL": url("cost", 8082), "LIMIT_URL": url("limit", 8083), "NOTIFY_URL": url("notification", 8085), "PROXY_URL": hiveBase}},
-		{name: "dashboard", port: 3000, copies: n, health: []string{"node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"}, cpu: 512, memMiB: 1024, image: fromAsset(image("Img_dashboard", "docker/dashboard.Dockerfile", nil)),
+		{name: "dashboard", port: 3000, copies: n, health: []string{"node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"}, cpu: 512, memMiB: 1024, image: fromAsset(image("Img_dashboard", "docker/dashboard.Dockerfile", nil, "dashboard")),
 			env: map[string]string{"COST_API_URL": url("cost", 8082), "LIMIT_API_URL": url("limit", 8083), "CONTROL_API_URL": url("control", 8084),
 				"NOTIFY_API_URL": url("notification", 8085), "AI_API_URL": url("ai", 8086), "OPTIMISE_API_URL": url("optimisation", 8087),
 				"ACCOUNT_API_URL": url("account", 8088), "AGENTCORE_RUNTIME_ARN": agentArn,

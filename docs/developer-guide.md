@@ -91,6 +91,8 @@ While calls are on hold, each waits 5 minutes at most. An app that gives up soon
 - **Prices:** `make prices` compares `config/prices.json` with Hive's price page (CI does it daily). `scripts/check-bill.py` compares our totals with what Hive charged.
 - [Threat model](threat-model.md): what could go wrong, and what is still open.
 
+**What a deploy rebuilds:** each image is made only from its own files (the list is in `infra/platform/stack.go`, next to each image), so a change on the website rebuilds the website and nothing else. The three Rust services are compiled together, once. Needs a file from somewhere new? Add it to that list, or the build cannot find it.
+
 **Status page:** `make status-page` puts a small page on the smallest Amazon Lightsail server, in another region, that checks the website, sign-in, the demo and the two addresses customers' proxies use, every minute. `scripts/status-page.sh down` deletes it. It costs $5 a month. We chose a server over Lightsail's container service because new AWS accounts are not allowed any. Nobody can sign in to the server except while the script sets it up.
 
 To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheaper demo. `make redeploy` updates the demo account with the settings it needs (put its number in `.env` as `AQ_ACCOUNT`; it refuses any other account), and `make status` shows what is running there.
