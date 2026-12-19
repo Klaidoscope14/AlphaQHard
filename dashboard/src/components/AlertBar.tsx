@@ -127,7 +127,7 @@ export default function AlertBar() {
         <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-hold/40 bg-hold-subtle px-3 py-2 text-sm">
           <PauseCircle aria-hidden className="size-4 shrink-0 text-hold" />
           <span className="min-w-48 flex-1">
-            <b>{a.app}</b> reached its budget. New AI calls are waiting for {admin ? "your answer" : "an admin to answer"}.
+            <b>{a.app}</b> used up its budget. New AI calls are waiting for {admin ? "your answer" : "an admin to answer"}.
           </span>
           <button
             onClick={() => window.dispatchEvent(new CustomEvent(OPEN_HOLD_EVENT, { detail: a.extra?.decision_id }))}

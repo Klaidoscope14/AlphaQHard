@@ -2,11 +2,12 @@
 
 import { every, forget, read } from "@/lib/live";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Pencil, Plus, Repeat, Undo2 } from "lucide-react";
 import History from "@/components/History";
 import LoopGuard from "@/components/LoopGuard";
 import { useAdmin } from "@/components/Me";
+import Popup from "@/components/Popup";
 import Releases from "@/components/Releases";
 import SpikeSettings from "@/components/SpikeSettings";
 import { usePoll, useAction } from "@/lib/poll";
@@ -212,12 +213,7 @@ const newBudget: Budget = {
 };
 
 function BudgetForm({ initial, saved, apps, onSaved, onCancel }: { initial: Budget; saved: boolean; apps: string[]; onSaved: () => void; onCancel: () => void }) {
-  const box = useRef<HTMLDialogElement>(null);
   const [removing, setRemoving] = useState(false);
-  useEffect(() => {
-    const d = box.current;
-    if (d && !d.open) d.showModal();
-  }, []);
 
   const [b, setB] = useState(initial);
   const [limitUsd, setLimitUsd] = useState(String(initial.limit_nusd / NUSD));
@@ -258,16 +254,8 @@ function BudgetForm({ initial, saved, apps, onSaved, onCancel }: { initial: Budg
 
   const field = "h-11 rounded-md border border-border-input bg-transparent px-3";
   return (
-    <dialog
-      ref={box}
-      onClose={onCancel}
-      aria-labelledby="budget-form-h"
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(34rem,calc(100vw-2rem))] overflow-y-auto border border-border bg-surface p-6 text-foreground backdrop:bg-black/60"
-    >
+    <Popup title={editing ? `Budget for ${initial.app === "*" ? "every other app" : initial.app}` : "Add a budget"} onClose={onCancel}>
     <form onSubmit={save} className="flex flex-col gap-5 text-sm">
-      <h2 id="budget-form-h" className="text-2xl font-medium">
-        {editing ? `Budget for ${initial.app === "*" ? "every other app" : initial.app}` : "Add a budget"}
-      </h2>
       {!editing && (
         <label className="flex flex-col gap-1">
           App
@@ -387,7 +375,7 @@ function BudgetForm({ initial, saved, apps, onSaved, onCancel }: { initial: Budg
         </div>
       )}
     </form>
-    </dialog>
+    </Popup>
   );
 }
 

@@ -10,7 +10,7 @@ export default function SettingsPage() {
   const admin = useAdmin();
   const me = useMe();
   return (
-    <Page narrow title="Settings" intro="Who can sign in, where alerts go, and what your models cost.">
+    <Page narrow title="Settings" intro="Alerts, your team and model prices.">
       {admin && (
         <>
           <Channels />

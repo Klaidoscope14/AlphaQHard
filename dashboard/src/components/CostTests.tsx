@@ -4,8 +4,9 @@
 // what they really cost. The app's own answers are not touched.
 
 import { FlaskConical } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useAdmin } from "@/components/Me";
+import Popup from "@/components/Popup";
 import { ErrorText, Section, Tag } from "@/components/ui";
 import { money } from "@/lib/format";
 import { ago, useAction, usePoll } from "@/lib/poll";
@@ -171,11 +172,6 @@ function TestCard({ t, onChange }: { t: Test; onChange: () => void }) {
 }
 
 function NewTest({ idea, onStarted, onClose }: { idea: Idea | null; onStarted: () => void; onClose: () => void }) {
-  const box = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = box.current;
-    if (d && !d.open) d.showModal();
-  }, []);
   const [known] = usePoll<{ models: string[]; apps: Record<string, string[]> }>("/api/optimise/models", 60_000);
   const { busy, error, run } = useAction();
   const [form, setForm] = useState({ app: idea?.app ?? "", from: idea?.from ?? "", to: idea?.to ?? "", max: "", calls: 30, cap: 0.05, spread: true });
@@ -187,17 +183,9 @@ function NewTest({ idea, onStarted, onClose }: { idea: Idea | null; onStarted: (
   const unused = !!known && Object.keys(apps).length === 0;
   const options = (list: string[]) => [...new Set(list.filter(Boolean))].map((m) => <option key={m}>{m}</option>);
   return (
-    <dialog
-      ref={box}
-      onClose={onClose}
-      aria-labelledby="test-h"
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(34rem,calc(100vw-2rem))] overflow-y-auto border border-border bg-surface p-6 text-foreground backdrop:bg-black/60"
-    >
-      <h2 id="test-h" className="text-2xl font-medium">
-        Try another model
-      </h2>
+    <Popup title="Try another model" onClose={onClose}>
       {unused ? (
-        <div className="mt-3 grid justify-items-start gap-4 text-sm">
+        <div className="grid justify-items-start gap-4 text-sm">
           <p>None of your apps made an AI call in the last day. A test needs an app that is in use.</p>
           <button className="btn" onClick={onClose}>
             Close
@@ -205,7 +193,7 @@ function NewTest({ idea, onStarted, onClose }: { idea: Idea | null; onStarted: (
         </div>
       ) : (
         <form
-          className="mt-3 grid gap-5 text-sm"
+          className="grid gap-5 text-sm"
           onSubmit={async (e) => {
             e.preventDefault();
             const max_tokens = form.max ? Number(form.max) : null;
@@ -275,7 +263,7 @@ function NewTest({ idea, onStarted, onClose }: { idea: Idea | null; onStarted: (
           </div>
         </form>
       )}
-    </dialog>
+    </Popup>
   );
 }
 

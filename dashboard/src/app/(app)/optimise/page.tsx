@@ -151,7 +151,7 @@ function IdeaCard({ r, onTry }: { r: Rec; onTry?: () => void }) {
           </button>
         )}
         {r.kind === "unpriced" && (
-          <Link href="/settings" className="btn btn-main">
+          <Link href={`/settings?price=${encodeURIComponent(r.model)}`} className="btn btn-main">
             Add the price
           </Link>
         )}

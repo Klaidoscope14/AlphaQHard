@@ -145,7 +145,7 @@ function Answer({ a, admin }: { a: Alert; admin: boolean }) {
         : a.kind === "drift"
           ? ["/connect", "Connect it again"]
           : a.kind === "unpriced"
-            ? ["/settings", "Add the price"]
+            ? [`/settings?price=${encodeURIComponent(a.extra?.models?.[0] ?? "")}`, "Add the price"]
             : [`/apps/${encodeURIComponent(a.app)}`, "Start it again"];
   if (!admin && a.kind !== "spike") return null;
   return (

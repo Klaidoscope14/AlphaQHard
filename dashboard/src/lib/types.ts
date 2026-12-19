@@ -82,7 +82,7 @@ export type Alert = {
   message: string;
   ts_ms: number;
   dismissed: boolean;
-  extra?: { suggestion?: Suggestion | null; decision_id?: string; loop_id?: string | null };
+  extra?: { suggestion?: Suggestion | null; decision_id?: string; loop_id?: string | null; models?: string[] };
 };
 
 export const NUSD = 1e9;

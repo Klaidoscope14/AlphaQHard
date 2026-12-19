@@ -79,8 +79,8 @@ export function useRequests(windowKey: WindowKey, refreshMs = 10_000, fixed?: Fi
 export const MAX_ROWS = 5000;
 
 export function rowStatus(r: RequestRow): { label: string; tone: "ok" | "hold" | "error" } {
-  if (r.status === 429 && r.finish_reason === BUDGET_REFUSED) return { label: "Refused: budget", tone: "hold" };
-  if (r.status === 429) return { label: "Rate limited (429)", tone: "error" };
+  if (r.status === 429 && r.finish_reason === BUDGET_REFUSED) return { label: "Stopped by budget", tone: "hold" };
+  if (r.status === 429) return { label: "Too many calls", tone: "error" };
   if (r.status >= 400) return { label: `Error ${r.status}`, tone: "error" };
   return { label: "OK", tone: "ok" };
 }

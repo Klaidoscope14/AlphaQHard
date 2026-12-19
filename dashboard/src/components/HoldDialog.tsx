@@ -57,6 +57,8 @@ export default function HoldDialog() {
   const [done, setDone] = useState<{ text: string; resumeApp?: string; sticky?: boolean } | null>(null);
   const shownId = useRef<string | null>(null);
   const forced = useRef<string | null>(null);
+  // The one being answered here: a refresh that sees it settled is not news.
+  const mine = useRef<string | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
   // When the result replaces the controls, move focus to it so keyboard and
   // screen-reader users aren't dropped on the page body.
@@ -79,13 +81,13 @@ export default function HoldDialog() {
       const all = (d.decisions ?? []) as Decision[];
       const waiting = all.filter((x) => x.status === "waiting");
       // The decision on screen was settled elsewhere: by the timer, or another person.
-      const gone = shownId.current ? all.find((x) => x.decision_id === shownId.current && x.status !== "waiting") : undefined;
+      const gone = shownId.current && shownId.current !== mine.current ? all.find((x) => x.decision_id === shownId.current && x.status !== "waiting") : undefined;
       if (gone) {
         shownId.current = null;
         const stopped = gone.status === "stopped";
-        const who = gone.resolved_by === "timeout" ? "Time ran out and nobody answered, so your default ran" : `${gone.resolved_by ?? "Someone"} already decided`;
+        const who = gone.resolved_by === "timeout" ? "Time ran out and nobody answered, so we did what you chose for this" : `${gone.resolved_by ?? "Someone"} already decided`;
         setDone({
-          text: `${who}: ${gone.app} ${stopped ? "is stopped. Its AI calls now get a budget error." : "continues with a higher limit."}`,
+          text: `${who}: ${gone.app} ${stopped ? "is stopped. Its AI calls get an error." : "continues with a bigger budget."}`,
           resumeApp: stopped ? gone.app : undefined,
           sticky: true,
         });
@@ -93,7 +95,7 @@ export default function HoldDialog() {
       const skip = later();
       const next = waiting.find((x) => x.decision_id === forced.current || forced.current === ANY) ?? waiting.find((x) => !skip.includes(x.decision_id)) ?? null;
       setDecision((cur) => {
-        const keep = cur && waiting.some((w) => w.decision_id === cur.decision_id) ? cur : next;
+        const keep = cur && (cur.decision_id === mine.current || waiting.some((w) => w.decision_id === cur.decision_id)) ? cur : next;
         shownId.current = keep?.decision_id ?? null;
         return keep;
       });
@@ -145,17 +147,20 @@ export default function HoldDialog() {
     if (!decision) return;
     setBusy(true);
     setError(null);
+    mine.current = decision.decision_id;
     try {
       await postJSON("/api/control/resolve", { decision_id: decision.decision_id, action, add_usd: add });
       setDone({
         text:
         action === "continue"
-          ? `${decision.app} continues. The waiting calls are going through now. New limit ${usd(limit + add)}.`
-          : `${decision.app} is stopped. The waiting calls and new ones get a budget error until you resume it on Control or its next budget period starts.`,
+          ? `${decision.app} continues. The waiting calls are going through now. New budget: ${usd(limit + add)}.`
+          : `${decision.app} is stopped. Its AI calls get an error until you start it again on Control, or until its next budget period.`,
       });
       forced.current = null;
+      shownId.current = null;
       setDecision(null);
     } catch (e) {
+      mine.current = null;
       setError(e instanceof Error ? e.message : "Could not save the decision");
     } finally {
       setBusy(false);
@@ -192,7 +197,7 @@ export default function HoldDialog() {
                 onClick={() => setDone(null)}
                 className="flex min-h-11 flex-1 items-center justify-center rounded-full bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover"
               >
-                Resume {done.resumeApp}…
+                Start {done.resumeApp} again
               </Link>
             )}
             <button
@@ -210,18 +215,17 @@ export default function HoldDialog() {
           <div aria-hidden className="mx-auto -mt-1 h-1 w-10 rounded-full bg-border sm:hidden" />
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1 rounded-full bg-hold-subtle px-2 py-0.5 text-xs font-medium text-hold">
-              <PauseCircle aria-hidden className="size-3.5" /> On hold
+              <PauseCircle aria-hidden className="size-3.5" /> Waiting for you
             </span>
             <span className="text-xs text-muted">{app?.budget?.period === "month" ? "monthly" : "daily"} budget</span>
           </div>
 
           <div>
             <h2 id="hold-title" className="text-xl font-semibold leading-tight">
-              {decision.app} reached its budget
+              {decision.app} used up its budget
             </h2>
             <p id="hold-desc" className="mt-1 text-sm text-muted">
-              {usd(decision.spend_usd)} of {usd(limit)} spent. New AI calls from {decision.app} wait in the proxy (up to 5 min each), so your customers
-              see a slower answer until you decide.
+              It spent {usd(decision.spend_usd)} of {usd(limit)}. New AI calls wait for up to 5 minutes each, so people using {decision.app} wait too.
             </p>
           </div>
 
@@ -233,7 +237,7 @@ export default function HoldDialog() {
             <p className="flex items-baseline gap-2 text-sm" aria-live="polite">
               <span className="text-2xl font-semibold tabular-nums">{app.waiting_calls.toLocaleString("en-US")}</span>
               <span>
-                {app.waiting_calls === 1 ? "call is" : "calls are"} waiting right now. They show in Requests once they go through or are refused.
+                {app.waiting_calls === 1 ? "call is" : "calls are"} waiting right now.
               </span>
             </p>
           )}
@@ -243,9 +247,8 @@ export default function HoldDialog() {
               {secs > 0 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : "0:00"}
             </span>
             <span className="text-sm">
-              {secs === 0 && now > 0 ? "Time is up. Applying your default: " : "If nobody decides, calls "}
-              <b>{decision.on_timeout === "continue" ? "continue (+50%)" : "stop"}</b>. That is your default.{" "}
-              {decision.on_timeout !== "continue" && "Stopped calls get a budget error."}
+              {secs === 0 && now > 0 ? "Time is up: " : "If nobody answers in time, "}
+              <b>{decision.on_timeout === "continue" ? "the budget goes up by 50%" : "calls stop"}</b>.
             </span>
           </div>
 
@@ -264,7 +267,7 @@ export default function HoldDialog() {
           ) : (
           <>
           <fieldset>
-            <legend className="mb-2 text-sm font-medium">Raise the limit by</legend>
+            <legend className="mb-2 text-sm font-medium">Raise the budget by</legend>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {CHOICES.map((c) => (
                 <label key={c} className={opt(pick === c)}>
@@ -298,7 +301,7 @@ export default function HoldDialog() {
               onClick={() => resolve("continue")}
               className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-primary px-4 font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
             >
-              <Play aria-hidden className="size-4" /> Continue · raise to {usd(limit + (add > 0 ? add : 0))}
+              <Play aria-hidden className="size-4" /> Raise to {usd(limit + (add > 0 ? add : 0))} and continue
             </button>
             <button
               disabled={busy}
