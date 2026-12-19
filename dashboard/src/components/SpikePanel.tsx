@@ -3,6 +3,7 @@
 // Spike detector status per app: probability that spending changed, the
 // expected range (shaded band) and the last hour of spend per minute.
 
+import { SLOW_MS, every, read } from "@/lib/live";
 import { useEffect, useState } from "react";
 import StatusBadge from "@/components/StatusBadge";
 import { EXPLAIN_EVENT } from "@/components/WhyPanel";
@@ -60,18 +61,17 @@ export default function SpikePanel() {
     let stop = false;
     async function load() {
       try {
-        const res = await fetch("/api/ai/anomaly", { cache: "no-store" });
+        const res = await read("/api/ai/anomaly", SLOW_MS);
         const body = await res.json();
         if (!stop && res.ok) setApps(body.apps ?? {});
       } catch {
         /* best-effort */
       }
     }
-    load();
-    const id = setInterval(load, 10_000);
+    const end = every(10_000, load);
     return () => {
       stop = true;
-      clearInterval(id);
+      end();
     };
   }, []);
 

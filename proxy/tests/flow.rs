@@ -465,6 +465,41 @@ async fn lambda_mode_sends_usage_before_the_request_ends() {
 }
 
 #[tokio::test]
+async fn with_time_after_the_answer_the_app_does_not_wait_for_usage() {
+    let h = harness_full(true, true, None, true).await;
+    let (router, background) = proxy::build_for_lambda(h.cfg.clone());
+    background.after.enable();
+    let h = Harness { proxy: serve(router).await, ..h };
+    let seen = std::sync::atomic::AtomicU64::new(0);
+    for n in 1..=2 {
+        let call = background.after.call(); // Lambda hands us a call...
+        let finish = background.finish(&seen, u64::MAX);
+        let answer = async {
+            assert_eq!(send(&h, "bot", "deepseek").await.text().await.unwrap(), SSE);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(h.events.lock().unwrap().len(), n - 1, "the whole answer is there before usage is sent");
+            drop(call); // ...and its answer is over
+        };
+        tokio::join!(finish, answer);
+        assert_eq!(h.events.lock().unwrap().len(), n, "sent before Lambda may freeze us");
+    }
+}
+
+#[tokio::test]
+async fn lambda_mode_uses_known_rules_while_it_fetches_new_ones() {
+    let h = harness_full(true, true, None, true).await;
+    assert_eq!(send(&h, "bot", "deepseek").await.status(), 200);
+    h.set_rule("bot", AppRule { mode: AppMode::Stopped, ..Default::default() });
+    tokio::time::sleep(Duration::from_millis(60)).await; // older than the interval
+    assert_eq!(send(&h, "bot", "deepseek").await.status(), 200, "this one goes by the rules we had");
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(send(&h, "bot", "deepseek").await.status(), 429, "the next one is stopped");
+    h.clear_rule("bot");
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(send(&h, "bot", "deepseek").await.status(), 200, "a stopped app never goes by old rules");
+}
+
+#[tokio::test]
 async fn lambda_mode_keeps_usage_while_our_platform_is_down() {
     let h = harness_full(true, true, None, true).await;
     h.ingest_down.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -756,4 +791,14 @@ async fn a_call_abandoned_during_a_hold_is_never_sent() {
     rules_settle().await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(h.seen.bodies.lock().unwrap().is_empty(), "nobody is waiting for it, so nobody should pay for it");
+}
+
+#[tokio::test]
+async fn the_order_of_keys_reaches_the_provider() {
+    // Models answer in the order of the schema, so it must not be sorted on the way.
+    let h = harness(true).await;
+    let body = json!({"model": "deepseek", "stream": true, "messages": [], "response_format": {"zebra": 1, "apple": 2, "mango": 3}});
+    send_body(&h, &body).await.bytes().await.unwrap();
+    let got = h.seen.bodies.lock().unwrap()[0]["response_format"].to_string();
+    assert_eq!(got, r#"{"zebra":1,"apple":2,"mango":3}"#);
 }

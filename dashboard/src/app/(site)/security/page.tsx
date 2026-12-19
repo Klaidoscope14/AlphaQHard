@@ -23,11 +23,11 @@ export default function SecurityPage() {
           </h1>
         }
       >
-        <p className="lead head-lead">We see numbers and names. Never your prompts, the answers or your keys.</p>
+        <p className="lead head-lead">We see numbers and names. We never see your prompts, the answers or your provider keys.</p>
         <ul className="callouts">
           <li>
-            <b>One window</b>
-            <span>Through it we read the numbers. Everything else stays shut inside your account.</span>
+            <b>Numbers only</b>
+            <span>That is all that leaves your account. Everything else stays inside it.</span>
           </li>
         </ul>
       </Stage>
@@ -45,28 +45,28 @@ export default function SecurityPage() {
         </div>
         <div>
           <h2>
-            <Rise>What never does</Rise>
+            <Rise>What never reaches us</Rise>
           </h2>
           <ul>
             <li>Prompts and answers</li>
-            <li>Your AI provider keys. The gateway doesn&apos;t store or log them</li>
-            <li>AWS access keys. We borrow a role, and you can delete it</li>
+            <li>Your AI provider keys. The gateway passes them on and doesn&apos;t store or log them</li>
+            <li>AWS access keys. We use a role instead, and you can delete it at any time</li>
           </ul>
         </div>
       </section>
 
       <section className="band split">
         <h2>
-          <Rise>How it is protected</Rise>
+          <Rise>How we protect it</Rise>
         </h2>
         <Rows
           items={[
-            ["Customers kept apart", "Each has their own key, stored only as a hash. It opens that customer's data and nothing else."],
-            ["Borrowing your role", "It works for our account only, and only with a random ID made for you."],
-            ["People", "Sign-in runs on Amazon Cognito. Viewers can look but not touch, and our server enforces it."],
-            ["Changes", "Only admins connect apps, run tests or roll back. We have no permission to upload code to your account."],
-            ["The AI agent", "It can only read, one customer at a time."],
-            ["Our code", "Open source. Tests and package checks run on every push."],
+            ["Customers kept apart", "Each customer has their own key, and it only works for their data. We store a fingerprint of the key, not the key."],
+            ["Access to your AWS", "Only our AWS account can use the role, and only with a random ID made for you."],
+            ["People", "Amazon Cognito checks every sign-in and keeps the passwords. Viewers can look but can't change anything."],
+            ["Changes", "Only admins can connect apps, run tests or roll back. We have no permission to upload code to your account."],
+            ["The AI agent", "It can only read data, and only for one customer at a time."],
+            ["Our code", "It's open source. Tests and package checks run on every change."],
           ]}
         />
       </section>
@@ -74,16 +74,16 @@ export default function SecurityPage() {
       <section className="band dark split">
         <div>
           <h2>
-            <Rise>What is still open</Rise>
+            <Rise>{"What isn't perfect yet"}</Rise>
           </h2>
-          <p className="lead">This is a hackathon project, not a certified product. Know these before you connect.</p>
+          <p className="lead">This is a hackathon project, and it has no security certification. Please read these points before you connect.</p>
         </div>
         <Rows
           items={[
-            ["The role is broad", "AWS can't limit it to the apps you tick. It could change settings on any Lambda function or ECS service in that account."],
-            ["Settings are visible to us", "Reading an app's settings shows us their values too. We use the names and never keep the values."],
-            ["The gateway address holds a secret", "It can end up in your own logs. Anyone using it would still need your provider key."],
-            ["Sessions last 8 hours", "Someone you remove stays signed in until theirs runs out."],
+            ["The role is broad", "AWS can't limit the role to the apps you tick. It could change settings on any Lambda function or ECS service in that account."],
+            ["Settings are visible to us", "When we read an app's settings, AWS also shows us their values. We only use the names and never store the values."],
+            ["The gateway address holds a secret", "It can end up in your own logs. Anyone who found it would still need your provider key."],
+            ["Sessions last 8 hours", "Someone you remove stays signed in until their session ends."],
           ]}
         />
       </section>

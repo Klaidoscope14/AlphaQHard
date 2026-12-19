@@ -2,6 +2,7 @@
 
 // Connect wizard: AWS account ID -> one-click stack -> tick AI apps -> first cost.
 
+import { every } from "@/lib/live";
 import Link from "next/link";
 import { Check, ExternalLink, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -94,14 +95,9 @@ export default function ConnectPage() {
 
   // Poll while waiting for the customer's stack.
   useEffect(() => {
-    const first = setTimeout(checkStatus, 0);
-    const id = setInterval(() => {
-      if (conn?.status !== "connected") checkStatus();
-    }, 5000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(id);
-    };
+    if (conn?.status !== "connected") return every(5000, checkStatus);
+    const once = setTimeout(checkStatus, 0);
+    return () => clearTimeout(once);
   }, [checkStatus, conn?.status]);
 
   // After connecting apps, wait for their first AI call to show up.
@@ -110,16 +106,16 @@ export default function ConnectPage() {
     // ECS services are named ecs:<cluster>/<service> here, but <service> in costs.
     const names = new Set(results.filter((r) => r.ok).map((r) => r.function.replace(/^ecs:.*\//, "")));
     const long = setTimeout(() => setWaitedLong(true), 45_000);
-    const id = setInterval(async () => {
+    const end = every(3000, async () => {
       const c = await fetch("/api/costs", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
       const hit = c?.recent?.find((x: { app: string; ts_ms: number }) => names.has(x.app) && x.ts_ms >= (connectedAt.current ?? 0));
       if (hit) {
         setFirstCall(hit.app);
-        clearInterval(id);
+        end();
       }
-    }, 3000);
+    });
     return () => {
-      clearInterval(id);
+      end();
       clearTimeout(long);
     };
   }, [results]);

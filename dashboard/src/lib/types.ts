@@ -2,6 +2,8 @@
 
 type Mode = "normal" | "warning" | "holding" | "stopped";
 
+import { forget } from "@/lib/live";
+
 export type Budget = {
   app: string; // "*" = default for every app
   period: "day" | "month";
@@ -95,6 +97,7 @@ export function usd(v: number): string {
 export async function postJSON(url: string, body: unknown, method = "POST") {
   const res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
+  forget();
   if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
   return data;
 }

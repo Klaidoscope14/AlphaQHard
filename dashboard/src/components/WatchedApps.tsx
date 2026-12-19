@@ -4,6 +4,7 @@
 // app's own AI address back, this offers Reconnect and the exact setting to
 // add to their infrastructure code so it stays.
 
+import { every } from "@/lib/live";
 import { useCallback, useEffect, useState } from "react";
 import { ErrorText, Notice, Section, Tag, type Tone } from "@/components/ui";
 import { postJSON } from "@/lib/types";
@@ -84,12 +85,7 @@ export default function WatchedApps({ refresh }: { refresh: number }) {
     if (r?.ok) setApps((await r.json()).apps ?? []);
   }, []);
   useEffect(() => {
-    const first = setTimeout(load, 0);
-    const id = setInterval(load, 15_000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(id);
-    };
+    return every(15_000, () => load());
   }, [load, refresh]);
 
   async function run(name: string, fn: () => Promise<unknown>) {

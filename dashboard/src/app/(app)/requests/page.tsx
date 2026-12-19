@@ -4,6 +4,7 @@
 // status. Filters live in the URL so other screens can link to a slice,
 // e.g. /requests?app=gift-shop-python&version=v2.4.
 
+import { every, read } from "@/lib/live";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useMemo, useState } from "react";
@@ -47,7 +48,7 @@ function RequestsLog() {
   useEffect(() => {
     let stop = false;
     const load = () =>
-      fetch("/api/limits/state", { cache: "no-store" })
+      read("/api/limits/state")
         .then((r) => r.json())
         .then(
           (s) =>
@@ -57,11 +58,10 @@ function RequestsLog() {
             ),
         )
         .catch(() => {});
-    load();
-    const id = setInterval(load, 5000);
+    const end = every(5000, load);
     return () => {
       stop = true;
-      clearInterval(id);
+      end();
     };
   }, []);
 

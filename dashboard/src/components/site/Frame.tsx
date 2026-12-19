@@ -28,7 +28,7 @@ export default function Frame({ children }: { children: React.ReactNode }) {
       <main id="content">{children}</main>
       <footer className="foot">
         <div className="foot-links">
-          <p>Cost control for AI agents.</p>
+          <p>Keep AI agent costs under control.</p>
           <nav aria-label="Footer">
             <Link href="/product">Product</Link>
             <Link href="/how-it-works">How it works</Link>
@@ -71,7 +71,7 @@ export function Closing({ title }: { title: string }) {
         <Rise>{title}</Rise>
       </h2>
       <div className="closing-copy">
-        <p>The demo is a made-up shop. Click anything.</p>
+        <p>The demo is a made-up shop with sample data. Click on anything.</p>
         {/* Plain links: both are answered by the server, which sets cookies and redirects. */}
         <p className="actions">
           <a className="pill pill-dark" href="/demo">

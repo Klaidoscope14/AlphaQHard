@@ -5,6 +5,7 @@
 // answered. Warnings, spikes, releases and cost tests live on the app cards and
 // in Alerts, so they don't compete with it.
 
+import { every, read } from "@/lib/live";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -37,8 +38,8 @@ export default function AlertBar() {
   const load = useCallback(async () => {
     try {
       const [a, d] = await Promise.all([
-        fetch("/api/alerts", { cache: "no-store" }).then((r) => r.json()),
-        fetch("/api/control/decisions", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+        read("/api/alerts").then((r) => r.json()),
+        read("/api/control/decisions").then((r) => r.json()).catch(() => ({})),
       ]);
       const now = Date.now();
       const all = (a.alerts ?? []) as Alert[]; // newest first
@@ -74,12 +75,7 @@ export default function AlertBar() {
   }, []);
 
   useEffect(() => {
-    const first = setTimeout(load, 0);
-    const id = setInterval(load, 3000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(id);
-    };
+    return every(3000, load);
   }, [load]);
 
   async function dismiss(a: Alert) {

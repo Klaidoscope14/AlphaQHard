@@ -5,28 +5,27 @@ import SpendCounter from "@/components/site/SpendCounter";
 import Stage from "@/components/site/Stage";
 import { Lit, Rise } from "@/components/site/Type";
 
-// Made-up calls for the moving strip.
-const CALLS = [
-  ["support-bot", "$0.0041"],
-  ["search", "$0.0008"],
-  ["gift-finder", "$0.0126"],
-  ["support-bot", "waiting"],
-  ["summaries", "$0.0032"],
-  ["order-help", "$0.0019"],
+// The moving strip: what it does, and the one word that matters.
+const DOES = [
+  ["See what every AI call costs", "live"],
+  ["Set a budget for each app", "and keep it"],
+  ["Catch agents stuck in a loop", "early"],
+  ["Find the release that raised the bill", "by version"],
+  ["Try a cheaper model", "before you switch"],
 ] as const;
 
-// Live calls to Hive, 18 Dec 2026: docs/cost-truth.md, "Proof". Cost per call, today's model = 100.
+// Our own measurements: docs/cost-truth.md, "Proof". Cost per call, before = 100.
 const PROOF = [
   ["What we paid before", 100, ""],
-  ["What the price list said", 49, "51% less"],
-  ["Short questions, measured", 191, "91% more"],
-  ["Long documents, measured", 49, "51% less"],
+  ["What the price list promised", 49, "51% less"],
+  ["Short questions", 191, "91% more"],
+  ["Long documents", 49, "51% less"],
 ] as const;
 
 const STEPS = [
-  ["Connect", "One click in AWS puts our gateway in your account."],
-  ["Pick", "We find the apps that use AI. You choose which to watch."],
-  ["Watch", "The next call shows up with its price. Your code stays as it is."],
+  ["Connect", "One click in AWS adds our gateway to your account."],
+  ["Pick", "We list the apps that use AI. Tick the ones you want to watch."],
+  ["Watch", "Your next AI call shows up with its cost. You don't change any code."],
 ] as const;
 
 export default function HomePage() {
@@ -36,11 +35,11 @@ export default function HomePage() {
         <div className="hero">
           <SpendCounter />
           <h1>
-            <span>Know what your AI agents cost </span>
-            <span>before the bill does.</span>
+            <span>See what your AI agents cost </span>
+            <span>before the bill arrives.</span>
           </h1>
           <div className="hero-intro">
-            <p>We count what your AI agents spend, and check with you before they go over budget.</p>
+            <p>We add up what your AI agents spend. Set a budget, and we ask you before they go over it.</p>
             <p className="actions">
               <a className="pill pill-signal" href="/demo">
                 Try the demo
@@ -54,9 +53,9 @@ export default function HomePage() {
         {/* Said while the camera backs off and the other meters come into view. */}
         <div className="night">
           <p>
-            <Lit>An agent can get stuck and ask the same thing all night. You find out when the bill arrives.</Lit>
+            <Lit>An agent can get stuck and ask the same question all night. You only find out when the bill comes.</Lit>
           </p>
-          <p className="night-stop">Unless something stops it first.</p>
+          <p className="night-stop">We spot it while it happens.</p>
         </div>
         <div className="flood" aria-hidden />
       </Stage>
@@ -65,9 +64,9 @@ export default function HomePage() {
         <div data-tape suppressHydrationWarning>
           {[0, 1, 2, 3].map((copy) => (
             <ul key={copy}>
-              {CALLS.map(([app, cost], i) => (
-                <li key={i} data-held={cost === "waiting" || undefined}>
-                  {app} <i>{cost}</i>
+              {DOES.map(([what, word], i) => (
+                <li key={i} data-dark={i % 2 === 1 || undefined}>
+                  {what} <i>{word}</i>
                 </li>
               ))}
             </ul>
@@ -84,19 +83,16 @@ export default function HomePage() {
         </div>
       </section>
 
-      <Stage name="stacks" tone="dark" length={4} cuts="0.3,0.8">
+      <Stage name="stacks" tone="dark" play={4.5}>
         <div className="proof">
           <h2>
-            <Rise>Cheaper on paper, dearer in real life</Rise>
+            <Rise>A cheaper model can cost you more</Rise>
           </h2>
           <p className="lead">
-            We tried a model with a 51% lower price. Its answers to short questions were four times as long, so they cost 91% more. Now we test
-            before we tell you to switch.
+            We tried a model priced 51% lower. Its answers to short questions were four times longer, so each one cost 91% more. That&apos;s why we
+            test a model on your own calls before we suggest it.
           </p>
-          <p className="label">
-            <span className="with-world">One disc is 1% of what a call cost before. </span>
-            Our own test on Hive, 18 Dec 2026.
-          </p>
+          <p className="label with-world">One disc is 1% of what a call cost before.</p>
         </div>
         <ul className="bars" data-reveal suppressHydrationWarning>
           {PROOF.map(([name, size, change], i) => (

@@ -328,10 +328,11 @@ html[data-grab="held"] .site .stage {
   grid-area: 1 / 1 / auto / -1;
   align-self: stretch;
   display: grid;
-  grid-template-rows: 1fr auto auto;
+  grid-template-rows: 1fr auto;
+  padding-bottom: 60px;
   --lit: #ededef;
 }
-.site .counter:is([data-state="held"], [data-state="stopped"]) {
+.site .counter[data-state="held"] {
   --lit: var(--signal);
 }
 .site .counter-limit {
@@ -384,35 +385,6 @@ html[data-grab="held"] .site .stage {
 .site .reel {
   display: block;
   white-space: pre;
-}
-.site .counter-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 24px;
-  min-height: 60px;
-  padding-top: 8px;
-}
-.site .counter-status {
-  margin-left: auto;
-  font-size: 1.125rem;
-}
-.site .counter-foot .label {
-  color: #c9c9cf;
-}
-.site .counter-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-}
-.site .counter-actions:empty {
-  display: none;
-}
-.site .counter-actions .label {
-  padding-right: 8px;
-  white-space: nowrap;
 }
 .site .night {
   display: grid;
@@ -478,7 +450,7 @@ html[data-grab="held"] .site .stage {
   text-wrap: pretty;
 }
 
-/* Moving strip of calls */
+/* Moving strip of what the product does */
 .site .tape {
   contain: paint;
   overflow: hidden;
@@ -512,7 +484,7 @@ html[data-grab="held"] .site .stage {
   border-radius: 99px;
   background: var(--raised);
 }
-.site .tape [data-held] i {
+.site .tape [data-dark] i {
   background: #0c0c0d;
   color: #ededef;
 }
@@ -832,20 +804,51 @@ html:not(.motion) .site .stage-front:has(.callouts) > .head-lead {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(48px, 0.5fr) minmax(0, 1.25fr);
   align-items: stretch;
-  padding: 44px 20px 20px;
+  padding: 76px 44px 32px 24px;
   border: 1px dashed var(--rule);
   border-radius: 16px;
 }
 .site .flow-yours > .label {
   position: absolute;
-  left: 20px;
-  top: 12px;
+  left: 24px;
+  top: 14px;
 }
+/* Boxes with a top and a side: both are the box's own edge, pushed back. */
 .site .node {
-  padding: 20px;
-  border: 1px solid var(--hair);
-  border-radius: 10px;
-  background: var(--raised);
+  --deep: clamp(10px, 1.7vw, 26px);
+  --face: #2a2a2f;
+  --top: #55555e;
+  --side: #3a3a41;
+  position: relative;
+  z-index: 1;
+  padding: 22px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--face), white 5%), var(--face) 60%);
+  box-shadow:
+    inset 1px 1px 0 rgb(255 255 255 / 0.14),
+    0 26px 34px -14px #000;
+}
+.site .node::before,
+.site .node::after {
+  content: "";
+  position: absolute;
+  transform-origin: 0 100%;
+}
+.site .node::before {
+  left: 0;
+  bottom: 100%;
+  width: 100%;
+  height: var(--deep);
+  background: linear-gradient(90deg, var(--top), color-mix(in srgb, var(--top), white 12%));
+  transform: skewX(-45deg);
+}
+.site .node::after {
+  left: 100%;
+  top: 0;
+  width: var(--deep);
+  height: 100%;
+  background: linear-gradient(var(--side), color-mix(in srgb, var(--side), black 45%));
+  transform: skewY(-45deg);
+  transform-origin: 0 0;
 }
 .site .node b {
   display: block;
@@ -857,15 +860,25 @@ html:not(.motion) .site .stage-front:has(.callouts) > .head-lead {
   color: var(--soft);
 }
 .site .node-main {
-  background: var(--signal);
-  border-color: var(--signal);
+  --face: var(--signal);
+  --top: #ff8f64;
+  --side: #b23a0e;
   color: #0c0c0d;
 }
 .site .node-main span {
   color: inherit;
 }
 .site .node-out {
-  margin-block: 44px 20px;
+  margin-block: 76px 32px;
+}
+/* Each box rises a little when pointed at, like a key coming up. */
+@media (hover: hover) {
+  .motion .site .node {
+    transition: transform 0.5s var(--spring);
+  }
+  .motion .site .node:hover {
+    transform: translate(6px, -6px);
+  }
 }
 .site .wire,
 .site .drop {
@@ -891,7 +904,7 @@ html:not(.motion) .site .stage-front:has(.callouts) > .head-lead {
   grid-column: 1;
   justify-self: end;
   width: 45%;
-  height: 112px;
+  height: 132px;
 }
 .site .drop::before {
   content: "";
@@ -1039,7 +1052,6 @@ html:not(.motion) .site .stage-front:has(.callouts) > .head-lead {
   color: #35353b;
 }
 
-
 @media (max-width: 860px) {
   .site :is(.split, .part, .sees, .foot-links) {
     grid-template-columns: minmax(0, 1fr);
@@ -1091,14 +1103,7 @@ html:not(.motion) .site .stage-front:has(.callouts) > .head-lead {
   .site .hero-intro > p:first-child {
     font-size: 1rem;
   }
-  .site .counter-status {
-    margin-left: 0;
-  }
-  .site .counter-foot {
-    min-height: 108px;
-    align-content: end;
-  }
-  .site .stage-stacks .stage-front {
+      .site .stage-stacks .stage-front {
     padding-top: 80px;
   }
   .site .proof {
@@ -1163,6 +1168,10 @@ html:not(.motion) .site .stage-front:has(.callouts) > .head-lead {
   }
   .site .node-us {
     grid-column: 1;
+    margin-right: 14px;
+  }
+  .site .flow-yours {
+    padding: 56px 30px 24px 16px;
   }
   .site .node-out {
     grid-column: 2;
@@ -1228,7 +1237,6 @@ html:not(.motion) .site .stage-front:has(.callouts) > .head-lead {
   line-height: 1.25;
   letter-spacing: -0.025em;
 }
-
 
 .site .rise-mask {
   display: inline-block;

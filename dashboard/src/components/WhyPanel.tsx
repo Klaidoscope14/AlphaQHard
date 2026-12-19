@@ -3,6 +3,7 @@
 // "Why did cost change?": the AI's checked summary on top, the calculated
 // breakdown (with likely ranges) underneath. Works even if the AI is down.
 
+import { SLOW_MS, read } from "@/lib/live";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { CircleCheck } from "lucide-react";
 import { postJSON } from "@/lib/types";
@@ -63,21 +64,41 @@ export default function WhyPanel() {
   const [askedAt, setAskedAt] = useState(0);
   const resultRef = useRef<HTMLDivElement>(null);
   const focusNext = useRef(false);
+  const latest = useRef(0);
 
   const ask = useCallback(async (wi?: number, focus = false) => {
+    const mine = ++latest.current;
     setBusy(true);
     setError(null);
     focusNext.current = focus;
-    try {
-      const win = WINDOWS[wi ?? w];
-      const at = Date.now();
-      const res = (await postJSON("/api/ai/explain", { current_minutes: win.current, baseline_minutes: win.baseline })) as Explanation;
+    const win = WINDOWS[wi ?? w];
+    const at = Date.now();
+    const explain = (use_ai: boolean): Promise<Explanation> =>
+      postJSON("/api/ai/explain", { current_minutes: win.current, baseline_minutes: win.baseline, use_ai });
+    let words = false;
+    const show = (x: Explanation) => {
+      if (mine !== latest.current) return; // asked again meanwhile
       setAskedAt(at);
-      setData(res);
+      setData(x);
+    };
+    // The numbers take half a second, the AI's words much longer: show each when it is ready.
+    const numbers = explain(false).then(
+      (x) => {
+        if (!words) show({ ...x, ai_note: null });
+        return x;
+      },
+      () => null,
+    );
+    try {
+      const x = await explain(true);
+      words = true;
+      show(x);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "could not explain");
+      const x = await numbers;
+      if (x) show({ ...x, ai_note: "The AI's explanation is not available right now. The numbers below are complete." });
+      else if (mine === latest.current) setError(e instanceof Error ? e.message : "could not explain");
     } finally {
-      setBusy(false);
+      if (mine === latest.current) setBusy(false);
     }
   }, [w]);
 
@@ -88,7 +109,7 @@ export default function WhyPanel() {
     window.addEventListener(EXPLAIN_EVENT, onAsk);
     const t = setTimeout(async () => {
       try {
-        const a = await fetch("/api/ai/anomaly", { cache: "no-store" }).then((r) => r.json());
+        const a = await read("/api/ai/anomaly", SLOW_MS).then((r) => r.json());
         const spiking = Object.values((a.apps ?? {}) as Record<string, { assessment?: { status?: string } }>).some(
           (x) => x.assessment?.status === "spike",
         );
@@ -164,7 +185,9 @@ export default function WhyPanel() {
               </p>
             </div>
           ) : (
-            <p className="text-xs text-muted">{data.ai_note}</p>
+            <p className="text-xs text-muted" role="status">
+              {data.ai_note ?? (busy ? "The AI is writing its explanation…" : null)}
+            </p>
           )}
 
           <div>

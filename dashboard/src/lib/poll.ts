@@ -1,5 +1,6 @@
 "use client";
 
+import { every, read } from "@/lib/live";
 import { useCallback, useEffect, useState } from "react";
 
 const RETRY_MS = 5000;
@@ -11,17 +12,12 @@ export function usePoll<T>(url: string, everyMs: number): [T | null, () => Promi
   const [data, setData] = useState<T | null>(null);
   const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
-    const r = await fetch(url, { cache: "no-store" }).catch(() => null);
+    const r = await read(url).catch(() => null);
     if (r?.ok) setData(await r.json());
     setFailed(!r?.ok);
   }, [url]);
   useEffect(() => {
-    const first = setTimeout(load, 0);
-    const id = setInterval(load, failed ? Math.min(everyMs, RETRY_MS) : everyMs);
-    return () => {
-      clearTimeout(first);
-      clearInterval(id);
-    };
+    return every(failed ? Math.min(everyMs, RETRY_MS) : everyMs, load);
   }, [load, everyMs, failed]);
   return [data, load, failed];
 }

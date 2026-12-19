@@ -28,7 +28,7 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     tracing::info!(%listen, %prices_file, "cost service started");
     let api_key = std::sync::Arc::new(std::env::var("AQ_API_KEY").unwrap_or_else(|_| "dev-key".into()));
-    axum::serve(listener, cost::api::router(cost::api::ApiState { db, api_key, prices, tz_offset_min }))
+    axum::serve(listener, cost::api::router(cost::api::ApiState { db, api_key, prices, days: Default::default(), tz_offset_min }))
         .with_graceful_shutdown(runtime::stop_signal())
         .await?;
     lease.release().await;

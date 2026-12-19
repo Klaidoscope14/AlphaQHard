@@ -6,42 +6,42 @@ import { SCREENS, Screen } from "@/components/site/Screen";
 
 export const metadata: Metadata = {
   title: "Product",
-  description: "See what each AI app costs, hold it at a budget, and test cheaper models on your own calls.",
+  description: "See what each AI app costs, keep it within a budget, and try cheaper models on your own calls.",
 };
 
 const PARTS = [
   {
     title: "Observe",
     rows: [
-      ["Cost, live", "Per app, version, model, user and conversation, with a forecast for the month."],
-      ["Spikes", "You hear about a rise only if it lasts. You decide how long."],
-      ["Why did it change?", "An AI agent explains the rise in plain English. We check its numbers against your data."],
-      ["New releases", "If a new version costs more per request, we tell you."],
+      ["Cost, live", "See spend by app, version, model, user and conversation, plus a forecast for the month."],
+      ["Spikes", "We alert you when spend stays high. You choose how long it has to last."],
+      ["Why did it change?", "An AI agent explains it in plain English, and we check its numbers against your data."],
+      ["New releases", "We tell you if a new version costs more per request."],
     ],
   },
   {
     title: "Control",
     rows: [
-      ["Budgets", "One per app, with a warning on the way."],
-      ["At the limit", "New calls wait while you decide. Calls already sent still finish. No answer? Your default applies."],
-      ["Stuck agents", "We spot an agent repeating itself. Have us ask you first, or stop it straight away."],
-      ["Undo", "Every change is listed and can be undone. App code can go back a release too."],
+      ["Budgets", "Set one for each app. You get a warning before it runs out."],
+      ["At the limit", "New calls wait while you decide, and calls already sent still finish. If you don't answer, we do what you chose in advance."],
+      ["Stuck agents", "We notice when an agent keeps repeating the same step. We can ask you first or stop it right away."],
+      ["Undo", "Budgets, model switches and loop settings can be undone in one click. You can also move an app back to an earlier release."],
     ],
   },
   {
     title: "Optimise",
     rows: [
-      ["Cost tests", "We copy about 30 real calls to a cheaper model. Your users still get the original answers."],
-      ["Real savings", "You see a dollar figure only when the test finds one. After a switch, we show what it really did."],
-      ["Your own server", "GPU prices near you, and how many calls it takes for a server to pay off. Start a small one from here; it deletes itself after 3 hours at most."],
+      ["Cost tests", "We send copies of about 30 real calls to a cheaper model and compare the cost. Your users still get the original answers."],
+      ["Real savings", "We show a saving only after a test has measured it. After you switch, we show what you really saved."],
+      ["Your own server", "See GPU prices and how many calls you need before your own server is cheaper. You can start a small one here. It deletes itself after 3 hours at most."],
     ],
   },
 ] as const;
 
 const CALLOUTS = [
-  ["The wheels count", "Every call adds what it cost, seconds after it was made."],
-  ["The bar stops", "At your limit it comes down, and new calls wait for you."],
-  ["The parts swap", "Another model can take over a job, once a test shows it costs less."],
+  ["It counts", "Every AI call adds its cost within seconds."],
+  ["It stops", "When you reach your limit, new calls wait for your answer."],
+  ["It switches", "Move an app to another model once a test shows it costs less."],
 ] as const;
 
 export default function ProductPage() {
@@ -58,7 +58,7 @@ export default function ProductPage() {
           </h1>
         }
       >
-        <p className="lead head-lead">See the cost. Set the limit. Check a saving before you count on it.</p>
+        <p className="lead head-lead">See what your AI costs, set a limit, and test a cheaper model before you switch.</p>
         {/* One for each way the machine comes apart */}
         <ul className="callouts">
           {CALLOUTS.map(([name, text]) => (
@@ -84,10 +84,10 @@ export default function ProductPage() {
         </h2>
         <Rows
           items={[
-            ["Apps", "AWS Lambda and Amazon ECS, in any language."],
-            ["AI providers", "Anything with an OpenAI-style API. Tested with Hive."],
+            ["Apps", "Apps on AWS Lambda and Amazon ECS, in any language."],
+            ["AI providers", "Any provider with an OpenAI-style API."],
             ["Alerts", "The dashboard, Slack and email."],
-            ["Not yet", "Amazon EKS, Microsoft Teams, Bedrock and Anthropic formats."],
+            ["Not yet", "Amazon EKS, Microsoft Teams, and the Bedrock and Anthropic APIs."],
           ]}
         />
       </section>

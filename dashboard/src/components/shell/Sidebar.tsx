@@ -1,5 +1,6 @@
 "use client";
 
+import { every, read } from "@/lib/live";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -80,16 +81,14 @@ function useConnection() {
   useEffect(() => {
     let stop = false;
     const load = () =>
-      fetch("/api/connect/status", { cache: "no-store" })
+      read("/api/connect/status")
         .then((r) => r.json())
         .then((b) => !stop && setConn(b.connection ?? null))
         .catch(() => {});
-    const first = setTimeout(load, 0);
-    const id = setInterval(load, 30_000);
+    const end = every(30_000, load);
     return () => {
       stop = true;
-      clearTimeout(first);
-      clearInterval(id);
+      end();
     };
   }, []);
   return conn?.status === "connected" ? conn : null;
@@ -100,7 +99,7 @@ function useAlertCount() {
   useEffect(() => {
     let stop = false;
     const load = () =>
-      fetch("/api/alerts", { cache: "no-store" })
+      read("/api/alerts")
         .then((r) => r.json())
         .then((b) => {
           // Count what is recent and not dismissed; older history stays on the Alerts page.
@@ -109,12 +108,10 @@ function useAlertCount() {
           if (!stop) setN(list.filter((a) => !a.dismissed && a.ts_ms >= since).length);
         })
         .catch(() => {});
-    const first = setTimeout(load, 0);
-    const id = setInterval(load, 10_000);
+    const end = every(10_000, load);
     return () => {
       stop = true;
-      clearTimeout(first);
-      clearInterval(id);
+      end();
     };
   }, []);
   return n;

@@ -1,5 +1,6 @@
 "use client";
 
+import { SLOW_MS, every, read } from "@/lib/live";
 import { useEffect, useState } from "react";
 import SpikePanel from "@/components/SpikePanel";
 import WhyPanel from "@/components/WhyPanel";
@@ -219,29 +220,31 @@ export default function ObservePage() {
     let stop = false;
     async function load() {
       try {
-        const res = await fetch("/api/costs", { cache: "no-store" });
+        const res = await read("/api/costs");
         const body = await res.json();
         if (stop) return;
         if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
         setData(body);
         setError(null);
-        const f = await fetch("/api/costs/forecast", { cache: "no-store" }).then((r) => r.json());
-        if (!stop && f.total) setForecast(f.total);
-        if (!stop && f.apps) setAppForecasts(f.apps);
-        const an = await fetch("/api/ai/anomaly", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
-        type Det = { checked_ms: number; assessment: { status: string; run_length: number; ratio: number } };
-        const hit = Object.entries((an?.apps ?? {}) as Record<string, Det>).find(([, d]) => d.assessment.status === "spike");
-        if (!stop)
-          setSpike(hit ? { app: hit[0], startMs: hit[1].checked_ms - hit[1].assessment.run_length * 60_000, ratio: hit[1].assessment.ratio } : null);
       } catch (e) {
         if (!stop) setError(e instanceof Error ? e.message : "could not load costs");
       }
     }
-    load();
-    const id = setInterval(load, REFRESH_MS);
+    async function loadSlow() {
+      const [f, an] = await Promise.all(
+        ["/api/costs/forecast", "/api/ai/anomaly"].map((url) => read(url, SLOW_MS).then((r) => r.json()).catch(() => null)),
+      );
+      if (stop) return;
+      if (f?.total) setForecast(f.total);
+      if (f?.apps) setAppForecasts(f.apps);
+      type Det = { checked_ms: number; assessment: { status: string; run_length: number; ratio: number } };
+      const hit = Object.entries((an?.apps ?? {}) as Record<string, Det>).find(([, d]) => d.assessment.status === "spike");
+      setSpike(hit ? { app: hit[0], startMs: hit[1].checked_ms - hit[1].assessment.run_length * 60_000, ratio: hit[1].assessment.ratio } : null);
+    }
+    const ends = [every(REFRESH_MS, load), every(SLOW_MS, loadSlow)];
     return () => {
       stop = true;
-      clearInterval(id);
+      ends.forEach((end) => end());
     };
   }, []);
 

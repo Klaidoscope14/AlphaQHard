@@ -3,6 +3,7 @@
 // Every alert, newest first, with the action that answers it. The alert bar
 // only shows the last 30 minutes; this is the full history.
 
+import { every, read } from "@/lib/live";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Activity, CircleCheck, CircleStop, Info, PauseCircle, Play, Repeat, TriangleAlert, type LucideIcon } from "lucide-react";
@@ -58,8 +59,8 @@ export default function AlertsPage() {
   const load = useCallback(async () => {
     try {
       const [b, d] = await Promise.all([
-        fetch("/api/alerts", { cache: "no-store" }).then((r) => (r.ok ? r.json() : Promise.reject(new Error("unavailable")))),
-        fetch("/api/control/decisions", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+        read("/api/alerts").then((r) => (r.ok ? r.json() : Promise.reject(new Error("unavailable")))),
+        read("/api/control/decisions").then((r) => r.json()).catch(() => ({})),
       ]);
       setAlerts(b.alerts ?? []);
       setFailed(false);
@@ -71,12 +72,7 @@ export default function AlertsPage() {
   }, []);
 
   useEffect(() => {
-    const first = setTimeout(load, 0);
-    const id = setInterval(load, 5000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(id);
-    };
+    return every(5000, load);
   }, [load]);
 
   async function dismiss(a: Alert) {

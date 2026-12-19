@@ -1,5 +1,6 @@
 "use client";
 
+import { forget } from "@/lib/live";
 import { useState } from "react";
 import { useMe } from "@/components/Me";
 import { ErrorText, Section, Waiting } from "@/components/ui";
@@ -52,6 +53,7 @@ export default function Team() {
                           if (!window.confirm(`Remove ${m.email}? They can no longer sign in. If they are signed in now, that ends within 8 hours.`)) return;
                           run(async () => {
                             const r = await fetch(`/api/team?email=${encodeURIComponent(m.email)}`, { method: "DELETE" });
+                            forget();
                             if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "could not remove them");
                             await reload();
                           });

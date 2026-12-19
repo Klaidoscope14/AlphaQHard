@@ -9,7 +9,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let cfg = proxy::Config::from_env();
     if cfg.lambda {
         tracing::info!(upstream = %cfg.upstream_base, "proxy starting in AWS Lambda");
-        return proxy::lambda::run(proxy::build(cfg)).await;
+        let (router, background) = proxy::build_for_lambda(cfg);
+        return proxy::lambda::run(router, background).await;
     }
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     tracing::info!(listen = %cfg.listen, upstream = %cfg.upstream_base, "proxy started");

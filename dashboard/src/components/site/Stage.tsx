@@ -6,6 +6,7 @@ export default function Stage({
   name,
   tone,
   length = 1,
+  play,
   cuts,
   behind,
   children,
@@ -13,6 +14,8 @@ export default function Stage({
   name: string;
   tone: "dark" | "signal" | "silver";
   length?: number;
+  /** Plays by itself in this many seconds instead of with the scrolling. */
+  play?: number;
   cuts?: string;
   behind?: React.ReactNode;
   children: React.ReactNode;
@@ -24,6 +27,7 @@ export default function Stage({
       data-stage={name}
       data-scene
       data-cuts={cuts}
+      data-play={play}
       data-step="0"
       style={{ "--length": length } as React.CSSProperties}
       suppressHydrationWarning

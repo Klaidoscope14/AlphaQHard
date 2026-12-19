@@ -3,10 +3,11 @@
 //! - **Server** mode: queued and sent in batches by a background task; the
 //!   app's requests never wait. If our platform is unreachable, events are
 //!   kept up to a limit, then the oldest are dropped.
-//! - **Lambda** mode: Lambda freezes between requests, so each event is sent
-//!   before the request finishes (a short wait, at most 2 s). If that fails, it
-//!   is kept and sent again with the next call. AWS can retire an idle copy of
-//!   the proxy at any time; events it still keeps are then lost.
+//! - **Lambda** mode: Lambda freezes between requests, so events are kept and
+//!   sent right after the answer (see `after` and `lambda`), or before it ends if
+//!   there is no time after it (a short wait, at most 2 s). What cannot be sent
+//!   goes with the next call. A copy that AWS retires tries once more; if our
+//!   platform is down at that moment, what it still keeps is lost.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -15,6 +16,8 @@ use std::time::Duration;
 use aq_types::{EventBatch, IngestResult, UsageEvent};
 use tokio::sync::mpsc;
 use tracing::{debug, error, warn};
+
+use crate::after::After;
 
 /// Most events kept while our platform is unreachable.
 const MAX_BACKLOG: usize = 10_000;
@@ -33,10 +36,11 @@ pub struct Direct {
     api_key: String,
     /// Events our platform has not accepted yet, oldest first.
     unsent: Mutex<VecDeque<UsageEvent>>,
+    after: After,
 }
 
 impl EventSender {
-    /// Hands over an event: queued (server) or sent now (Lambda). Never fails the request.
+    /// Hands over an event: queued (server) or kept for after the answer (Lambda). Never fails the request.
     pub async fn send(&self, mut event: UsageEvent) {
         event.clean();
         match self {
@@ -51,15 +55,30 @@ impl EventSender {
 }
 
 impl Direct {
-    /// Sends this event, with any kept from earlier calls. Sending one twice is
-    /// safe: ingestion stores each event id once.
     async fn send(&self, event: UsageEvent) {
+        self.unsent.lock().unwrap_or_else(|e| e.into_inner()).push_back(event);
+        if !self.after.on() {
+            self.send_some().await;
+        }
+    }
+
+    /// Sends everything kept, unless our platform cannot be reached.
+    pub async fn flush(&self) {
+        while self.send_some().await {}
+    }
+
+    /// Sends the oldest events kept. Returns whether it worked and there was
+    /// something to send. Sending one twice is safe: ingestion stores each event
+    /// id once.
+    async fn send_some(&self) -> bool {
         let events: Vec<UsageEvent> = {
             let mut unsent = self.unsent.lock().unwrap_or_else(|e| e.into_inner());
-            unsent.push_back(event);
             let n = unsent.len().min(DIRECT_BATCH);
             unsent.drain(..n).collect()
         };
+        if events.is_empty() {
+            return false;
+        }
         let batch = EventBatch { events };
         let sent = self
             .http
@@ -70,7 +89,10 @@ impl Direct {
             .send()
             .await;
         match sent {
-            Ok(r) if r.status().is_success() => return report_rejected(r).await,
+            Ok(r) if r.status().is_success() => {
+                report_rejected(r).await;
+                return true;
+            }
             Ok(r) => warn!(status = %r.status(), "ingestion refused events; will retry with the next call"),
             Err(e) => warn!(error = %e, "ingestion unreachable; will retry with the next call"),
         }
@@ -82,6 +104,7 @@ impl Direct {
             unsent.pop_front();
             warn!("usage backlog full; dropped oldest event");
         }
+        false
     }
 }
 
@@ -92,9 +115,9 @@ async fn report_rejected(answer: reqwest::Response) {
     }
 }
 
-/// Lambda mode: send each event before the request ends.
-pub fn direct(http: reqwest::Client, ingest_url: String, api_key: String) -> EventSender {
-    EventSender::Direct(Arc::new(Direct { http, ingest_url, api_key, unsent: Mutex::default() }))
+/// Lambda mode: no task of its own.
+pub fn direct(http: reqwest::Client, ingest_url: String, api_key: String, after: After) -> Arc<Direct> {
+    Arc::new(Direct { http, ingest_url, api_key, unsent: Mutex::default(), after })
 }
 
 pub struct FlushSettings {

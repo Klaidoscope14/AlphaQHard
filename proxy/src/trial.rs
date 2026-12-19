@@ -96,7 +96,9 @@ pub fn start(
     }
     let (state, rule) = (state.clone(), rule.clone());
     let (body, headers) = (variant(body, &rule), forward_headers(headers));
+    let busy = state.after.work();
     Some(tokio::spawn(async move {
+        let _until_measured = busy;
         if !claim(&state, &rule.id).await {
             return;
         }

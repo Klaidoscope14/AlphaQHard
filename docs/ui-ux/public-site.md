@@ -18,7 +18,7 @@ Home (`/`), Product, How it works, Security and the 404 page. Anyone can open th
 - **Between pages** the bar comes down with the name of the next page. Not for keyboard users, for whom the page simply changes.
 - **How it is built:** Three.js is the only library, loaded after the page is readable (about 150 KB compressed). Files in `dashboard/src/components/site/world/`:
   - `parts.ts` makes every shape, texture and light in code; there are no model or image files.
-  - `shots.ts` says where the camera stands for each `data-stage` and scroll position.
+  - `shots.ts` says where the camera stands for each `data-stage` and scroll position. A stage with `play` runs by itself instead.
   - `machine.ts` moves and draws it, only while something changes and a stage is in view.
   - `Canvas.tsx` starts it; `signal.ts` is how the counter talks to it.
   - Scrolling stays the browser's own. `Motion.tsx` writes its progress into CSS variables and `site.css` does the rest.

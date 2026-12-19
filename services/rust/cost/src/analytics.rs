@@ -14,8 +14,9 @@ use serde_json::json;
 use tracing::warn;
 
 use crate::api::{
-    ApiState, days_from_civil, minute_rows, month_start_minute, now_ms, num, text, usd, year_month_from_days,
+    ApiState, days_from_civil, minute_rows, month_start_minute, now_ms, num, text, today_start_minute, usd, year_month_from_days,
 };
+use crate::days::{DAY, fresh_from};
 
 pub(crate) fn unavailable(what: &str, e: impl std::fmt::Display) -> Response {
     warn!(error = %e, "{what} failed");
@@ -182,8 +183,19 @@ pub async fn switch_counts(State(state): State<ApiState>, Query(p): Query<crate:
     let tenant = p.tenant.unwrap_or_else(|| "dev".into());
     let now_min = (now_ms() / 60_000) as i64;
     let from = month_start_minute(now_min, state.tz_offset_min);
-    match minute_rows(&state.db, &tenant, from, now_min).await {
-        Ok(rows) => Json(json!({"since_ms": from * 60_000, "total": add_counts(&rows)})).into_response(),
+    let fresh = fresh_from(today_start_minute(now_min, state.tz_offset_min), now_min, from);
+    let read = async {
+        anyhow::Ok((state.days.totals(&state.db, &tenant, from, fresh).await?, minute_rows(&state.db, &tenant, fresh, now_min).await?))
+    };
+    match read.await {
+        Ok((finished, rows)) => {
+            let mut total = add_counts(&rows);
+            for t in finished.iter().flat_map(|(_, apps)| apps.values()) {
+                total.switched_calls += t.switched;
+                total.loop_calls_refused += t.loop_cuts;
+            }
+            Json(json!({"since_ms": from * 60_000, "total": total})).into_response()
+        }
         Err(e) => unavailable("switch counts", e),
     }
 }
@@ -232,12 +244,35 @@ pub async fn forecast(State(state): State<ApiState>, Query(p): Query<crate::api:
     let month_min = month_start_minute(now_min, state.tz_offset_min);
     let next_month = next_month_start_minute(now_min, state.tz_offset_min);
     let lookback_from = (now_min - 3 * 1440).max(month_min);
-    let rows = match minute_rows(&state.db, &tenant, month_min, now_min).await {
+    let fresh = fresh_from(today_start_minute(now_min, state.tz_offset_min), now_min, month_min);
+    let read = async {
+        let finished = state.days.totals(&state.db, &tenant, month_min, fresh).await?;
+        // The rate starts partway through a day, so that one is read by the minute.
+        let cut = finished.iter().map(|(d, _)| *d).find(|d| *d < lookback_from && lookback_from < d + DAY);
+        let mut part = match cut {
+            Some(d) => minute_rows(&state.db, &tenant, lookback_from, d + DAY - 1).await?,
+            None => vec![],
+        };
+        part.retain(|row| cut.is_some_and(|d| (num(row, "minute") as i64) < d + DAY));
+        anyhow::Ok((finished, part, minute_rows(&state.db, &tenant, fresh, now_min).await?))
+    };
+    let (finished, part, rows) = match read.await {
         Ok(r) => r,
         Err(e) => return unavailable("forecast", e),
     };
     let mut month: BTreeMap<String, u64> = BTreeMap::new();
     let mut recent: BTreeMap<String, u64> = BTreeMap::new();
+    for (day, apps) in &finished {
+        for (app, t) in apps.iter() {
+            *month.entry(app.clone()).or_default() += t.cost_nusd;
+            if *day >= lookback_from {
+                *recent.entry(app.clone()).or_default() += t.cost_nusd;
+            }
+        }
+    }
+    for row in &part {
+        *recent.entry(text(row, "app")).or_default() += num(row, "cost_nusd");
+    }
     for row in &rows {
         let app = text(row, "app");
         let c = num(row, "cost_nusd");

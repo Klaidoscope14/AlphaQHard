@@ -2,6 +2,7 @@
 
 // Raw request rows from the cost service, shared by the Requests log and app pages.
 
+import { every } from "@/lib/live";
 import { useEffect, useState } from "react";
 
 export type RequestRow = {
@@ -62,12 +63,11 @@ export function useRequests(windowKey: WindowKey, refreshMs = 10_000, fixed?: Fi
         if (!stop) setError(e instanceof Error ? e.message : "could not load requests");
       }
     }
-    load();
     // A fixed range doesn't change: load it once.
-    const id = fixed ? undefined : setInterval(load, refreshMs);
+    const end = fixed ? void load() : every(refreshMs, load);
     return () => {
       stop = true;
-      clearInterval(id);
+      end?.();
     };
   }, [windowKey, refreshMs, fixed?.from, fixed?.to]); // eslint-disable-line react-hooks/exhaustive-deps
 

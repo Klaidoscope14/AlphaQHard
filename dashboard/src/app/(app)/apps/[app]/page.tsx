@@ -3,6 +3,7 @@
 // One app in one place: budget and decision, the release that moved the cost,
 // models, forecast and the latest calls.
 
+import { SLOW_MS, every, read } from "@/lib/live";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
@@ -49,9 +50,9 @@ function AppDetail() {
     let stop = false;
     async function load() {
       const [s, f, a] = await Promise.all([
-        fetch("/api/limits/state", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})), // no `apps`: could not be read
-        fetch("/api/costs/forecast", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
-        fetch("/api/ai/anomaly", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+        read("/api/limits/state").then((r) => r.json()).catch(() => ({})), // no `apps`: could not be read
+        read("/api/costs/forecast", SLOW_MS).then((r) => r.json()).catch(() => ({})),
+        read("/api/ai/anomaly", SLOW_MS).then((r) => r.json()).catch(() => ({})),
       ]);
       if (stop) return;
       setFailed(!s.apps);
@@ -62,11 +63,10 @@ function AppDetail() {
       if (f.apps) setForecast(f.apps[app] ?? null);
       setPattern(a.apps?.[app] ?? null);
     }
-    load();
-    const id = setInterval(load, 3000);
+    const end = every(3000, load);
     return () => {
       stop = true;
-      clearInterval(id);
+      end();
     };
   }, [app]);
 

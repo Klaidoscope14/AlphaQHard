@@ -20,8 +20,9 @@ struct Step {
     print: String,
 }
 
-/// The steps since a person last spoke. Empty if the agent is not mid-task.
-fn steps(messages: &[Value]) -> Vec<Step> {
+/// The steps since a person last spoke, or only the newest `most` of them.
+/// Empty if the agent is not mid-task.
+fn steps(messages: &[Value], most: usize) -> Vec<Step> {
     let role = |m: &Value| m.get("role").and_then(Value::as_str).unwrap_or_default().to_string();
     if messages.last().map(role).as_deref() != Some("tool") {
         return vec![];
@@ -29,6 +30,9 @@ fn steps(messages: &[Value]) -> Vec<Step> {
     // Something new from a person is not a loop, even if the agent does the same again.
     let from = messages.iter().rposition(|m| role(m) == "user").map_or(0, |i| i + 1);
     let turn = &messages[from..];
+    let calls_tools = |m: &Value| m.get("tool_calls").and_then(Value::as_array).is_some_and(|c| !c.is_empty());
+    let first = turn.iter().enumerate().rev().filter(|(_, m)| calls_tools(m)).take(most).last().map_or(0, |(i, _)| i);
+    let turn = &turn[first..];
     let mut out = Vec::new();
     for (i, m) in turn.iter().enumerate() {
         let Some(calls) = m.get("tool_calls").and_then(Value::as_array).filter(|c| !c.is_empty()) else { continue };
@@ -72,7 +76,13 @@ fn times_round(steps: &[Step], len: usize) -> usize {
 /// `salt` keeps fingerprints from different customers apart.
 pub fn find(body: &Value, salt: &str) -> Option<LoopInfo> {
     let messages = body.get("messages")?.as_array()?;
-    let steps = steps(messages);
+    // Nearly always there is no loop, and the newest steps alone show it. That
+    // spares long conversations a full reading on every call.
+    let newest = steps(messages, 2 * LONGEST_CYCLE);
+    if (1..=LONGEST_CYCLE).all(|len| times_round(&newest, len) < 2) {
+        return None;
+    }
+    let steps = steps(messages, usize::MAX);
     // The shortest cycle wins ties: A,A,A,A is "A four times", not "AA twice".
     let (len, repeats) = (1..=LONGEST_CYCLE)
         .map(|len| (len, times_round(&steps, len)))

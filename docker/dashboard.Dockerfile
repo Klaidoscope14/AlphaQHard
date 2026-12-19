@@ -11,6 +11,8 @@ ENV NODE_ENV=production PORT=3000
 WORKDIR /app
 COPY --from=build /src/.next/standalone ./
 COPY --from=build /src/.next/static ./.next/static
+# Where Next.js keeps resized images; without it every visit resizes them again.
+RUN mkdir -p .next/cache && chown node:node .next/cache
 USER node
 EXPOSE 3000
 # Set here, not with ENV: Fargate puts its own HOSTNAME in, and the server would

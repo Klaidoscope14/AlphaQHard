@@ -1,7 +1,8 @@
 // Where the camera stands, and what the machine is doing, for every part of
 // every page. A page marks a part with data-stage="name"; p is how far the
-// visitor has scrolled through it, 0 to 1. The same p always gives the same
-// picture, so scrolling back plays it backwards.
+// visitor has scrolled through it, 0 to 1, or how much of its time has passed
+// (data-play). The same p always gives the same picture, so scrolling back plays
+// it backwards.
 
 export const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;

@@ -8,9 +8,9 @@ import overview from "./shots/overview.webp";
 export const SHOTS = { overview, control, optimise };
 
 export const SCREENS = [
-  { id: "overview", name: "Observe", text: "What each app, model and conversation costs, seconds after the call.", alt: "The Overview page: spend today, the month-end forecast and cost per app" },
-  { id: "control", name: "Control", text: "Set a budget. When it runs out, calls wait for you.", alt: "The Control page: budgets per app with how much of each is used" },
-  { id: "optimise", name: "Optimise", text: "Test a cheaper model on real calls before you switch.", alt: "The Optimise page: savings ideas and cost tests" },
+  { id: "overview", name: "Observe", text: "What each app, model and conversation costs, seconds after each call.", alt: "The Overview page: spend today, the month-end forecast and cost per app" },
+  { id: "control", name: "Control", text: "Set a budget. When it runs out, new calls wait for your answer.", alt: "The Control page: budgets per app with how much of each is used" },
+  { id: "optimise", name: "Optimise", text: "Try a cheaper model on real calls before you switch.", alt: "The Optimise page: savings ideas and cost tests" },
 ] as const;
 
 export function Screen({ id, alt }: { id: keyof typeof SHOTS; alt: string }) {

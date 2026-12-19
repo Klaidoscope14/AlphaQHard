@@ -1,5 +1,5 @@
 # Common tasks. Run `make help` to list them.
-.PHONY: help build test dev dev-up dev-down tables prices synth hive-test traffic e2e load load-test load-synth load-spike seed-testenv audit build-lambdas deploy destroy
+.PHONY: help build test dev dev-up dev-down tables prices synth hive-test traffic e2e load load-test load-synth load-spike seed-testenv audit build-lambdas deploy redeploy status destroy
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -52,6 +52,12 @@ build-lambdas: ## Build the proxy (Lambda, arm64) and the Java sample app
 
 deploy: ## Deploy everything to AWS (costs money; see scripts/deploy.sh)
 	scripts/deploy.sh
+
+redeploy: ## Update the demo AWS account with the current code
+	scripts/redeploy.sh
+
+status: ## What is running on the demo AWS account
+	scripts/redeploy.sh status
 
 destroy: ## Remove everything from AWS
 	scripts/destroy.sh

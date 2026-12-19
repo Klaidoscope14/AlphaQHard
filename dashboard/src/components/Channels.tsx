@@ -2,6 +2,7 @@
 
 // Alerts in Slack and by email, for the important ones.
 
+import { forget } from "@/lib/live";
 import { useState } from "react";
 import { ErrorText, Section, Tag, Waiting } from "@/components/ui";
 import { useAction, usePoll } from "@/lib/poll";
@@ -83,6 +84,7 @@ function ChannelCard({ kind, now, available, reload }: { kind: Kind; now?: Chann
                 if (!window.confirm(`Stop sending alerts to ${t.title}?`)) return;
                 run(async () => {
                   const r = await fetch(`/api/channels?kind=${kind}`, { method: "DELETE" });
+                  forget();
                   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "could not remove it");
                   await reload();
                 });

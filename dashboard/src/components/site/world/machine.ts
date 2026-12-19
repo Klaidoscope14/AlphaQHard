@@ -320,8 +320,19 @@ export function createWorld(canvas: HTMLCanvasElement, opts: { still: boolean; f
     const room = b.height - height;
     // The machine comes and goes with its section, so copy never slides across it.
     shift = b.top > 0 ? b.top : Math.min(0, b.bottom - height);
-    return { el: best, p: room > 40 ? clamp(-b.top / room) : 0 };
+    // data-play="4": it plays by itself in 4 seconds once half of it is in view,
+    // and again when the visitor comes back to it.
+    const seconds = Number(best.dataset.play);
+    if (played !== best) [played, playFrom] = [best, 0];
+    if (seconds) {
+      if (!playFrom && most > height * 0.5) playFrom = performance.now();
+      const p = playFrom ? clamp((performance.now() - playFrom) / 1000 / seconds) : 0;
+      return { el: best, p, playing: p > 0 && p < 1 };
+    }
+    return { el: best, p: room > 40 ? clamp(-b.top / room) : 0, playing: false };
   };
+  let played: HTMLElement | null = null;
+  let playFrom = 0;
 
   const place = (dt: number, now: number) => {
     const s = at!;
@@ -601,7 +612,7 @@ export function createWorld(canvas: HTMLCanvasElement, opts: { still: boolean; f
       slow = 0;
     }
     const swaying = Math.abs(mouse.sx - mouse.x) + Math.abs(mouse.sy - mouse.y) > 0.002 || shake > 0.002;
-    calm = moving || busy || swaying || progress !== seen.p ? 0 : calm + 1;
+    calm = moving || busy || swaying || seen.playing || progress !== seen.p ? 0 : calm + 1;
     if (calm < 3) wake();
   };
   const wake = () => {

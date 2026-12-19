@@ -2,6 +2,7 @@
 
 // "Am I OK?" at a glance: every app's budget status, with a link to act.
 
+import { SLOW_MS, every, read } from "@/lib/live";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Activity, ChevronRight } from "lucide-react";
@@ -20,8 +21,8 @@ export default function AppsStrip() {
     async function load() {
       try {
         const [s, an] = await Promise.all([
-          fetch("/api/limits/state", { cache: "no-store" }).then((r) => r.json()),
-          fetch("/api/ai/anomaly", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+          read("/api/limits/state").then((r) => r.json()),
+          read("/api/ai/anomaly", SLOW_MS).then((r) => r.json()).catch(() => ({})),
         ]);
         if (stop) return;
         if (s.apps) setApps(s.apps);
@@ -35,11 +36,10 @@ export default function AppsStrip() {
         if (!stop) setFailed(true);
       }
     }
-    load();
-    const id = setInterval(load, 3000);
+    const end = every(3000, load);
     return () => {
       stop = true;
-      clearInterval(id);
+      end();
     };
   }, []);
 

@@ -7,6 +7,7 @@
 //! use is `https://<proxy>/s/<secret>/a/<app>/<version>/v1`: the secret keeps
 //! strangers out, and the app and version label requests with no code change.
 
+pub mod after;
 pub mod conversation;
 pub mod events;
 pub mod held;
@@ -33,7 +34,8 @@ use serde_json::{Value, json};
 use tokio_stream::wrappers::ReceiverStream;
 use tracing::{debug, warn};
 
-use crate::events::{EventSender, FlushSettings};
+use crate::after::{After, Busy};
+use crate::events::{Direct, EventSender, FlushSettings};
 use crate::held::HeldCalls;
 use crate::rules::{RulesHandle, RulesSettings, Waited};
 use crate::sse::UsageScanner;
@@ -120,6 +122,14 @@ pub struct AppState {
     rules: RulesHandle,
     held: HeldCalls,
     finished_tests: trial::Finished,
+    after: After,
+}
+
+/// What is left to do after an answer, in Lambda mode.
+#[derive(Clone)]
+pub struct Background {
+    pub after: After,
+    pub usage: Arc<Direct>,
 }
 
 /// Builds the proxy's routes; in server mode also starts its background tasks.
@@ -130,6 +140,17 @@ pub fn build(cfg: Config) -> Router {
 /// Like `build`, plus the usage sender's task (server mode), so shutdown can
 /// wait until queued usage is sent.
 pub fn build_with_sender(cfg: Config) -> (Router, Option<tokio::task::JoinHandle<()>>) {
+    let (router, sender, _) = assemble(cfg);
+    (router, sender)
+}
+
+/// For AWS Lambda: the routes, and what to do after each answer.
+pub fn build_for_lambda(cfg: Config) -> (Router, Background) {
+    let (router, _, background) = assemble(Config { lambda: true, ..cfg });
+    (router, background.expect("always there in Lambda mode"))
+}
+
+fn assemble(cfg: Config) -> (Router, Option<tokio::task::JoinHandle<()>>, Option<Background>) {
     let http = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         // Longest silence allowed; answers may stream for as long as they like.
@@ -143,11 +164,14 @@ pub fn build_with_sender(cfg: Config) -> (Router, Option<tokio::task::JoinHandle
         tenant_id: cfg.tenant_id.clone(),
         interval: cfg.rules_interval,
     };
-    let (events, rules, sender) = if cfg.lambda {
+    let after = After::default();
+    let (events, rules, sender, background) = if cfg.lambda {
+        let usage = events::direct(http.clone(), cfg.ingest_url.clone(), cfg.api_key.clone(), after.clone());
         (
-            events::direct(http.clone(), cfg.ingest_url.clone(), cfg.api_key.clone()),
-            rules::lazy(http.clone(), rules_settings),
+            EventSender::Direct(usage.clone()),
+            rules::lazy(http.clone(), rules_settings, after.clone()),
             None,
+            Some(Background { after: after.clone(), usage }),
         )
     } else {
         let flush = FlushSettings {
@@ -157,11 +181,11 @@ pub fn build_with_sender(cfg: Config) -> (Router, Option<tokio::task::JoinHandle
             batch_size: cfg.batch_size,
         };
         let (events, task) = events::start(http.clone(), flush);
-        (events, rules::start(http.clone(), rules_settings), Some(task))
+        (events, rules::start(http.clone(), rules_settings), Some(task), None)
     };
     let open_routes = cfg.proxy_secret.is_none();
     let held = HeldCalls::new(http.clone(), cfg.held_url.clone(), cfg.api_key.clone(), cfg.tenant_id.clone());
-    let state = AppState { cfg: Arc::new(cfg), http, events, rules, finished_tests: Default::default(), held };
+    let state = AppState { cfg: Arc::new(cfg), http, events, rules, finished_tests: Default::default(), held, after };
     // OpenAI clients add /chat/completions to whatever base URL they are given.
     let mut router = Router::new()
         .route("/s/{secret}/v1/chat/completions", post(chat_via_path))
@@ -171,7 +195,7 @@ pub fn build_with_sender(cfg: Config) -> (Router, Option<tokio::task::JoinHandle
         // Private network or laptop only: no secret needed.
         router = router.route("/v1/chat/completions", post(chat)).route("/chat/completions", post(chat));
     }
-    (router.layer(DefaultBodyLimit::max(MAX_BODY)).with_state(state), sender)
+    (router.layer(DefaultBodyLimit::max(MAX_BODY)).with_state(state), sender, background)
 }
 
 /// Checks the secret in the path and turns path labels into label headers.
@@ -217,6 +241,8 @@ struct Pending {
     conversation: Option<ConversationInfo>,
     /// A copied call for a cost test, if one is running.
     copy: Option<tokio::task::JoinHandle<()>>,
+    /// Until its usage is recorded, this call is not over.
+    _busy: Busy,
 }
 
 impl Pending {
@@ -252,9 +278,8 @@ impl Pending {
             conversation: self.conversation,
         })
         .await;
-        // Lambda stops between requests, so the copy must end within this one.
-        // Elsewhere it finishes by itself.
-        if let Some(copy) = self.copy.filter(|_| self.state.cfg.lambda) {
+        // Without time after the answer, the copy must end within this call.
+        if let Some(copy) = self.copy.filter(|_| self.state.cfg.lambda && !self.state.after.on()) {
             let _ = copy.await;
         }
     }
@@ -294,6 +319,7 @@ async fn chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) ->
         loop_info: parsed.as_ref().and_then(|v| loops::find(v, salt)),
         conversation: None,
         copy: None,
+        _busy: state.after.work(),
     };
 
     pending.conversation =
@@ -402,7 +428,7 @@ async fn forward(pending: Pending, headers: HeaderMap, body: Bytes, switched: Op
         let parsed = serde_json::from_slice::<Value>(&bytes).ok();
         let usage = parsed.as_ref().and_then(|v| v.get("usage").and_then(Usage::from_openai)).or(free_if_refused(status));
         let reason = parsed.as_ref().and_then(sse::finish_reason);
-        let body = if state.cfg.lambda && pending.copy.is_some() {
+        let body = if state.cfg.lambda && !state.after.on() && pending.copy.is_some() {
             // Hand over the answer first, then finish measuring the copy.
             let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(1);
             tokio::spawn(async move {

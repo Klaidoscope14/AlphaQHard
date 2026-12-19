@@ -4,6 +4,7 @@
 // are waiting. Centred dialog on desktop, bottom sheet on phones.
 // "Decide later" closes it for this decision; the alert bar can reopen it.
 
+import { every, read } from "@/lib/live";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CircleStop, PauseCircle, Play } from "lucide-react";
@@ -70,8 +71,8 @@ export default function HoldDialog() {
   const load = useCallback(async () => {
     try {
       const [d, s] = await Promise.all([
-        fetch("/api/control/decisions", { cache: "no-store" }).then((r) => r.json()),
-        fetch("/api/limits/state", { cache: "no-store" }).then((r) => r.json()),
+        read("/api/control/decisions").then((r) => r.json()),
+        read("/api/limits/state").then((r) => r.json()),
       ]);
       const all = (d.decisions ?? []) as Decision[];
       const waiting = all.filter((x) => x.status === "waiting");
@@ -101,16 +102,14 @@ export default function HoldDialog() {
   }, []);
 
   useEffect(() => {
-    const first = setTimeout(load, 0);
-    const id = setInterval(load, 2000);
+    const end = every(2000, load);
     const open = (e: Event) => {
       forced.current = (e as CustomEvent<string>).detail ?? null;
       load();
     };
     window.addEventListener(OPEN_HOLD_EVENT, open);
     return () => {
-      clearTimeout(first);
-      clearInterval(id);
+      end();
       window.removeEventListener(OPEN_HOLD_EVENT, open);
     };
   }, [load]);

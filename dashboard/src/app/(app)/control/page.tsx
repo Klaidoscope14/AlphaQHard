@@ -1,5 +1,6 @@
 "use client";
 
+import { every, forget, read } from "@/lib/live";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Pencil, Plus, Repeat, Trash2, Undo2 } from "lucide-react";
@@ -405,8 +406,8 @@ export default function ControlPage() {
   const load = useCallback(async () => {
     try {
       const [s, d] = await Promise.all([
-        fetch(`/api/limits/state`, { cache: "no-store" }).then((r) => r.json()),
-        fetch(`/api/control/decisions`, { cache: "no-store" }).then((r) => r.json()),
+        read("/api/limits/state").then((r) => r.json()),
+        read("/api/control/decisions").then((r) => r.json()),
       ]);
       if (s.error) throw new Error(s.error);
       setApps(s.apps ?? []);
@@ -419,12 +420,7 @@ export default function ControlPage() {
   }, []);
 
   useEffect(() => {
-    const first = setTimeout(load, 0);
-    const id = setInterval(load, 2000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(id);
-    };
+    return every(2000, load);
   }, [load]);
 
   async function removeBudget(app: string) {
@@ -435,6 +431,7 @@ export default function ControlPage() {
       setDeleteError(`The budget for ${appLabel(app)} was not deleted: ${why?.error ?? "the service did not answer"}.`);
     }
     setConfirmDelete(null);
+    forget();
     load();
   }
 

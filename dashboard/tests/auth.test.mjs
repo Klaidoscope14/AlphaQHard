@@ -25,6 +25,7 @@ let nextToken = "";
 let tokenRequest = null;
 let refreshedToken = ""; // what Cognito answers to a refresh
 let signupStatus = 200;
+let pool; // what the fake user pool answers: (action, fields) => [status, reply]
 
 function token(claims = {}, { key = real.privateKey, aud = CLIENT, iss = idp.url, exp = "1h" } = {}) {
   return new SignJWT({ token_use: "id", email: "asha@acme.test", "custom:tenant": "acme", "cognito:groups": ["admin"], ...claims })
@@ -62,6 +63,10 @@ before(async () => {
       tokenRequest = new URLSearchParams(await read(req));
       if (tokenRequest.get("grant_type") === "refresh_token") return res.end(JSON.stringify({ id_token: refreshedToken }));
       return res.end(JSON.stringify({ id_token: nextToken, refresh_token: "r1" }));
+    }
+    if (req.url === "/" && req.headers["x-amz-target"]) {
+      const [status, reply] = pool(req.headers["x-amz-target"].split(".")[1], JSON.parse(await read(req)));
+      return res.writeHead(status).end(JSON.stringify(reply));
     }
     res.writeHead(404).end();
   });
@@ -135,9 +140,9 @@ test("no spelling of the customer's name gets through", async () => {
 
 test("someone who just signed up gets a workspace, once", async () => {
   const start = async () => {
-    const r = await call("/auth/signup");
+    const r = await call("/auth/google");
     const to = new URL(r.headers.get("location"));
-    assert.equal(to.pathname, "/signup");
+    assert.equal(to.searchParams.get("identity_provider"), "Google");
     assert.equal(to.searchParams.get("code_challenge_method"), "S256");
     return { cookie: r.headers.get("set-cookie").split(";")[0], state: to.searchParams.get("state") };
   };
@@ -198,7 +203,7 @@ test("viewers can look but not change anything", async () => {
 });
 
 test("public pages need no sign-in, and visitors can enter the demo", async () => {
-  for (const path of ["/", "/product", "/how-it-works", "/security"]) assert.equal((await call(path)).status, 200, path);
+  for (const path of ["/", "/product", "/how-it-works", "/security", "/signin"]) assert.equal((await call(path)).status, 200, path);
   assert.equal((await call("/overview")).status, 307);
   assert.equal(new URL((await call("/welcome")).headers.get("location"), app).pathname, "/");
   const enter = await call("/demo");
@@ -240,10 +245,11 @@ test("a customer gets a limited number of AI answers an hour", async () => {
   assert.equal(seen.length, 22, "the rest still get the calculated answer");
 });
 
-test("full sign-in with Cognito", async () => {
-  const start = await call("/auth/login?next=/control");
+test("full sign-in through Cognito", async () => {
+  const start = await call("/auth/google?next=/control");
   const to = new URL(start.headers.get("location"));
   assert.equal(to.pathname, "/oauth2/authorize");
+  assert.ok(to.searchParams.get("scope").split(" ").includes("profile"), "without it the token does not name the workspace");
   const cookie = start.headers.get("set-cookie").split(";")[0];
   nextToken = await token();
 
@@ -263,13 +269,15 @@ test("full sign-in with Cognito", async () => {
   // Someone who tried the demo first must not stay in it after signing in.
   assert.ok(done.headers.getSetCookie().some((c) => c.startsWith("aq_demo=;")));
   const again = await call("/auth/login", { cookie: session.split(";")[0] });
-  assert.equal(new URL(again.headers.get("location")).pathname, "/overview");
+  assert.equal(again.headers.get("location"), "/overview");
   assert.deepEqual(me, { user: "asha@acme.test", admin: true, canSignOut: true, demo: false });
 });
 
 test("sign-in never returns to another site", async () => {
   for (const next of ["https://evil.test", "//evil.test", "/\\evil.test", "/\t/evil.test", "/\n/evil.test", "/\t\\evil.test", "/.//evil.test", "/%09/../..//evil.test"]) {
-    const start = await call(`/auth/login?next=${encodeURIComponent(next)}`);
+    const own = new URL((await call(`/auth/login?next=${encodeURIComponent(next)}`)).headers.get("location"), app);
+    assert.deepEqual([own.origin, own.pathname, own.search], [app, "/signin", ""], next);
+    const start = await call(`/auth/google?next=${encodeURIComponent(next)}`);
     const cookie = start.headers.get("set-cookie").split(";")[0];
     const state = new URL(start.headers.get("location")).searchParams.get("state");
     const done = await call(`/auth/callback?code=c&state=${state}`, { cookie });
@@ -286,4 +294,70 @@ test("without sign-in settings the production dashboard is locked", async () => 
   } finally {
     bare.proc.kill();
   }
+});
+
+const step = async (body) => {
+  const r = await call("/auth/password", { method: "POST", body: JSON.stringify({ email: "new@person.test", ...body }) });
+  return { status: r.status, body: await r.json(), session: r.headers.getSetCookie().find((c) => c.startsWith("aq_session=e")) };
+};
+const refuse = (type, message) => [400, { __type: type, message }];
+
+test("our own page: sign up, paste the code, and you are in", async () => {
+  const none = { "custom:tenant": undefined, "cognito:groups": undefined, "cognito:username": "sub-9", email: "new@person.test" };
+  const [first, named] = [await token(none), await token({ ...none, "custom:tenant": "w9", "cognito:groups": ["admin"] })];
+  const asked = [];
+  let confirmed = false;
+  pool = (action, f) => {
+    asked.push([action, f]);
+    if (action === "SignUp") return [200, {}];
+    if (action === "ConfirmSignUp") return f.ConfirmationCode === "123456" ? ((confirmed = true), [200, {}]) : refuse("CodeMismatchException");
+    if (f.AuthFlow === "REFRESH_TOKEN_AUTH") return [200, { AuthenticationResult: { IdToken: named } }];
+    if (action === "InitiateAuth") return confirmed ? [200, { AuthenticationResult: { IdToken: first, RefreshToken: "r" } }] : refuse("com.amazon#UserNotConfirmedException");
+    return [200, {}];
+  };
+  assert.deepEqual((await step({ step: "sign-up", password: "Abcdefgh1234!" })).body, { next: "code" });
+  assert.deepEqual(asked[0][1].UserAttributes, [{ Name: "email", Value: "new@person.test" }]);
+  const wrong = await step({ step: "code", password: "Abcdefgh1234!", code: "999999" });
+  assert.equal(wrong.status, 400);
+  assert.match(wrong.body.error, /code isn't right/);
+  // Copied from an email, with everything around it.
+  const done = await step({ step: "code", password: "Abcdefgh1234!", code: " 123 456\n" });
+  assert.deepEqual([done.status, done.body], [200, { to: "/connect" }]);
+  assert.match(done.session, /HttpOnly/i);
+  assert.equal((await (await call("/api/me", { cookie: done.session.split(";")[0] })).json()).admin, true);
+  assert.ok(!JSON.stringify(done.body).includes("ey"), "the token never reaches the page");
+});
+
+test("our own page: sign in, and what can go wrong", async () => {
+  const good = await token();
+  pool = (_, f) => (f.AuthParameters?.PASSWORD === "right" ? [200, { AuthenticationResult: { IdToken: good } }] : refuse("NotAuthorizedException"));
+  const ok = await step({ step: "sign-in", password: "right", to: "/control" });
+  assert.deepEqual(ok.body, { to: "/control" });
+  assert.ok(ok.session);
+  assert.deepEqual((await step({ step: "sign-in", password: "right", to: "//evil.test" })).body, { to: "/overview" });
+  const bad = await step({ step: "sign-in", password: "wrong" });
+  assert.deepEqual([bad.status, bad.session], [400, undefined]);
+
+  // An unconfirmed address gets a new code instead of a dead end.
+  const sent = [];
+  pool = (a) => (sent.push(a), a === "InitiateAuth" ? refuse("UserNotConfirmedException") : [200, {}]);
+  assert.deepEqual((await step({ step: "sign-in", password: "x" })).body, { next: "code" });
+  assert.deepEqual(sent, ["InitiateAuth", "ResendConfirmationCode"]);
+
+  // An invited person chooses their own password.
+  pool = (a, f) =>
+    a === "InitiateAuth"
+      ? [200, { ChallengeName: "NEW_PASSWORD_REQUIRED", Session: "s1" }]
+      : f.Session === "s1" && f.ChallengeResponses.NEW_PASSWORD === "Own1" ? [200, { AuthenticationResult: { IdToken: good } }] : refuse("NotAuthorizedException");
+  assert.deepEqual((await step({ step: "sign-in", password: "temp" })).body, { next: "new-password", session: "s1" });
+  assert.deepEqual((await step({ step: "new-password", password: "Own1", session: "s1" })).body, { to: "/overview" });
+
+  // "Forgot" says the same for an address nobody has.
+  pool = () => refuse("UserNotFoundException");
+  assert.deepEqual((await step({ step: "forgot" })).body, { next: "reset" });
+
+  // Another site cannot sign a visitor in.
+  const headers = { "content-type": "application/json", origin: "https://evil.test" };
+  assert.equal((await fetch(app + "/auth/password", { method: "POST", headers, body: "{}" })).status, 403);
+  assert.equal((await fetch(app + "/auth/password", { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" })).status, 403);
 });

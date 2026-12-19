@@ -1,7 +1,8 @@
 "use client";
 
-// The centrepiece of the home page: an agent's spend jumps to its limit, then
-// waits for the visitor, as the product does. It is an example, not live data.
+// The centrepiece of the home page: an agent's spend jumps to its limit and is
+// held there for a moment, then gets a higher limit, as in the product. Made-up
+// figures, and only for show: screen readers skip it.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Digits, at, usd } from "./Digits";
@@ -17,12 +18,11 @@ const BURSTS = [0.28, 0.55, 0.8, 1];
 const ROLL_MS = 640;
 const GAP_MS = 700;
 
-type State = "running" | "held" | "stopped";
+const HELD_MS = 3200;
 
 export default function SpendCounter() {
-  const [state, setState] = useState<State>("running");
+  const [held, setHeld] = useState(false);
   const [limit, setLimit] = useState(FIRST_LIMIT);
-  const [waiting, setWaiting] = useState(1);
   const spend = useRef(START);
   const number = useRef<HTMLParagraphElement>(null);
 
@@ -53,11 +53,8 @@ export default function SpendCounter() {
   }, []);
 
   useEffect(() => {
-    if (state !== "running") return;
-    const hold = () => {
-      setWaiting(1);
-      setState("held");
-    };
+    if (held) return;
+    const hold = () => setHeld(true);
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       const id = setTimeout(() => {
         show(limit, limit, false);
@@ -74,29 +71,21 @@ export default function SpendCounter() {
     });
     timers.push(setTimeout(hold, wait + (BURSTS.length - 1) * GAP_MS + ROLL_MS + 120));
     return () => timers.forEach(clearTimeout);
-  }, [state, limit, show]);
+  }, [held, limit, show]);
 
   // The bar of the machine comes down when calls are held.
-  useEffect(() => meter.set({ held: state !== "running" }), [state]);
+  useEffect(() => meter.set({ held }), [held]);
 
-  // While held, more calls join the queue.
   useEffect(() => {
-    if (state !== "held") return;
-    const id = setInterval(() => setWaiting((n) => Math.min(n + 1, 12)), 900);
-    return () => clearInterval(id);
-  }, [state]);
-
-  const again = () => {
-    show(START, FIRST_LIMIT, false);
-    setLimit(FIRST_LIMIT);
-    setState("running");
-  };
-  const proceed = () => {
-    if (limit >= LAST_LIMIT) return again();
-    show(spend.current, limit + RAISE, false);
-    setLimit(limit + RAISE);
-    setState("running");
-  };
+    if (!held || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const id = setTimeout(() => {
+      const next = limit >= LAST_LIMIT ? FIRST_LIMIT : limit + RAISE;
+      show(next === FIRST_LIMIT ? START : spend.current, next, false);
+      setLimit(next);
+      setHeld(false);
+    }, HELD_MS);
+    return () => clearTimeout(id);
+  }, [held, limit, show]);
 
   const digits = () => [...(number.current?.querySelectorAll<HTMLElement>(".digit") ?? [])];
   // The digits lean away from the pointer, like something under pressure.
@@ -113,42 +102,14 @@ export default function SpendCounter() {
   const rest = () => digits().forEach((c) => c.removeAttribute("style"));
 
   return (
-    <div className="counter" data-state={state} onPointerMove={lean} onPointerLeave={rest}>
+    <div className="counter" data-state={held ? "held" : "running"} aria-hidden onPointerMove={lean} onPointerLeave={rest}>
       {/* The plain counter: shown until the machine is there, and where there is no 3D. */}
-      <p className="counter-limit" aria-hidden>
+      <p className="counter-limit">
         <span>Limit {usd(limit)}</span>
       </p>
-      <p className="counter-number" ref={number} aria-hidden style={{ "--level": START / FIRST_LIMIT } as React.CSSProperties}>
+      <p className="counter-number" ref={number} style={{ "--level": START / FIRST_LIMIT } as React.CSSProperties}>
         <Digits value={START} />
       </p>
-      <div className="counter-foot">
-        <p className="label">Example: what support-bot spent today</p>
-        <p role="status" className="counter-status">
-          {state === "running" && "Still spending."}
-          {state === "held" && "That's the limit. Let it carry on?"}
-          {state === "stopped" && "Stopped. Nothing more gets spent."}
-        </p>
-        <div className="counter-actions">
-          {state === "held" && (
-            <>
-              <span className="label" aria-hidden>
-                {waiting} waiting
-              </span>
-              <button type="button" className="pill pill-light" onClick={proceed}>
-                Continue
-              </button>
-              <button type="button" className="pill" onClick={() => setState("stopped")}>
-                Stop
-              </button>
-            </>
-          )}
-          {state === "stopped" && (
-            <button type="button" className="pill" onClick={again}>
-              Start again
-            </button>
-          )}
-        </div>
-      </div>
     </div>
   );
 }

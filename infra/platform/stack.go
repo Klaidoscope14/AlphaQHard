@@ -294,9 +294,11 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	}
 	client := users.AddClient(jsii.String("Dashboard"), &awscognito.UserPoolClientOptions{
 		GenerateSecret: jsii.Bool(false), // the dashboard uses PKCE instead
+		// Our own sign-in page passes the password on (dashboard/src/app/auth/password).
+		AuthFlows: &awscognito.AuthFlow{UserPassword: jsii.Bool(true)},
 		OAuth: &awscognito.OAuthSettings{
 			Flows:        &awscognito.OAuthFlows{AuthorizationCodeGrant: jsii.Bool(true)},
-			Scopes:       &[]awscognito.OAuthScope{awscognito.OAuthScope_OPENID(), awscognito.OAuthScope_EMAIL()},
+			Scopes:       &[]awscognito.OAuthScope{awscognito.OAuthScope_OPENID(), awscognito.OAuthScope_EMAIL(), awscognito.OAuthScope_PROFILE()},
 			CallbackUrls: jsii.Strings(apiURL + "/auth/callback"),
 			LogoutUrls:   jsii.Strings(apiURL + "/"),
 		},
@@ -328,6 +330,10 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 	// --- the root-cause agent on Bedrock AgentCore Runtime ---
 	// Without it the dashboard asks the ai service, which runs the same agent.
 	agentArn := ""
+	googleSignIn := ""
+	if google != nil {
+		googleSignIn = "1"
+	}
 	var mayAskAgent []awsiam.PolicyStatement
 	if useAgentCore() {
 		arn := rootCauseAgent(stack, aiAsset, apiKey, hiveKey, apiURL)
@@ -384,7 +390,7 @@ func NewStack(scope constructs.Construct, id string, props *awscdk.StackProps) a
 				"NOTIFY_API_URL": url("notification", 8085), "AI_API_URL": url("ai", 8086), "OPTIMISE_API_URL": url("optimisation", 8087),
 				"ACCOUNT_API_URL": url("account", 8088), "AGENTCORE_RUNTIME_ARN": agentArn,
 				"COGNITO_ISSUER": *users.UserPoolProviderUrl(), "COGNITO_CLIENT_ID": *client.UserPoolClientId(),
-				"COGNITO_DOMAIN": *signIn.BaseUrl(nil), "APP_URL": apiURL, "DEMO_TENANT": demoTenant},
+				"COGNITO_DOMAIN": *signIn.BaseUrl(nil), "GOOGLE_SIGNIN": googleSignIn, "APP_URL": apiURL, "DEMO_TENANT": demoTenant},
 			extra: mayAskAgent},
 	}
 

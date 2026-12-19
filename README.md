@@ -72,7 +72,7 @@ While calls are on hold, each waits 5 minutes at most. An app that gives up soon
 - **Prices:** `make prices` compares `config/prices.json` with Hive's price page (CI does it daily). `scripts/check-bill.py` compares our totals with what Hive charged.
 - [Threat model](docs/threat-model.md): what could go wrong, and what is still open.
 
-To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheaper demo.
+To deploy: `ALERT_EMAIL=you@example.com make deploy`. Add `COPIES=1` for a cheaper demo. `make redeploy` updates the demo account with the settings it needs, and `make status` shows what is running there.
 
 ## Catch waste, prove savings, undo mistakes (Phase 7)
 

@@ -13,12 +13,15 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
+use crate::days::fresh_from;
+
 #[derive(Clone)]
 pub struct ApiState {
     pub db: Client,
     /// Internal API key every caller must send in `x-api-key`.
     pub api_key: std::sync::Arc<String>,
     pub prices: aq_store::prices::PriceBook,
+    pub days: crate::days::Days,
     /// Minutes east of UTC that "today" is measured in (India: 330).
     pub tz_offset_min: i64,
 }
@@ -199,9 +202,16 @@ async fn spend(State(state): State<ApiState>, Query(p): Query<Params>) -> Respon
     let now_min = (now / 60_000) as i64;
     let day_min = today_start_minute(now_min, state.tz_offset_min);
     let month_min = month_start_minute(now_min, state.tz_offset_min);
-    match minute_rows(&state.db, &tenant, month_min, now_min).await {
-        Ok(rows) => {
+    let fresh = fresh_from(day_min, now_min, month_min);
+    let read = async {
+        anyhow::Ok((state.days.totals(&state.db, &tenant, month_min, fresh).await?, minute_rows(&state.db, &tenant, fresh, now_min).await?))
+    };
+    match read.await {
+        Ok((finished, rows)) => {
             let mut apps: BTreeMap<String, AppSpend> = BTreeMap::new();
+            for (app, t) in finished.iter().flat_map(|(_, apps)| apps.iter()) {
+                apps.entry(app.clone()).or_insert_with(|| AppSpend { app: app.clone(), ..Default::default() }).month_nusd += t.cost_nusd;
+            }
             for row in &rows {
                 let app = text(row, "app");
                 let entry = apps.entry(app.clone()).or_insert_with(|| AppSpend { app, ..Default::default() });
